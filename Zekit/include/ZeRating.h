@@ -130,6 +130,7 @@ namespace Kit {
         // -------------------------------------------------------------------
         //  Interaction events
         // -------------------------------------------------------------------
+        bool HitTest(float x, float y) const override;
         bool OnMousePress(MouseEvent& e) override;
         bool OnMouseMove(MouseEvent& e) override;
         bool OnMouseRelease(MouseEvent& e) override;
