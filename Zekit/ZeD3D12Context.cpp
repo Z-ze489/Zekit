@@ -320,7 +320,7 @@ namespace Dx {
     void D3D12Context::createRTVs() {
         D3D12_DESCRIPTOR_HEAP_DESC desc{};
         desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
-        desc.NumDescriptors = kFramesInFlight;
+        desc.NumDescriptors = kFramesInFlight + 1;
         desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
         desc.NodeMask = 0;
 
@@ -343,6 +343,72 @@ namespace Dx {
 
             rtv.ptr += m_rtvDescriptorSize;
         }
+
+        createMsaaTarget();
+    }
+
+    void D3D12Context::createMsaaTarget() {
+        releaseMsaaTarget();
+
+        if (const char* v = std::getenv("ZEKIT_MSAA"); v && v[0] == '0' && v[1] == '\0')
+            return;
+
+        D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS levels{};
+        levels.Format      = m_swapFormat;
+        levels.SampleCount = kMsaaSampleCount;
+        levels.Flags       = D3D12_MULTISAMPLE_QUALITY_LEVELS_FLAG_NONE;
+
+        if (FAILED(m_device->CheckFeatureSupport(
+                D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &levels, sizeof(levels))) ||
+            levels.NumQualityLevels == 0) {
+            return;
+        }
+        m_msaaCount = kMsaaSampleCount;
+
+        D3D12_HEAP_PROPERTIES heap{};
+        heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+        heap.CreationNodeMask = 1;
+        heap.VisibleNodeMask  = 1;
+
+        D3D12_RESOURCE_DESC rd{};
+        rd.Dimension        = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        rd.Alignment        = 0;
+        rd.Width            = m_width;
+        rd.Height           = m_height;
+        rd.DepthOrArraySize = 1;
+        rd.MipLevels        = 1;
+        rd.Format           = m_swapFormat;
+        rd.SampleDesc       = { m_msaaCount, 0 };
+        rd.Layout           = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+        rd.Flags            = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+
+        D3D12_CLEAR_VALUE clear{};
+        clear.Format   = m_swapFormat;
+        clear.Color[3] = m_clearAlpha;
+
+        if (FAILED(m_device->CreateCommittedResource(
+                &heap, D3D12_HEAP_FLAG_NONE, &rd,
+                D3D12_RESOURCE_STATE_RENDER_TARGET, &clear,
+                IID_PPV_ARGS(&m_msaaTarget)))) {
+            std::cerr << "[D3D12] MSAA target creation failed; falling back to 1 sample\n";
+            m_msaaTarget.Reset();
+            m_msaaCount = 1;
+            return;
+        }
+
+        m_msaaRtv = m_rtvHeap->GetCPUDescriptorHandleForHeapStart();
+        m_msaaRtv.ptr += static_cast<SIZE_T>(kFramesInFlight) * m_rtvDescriptorSize;
+
+        D3D12_RENDER_TARGET_VIEW_DESC rtvDesc{};
+        rtvDesc.Format        = m_swapFormat;
+        rtvDesc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DMS;
+        m_device->CreateRenderTargetView(m_msaaTarget.Get(), &rtvDesc, m_msaaRtv);
+    }
+
+    void D3D12Context::releaseMsaaTarget() {
+        m_msaaTarget.Reset();
+        m_msaaRtv = {};
+        m_msaaCount = 1;
     }
 
     void D3D12Context::createCommandObjects() {
@@ -429,6 +495,7 @@ namespace Dx {
             m_fence.Reset();
             m_commandList.Reset();
             m_allocators.clear();
+            releaseMsaaTarget();
             m_rtvHeap.Reset();
 
             if (m_dcompTarget && m_dcompVisual)
@@ -520,6 +587,7 @@ namespace Dx {
                 "CommandList::Reset");
 
             const uint32_t imageIndex = m_swapchain->GetCurrentBackBufferIndex();
+            const bool msaa = (m_msaaCount > 1);
 
             {
                 D3D12_RESOURCE_BARRIER barrier{};
@@ -528,11 +596,13 @@ namespace Dx {
                 barrier.Transition.pResource = m_backBuffers[imageIndex].Get();
                 barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
                 barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_PRESENT;
-                barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
+                barrier.Transition.StateAfter = msaa
+                    ? D3D12_RESOURCE_STATE_RESOLVE_DEST
+                    : D3D12_RESOURCE_STATE_RENDER_TARGET;
                 m_commandList->ResourceBarrier(1, &barrier);
             }
 
-            const D3D12_CPU_DESCRIPTOR_HANDLE rtv = rtvFor(imageIndex);
+            const D3D12_CPU_DESCRIPTOR_HANDLE rtv = msaa ? m_msaaRtv : rtvFor(imageIndex);
             const float ca = m_clearAlpha;
             const float clearColor[4] = { r * ca, g * ca, b * ca, ca };
             m_commandList->ClearRenderTargetView(rtv, clearColor, 0, nullptr);
@@ -562,13 +632,35 @@ namespace Dx {
                 m_recordFn(fi);
             }
 
+            if (msaa) {
+                D3D12_RESOURCE_BARRIER toSrc{};
+                toSrc.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+                toSrc.Transition.pResource = m_msaaTarget.Get();
+                toSrc.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+                toSrc.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
+                toSrc.Transition.StateAfter  = D3D12_RESOURCE_STATE_RESOLVE_SOURCE;
+                m_commandList->ResourceBarrier(1, &toSrc);
+
+                m_commandList->ResolveSubresource(
+                    m_backBuffers[imageIndex].Get(), 0,
+                    m_msaaTarget.Get(), 0,
+                    m_swapFormat);
+
+                D3D12_RESOURCE_BARRIER toRt = toSrc;
+                toRt.Transition.StateBefore = D3D12_RESOURCE_STATE_RESOLVE_SOURCE;
+                toRt.Transition.StateAfter  = D3D12_RESOURCE_STATE_RENDER_TARGET;
+                m_commandList->ResourceBarrier(1, &toRt);
+            }
+
             {
                 D3D12_RESOURCE_BARRIER barrier{};
                 barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
                 barrier.Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
                 barrier.Transition.pResource = m_backBuffers[imageIndex].Get();
                 barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-                barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
+                barrier.Transition.StateBefore = msaa
+                    ? D3D12_RESOURCE_STATE_RESOLVE_DEST
+                    : D3D12_RESOURCE_STATE_RENDER_TARGET;
                 barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
                 m_commandList->ResourceBarrier(1, &barrier);
             }
@@ -660,6 +752,8 @@ namespace Dx {
             m_device->CreateRenderTargetView(m_backBuffers[i].Get(), &rtvDesc, rtv);
             rtv.ptr += m_rtvDescriptorSize;
         }
+
+        createMsaaTarget();
 
         if (trace) {
             const double t3 = nowMs();

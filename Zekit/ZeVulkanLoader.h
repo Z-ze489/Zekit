@@ -161,6 +161,7 @@ namespace Vk {
 	X(vkGetDeviceQueue)                          \
 	X(vkGetImageMemoryRequirements)              \
 	X(vkGetInstanceProcAddr)                     \
+	X(vkGetPhysicalDeviceImageFormatProperties)  \
 	X(vkGetPhysicalDeviceMemoryProperties)       \
 	X(vkGetPhysicalDeviceProperties)             \
 	X(vkGetPhysicalDeviceProperties2)            \

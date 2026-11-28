@@ -341,7 +341,7 @@ float4 PSMain(VSOutput input) : SV_Target
         pso.NumRenderTargets = 1;
         pso.RTVFormats[0] = rtvFormat;
         pso.DSVFormat = DXGI_FORMAT_UNKNOWN;
-        pso.SampleDesc = { 1, 0 };
+        pso.SampleDesc = { m_ctx->sampleCount(), 0 };
         pso.NodeMask = 0;
         pso.CachedPSO = { nullptr, 0 };
         pso.Flags = D3D12_PIPELINE_STATE_FLAG_NONE;
@@ -353,6 +353,8 @@ float4 PSMain(VSOutput input) : SV_Target
                       << std::hex << static_cast<unsigned>(hr) << std::dec << "\n";
             return false;
         }
+        m_pipelineFormat  = rtvFormat;
+        m_pipelineSamples = m_ctx->sampleCount();
         return true;
     }
 
@@ -726,6 +728,12 @@ float4 PSMain(VSOutput input) : SV_Target
                               const D3D12Context::FrameInfo& frame)
     {
         if (!m_pipeline || !m_ctx) return 0;
+        if (m_pipelineSamples != m_ctx->sampleCount() ||
+            m_pipelineFormat != m_ctx->swapchainFormat()) {
+            m_ctx->waitIdle();
+            m_pipeline.Reset();
+            if (!createPipeline(m_ctx->swapchainFormat())) return 0;
+        }
         if (frame.frameSlot >= m_frames.size()) {
             std::cerr << "[DxUI] Draw: frameSlot out of range ("
                       << frame.frameSlot << " >= " << m_frames.size() << ")\n";

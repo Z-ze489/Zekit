@@ -112,6 +112,7 @@ namespace Vk {
         m_frames.clear();
 
         m_pipeline = VK_NULL_HANDLE;
+        m_pipelineSamples = VK_SAMPLE_COUNT_1_BIT;
         m_pipelineLayout = VK_NULL_HANDLE;
         m_pool = VK_NULL_HANDLE;
         m_setLayout = VK_NULL_HANDLE;
@@ -240,7 +241,7 @@ namespace Vk {
 
         VkPipelineMultisampleStateCreateInfo ms{};
         ms.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-        ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+        ms.rasterizationSamples = m_ctx->sampleCount();
         ms.sampleShadingEnable = VK_FALSE;
 
         VkPipelineDepthStencilStateCreateInfo ds{};
@@ -292,6 +293,7 @@ namespace Vk {
         vkDestroyShaderModule(dev, vertModule, nullptr);
         vkDestroyShaderModule(dev, fragModule, nullptr);
 
+        if (r == VK_SUCCESS) m_pipelineSamples = m_ctx->sampleCount();
         return ok(r, "vkCreateGraphicsPipelines");
     }
 
@@ -640,6 +642,14 @@ namespace Vk {
     int VkUIRenderer::Draw(const Kit::FrameCollector& fc, const VulkanContext::FrameInfo& frame)
     {
         if (m_pipeline == VK_NULL_HANDLE || !m_ctx) return 0;
+
+        if (m_pipelineSamples != m_ctx->sampleCount()) {
+            m_ctx->waitIdle();
+            vkDestroyPipeline(m_ctx->device(), m_pipeline, nullptr);
+            m_pipeline = VK_NULL_HANDLE;
+            if (!createPipeline()) return 0;
+        }
+
         if (frame.frameSlot >= m_frames.size()) {
             std::cerr << "[VkUI] Draw: frameSlot out of range ("
                       << frame.frameSlot << " >= " << m_frames.size() << ")\n";
