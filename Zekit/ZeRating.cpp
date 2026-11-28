@@ -204,6 +204,18 @@ namespace Kit {
         requestRepaint();
     }
 
+    bool Rating::HitTest(float px, float py) const {
+        if (!Widget::HitTest(px, py)) return false;
+
+        const float s = (starSize_ > 0.0f) ? starSize_ : themeStarSize_;
+        const float g = (gap_ >= 0.0f) ? gap_ : themeGap_;
+        const float band = s * static_cast<float>(maxStars_)
+                         + g * static_cast<float>(maxStars_ - 1);
+        const float slack = (g > 2.0f) ? g : 2.0f;
+
+        return px <= x() + band + slack;
+    }
+
     bool Rating::OnMousePress(MouseEvent& e) {
         if (!isEnabled() || readOnly_) return false;
         if (e.button != MouseButton::Left) return false;
@@ -234,6 +246,15 @@ namespace Kit {
         }
 
         if (!hoverPreview_) return false;
+
+        if (!HitTest(e.x, e.y)) {
+            if (hoverValue_ >= 0.0f) {
+                hoverValue_ = -1.0f;
+                requestRepaint();
+            }
+            return false;
+        }
+
         const float v = valueAtX(e.x);
         if (v == hoverValue_) return false;
         hoverValue_ = v;
