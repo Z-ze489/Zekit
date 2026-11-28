@@ -41,7 +41,9 @@
  *
  * @note The feel is unchanged: the hit area is still the `handleWidth` gap (default 6px), only painted thinner.
  *
- * @note Only two panels are supported. For three or more, nest: `Splitter(Splitter(a,b), c)`.
+ * @note Any number of panels (2 and up): `AddPane` appends, and every gap between two neighbours becomes
+ *       its own draggable bar. `SetFirst` / `SetSecond` are just `AddPane` pinned to slot 0 / 1, so the
+ *       two-panel usage below still reads the same.
  * @note `Panel` does not receive theme injection (`Panel::ApplyTheme` is empty), so this class only takes
  *       the two colors from the `splitter` section and does not touch the base class.
  *
@@ -54,6 +56,7 @@
 
 #include <algorithm>
 #include <utility>
+#include <vector>
 
 namespace Kit {
 
@@ -79,35 +82,47 @@ namespace Kit {
          * @note The first panel is the one with a fixed main-axis size; dragging changes its size.
          */
         template<class T>
-        T& SetFirst(T&& w) {
-            T& ref = Panel::AddChild(std::forward<T>(w));
-            first_ = &ref;
-            ref.SetFlexGrow(0.0f);                 // fixed size, does not share the remainder
-            if (second_) second_->SetFlexGrow(1.0f);
-            Invalidate();
-            return ref;
-        }
+        T& SetFirst(T&& w) { return setPaneAt(0, std::forward<T>(w)); }
 
-        /**
-         * @brief Sets the second panel (right / bottom)
-         * @param w widget value (an lvalue is moved internally)
-         * @return reference to the copy in the tree (reference is stable)
-         * @note The second panel has `flexGrow = 1` and takes all remaining space besides the first panel and the splitter bar.
-         */
         template<class T>
-        T& SetSecond(T&& w) {
-            T& ref = Panel::AddChild(std::forward<T>(w));
-            second_ = &ref;
-            ref.SetFlexGrow(1.0f);                 // takes the remainder
-            if (first_) first_->SetFlexGrow(0.0f);
-            Invalidate();
-            return ref;
-        }
+        T& SetSecond(T&& w) { return setPaneAt(1, std::forward<T>(w)); }
+
+        /// @brief Appends a panel after the last one (2, 3, ... panels in one splitter, one bar per gap)
+        template<class T>
+        T& AddPane(T&& w) { return setPaneAt(panes_.size(), std::forward<T>(w)); }
 
         /// @brief First panel (returns nullptr if not set)
-        Widget* first() const { return first_; }
+        Widget* first() const { return paneAt(0); }
         /// @brief Second panel (returns nullptr if not set)
-        Widget* second() const { return second_; }
+        Widget* second() const { return paneAt(1); }
+
+        /// @brief Number of panels added so far (empty slots left by an unset SetFirst/SetSecond count)
+        int paneCount() const { return static_cast<int>(panes_.size()); }
+        /// @brief Panel at index i (returns nullptr when out of range or the slot was never filled)
+        Widget* pane(int i) const { return paneAt(i); }
+
+        // -------------------------------------------------------------------
+        //  Per-panel size (panels other than the last)
+        // -------------------------------------------------------------------
+        // The last panel always takes the remainder, so it has no size of its own.
+        // Panels keep a ratio rather than pixels, for the reason spelled out on firstRatio().
+
+        /// @brief Sets panel i's main-axis size in pixels (converted to a ratio; clamped by its minimum)
+        void SetPaneSize(int i, float px);
+        /// @brief Panel i's current main-axis size in pixels (0 = not measured yet / out of range)
+        float paneSize(int i) const;
+        /// @brief Sets panel i's share of the available main axis (0~1)
+        void SetPaneRatio(int i, float r);
+        /// @brief Panel i's share of the available main axis (0 = not yet determined)
+        float paneRatio(int i) const;
+
+        /// @brief Minimum main-axis size of panel i (default 32)
+        void SetMinPane(int i, float px);
+        /// @brief Minimum main-axis size of panel i
+        float minPane(int i) const;
+
+        /// @brief Index of the bar currently under the pointer or being dragged (-1 = none)
+        int activeHandle() const { return dragging_ ? dragHandle_ : hoverHandle_; }
 
         // -------------------------------------------------------------------
         //  Size
@@ -122,7 +137,7 @@ namespace Kit {
         ///       and already including the first panel's own min/max clamping). In extreme cases layout may squeeze it further
         ///       (the container really does not fit), and this value is still the "intended value" -- precisely because of that,
         ///       the ratio can be restored exactly when the window is pulled back to its original size.
-        float firstSize() const { return firstSize_; }
+        float firstSize() const { return paneSize(0); }
 
         /// @brief The first panel's share of the available main-axis length (0~1)
         ///
@@ -134,7 +149,7 @@ namespace Kit {
         ///  So: dragging / `SetFirstSize` change the ratio; when the container main-axis length changes (resize / maximize /
         ///  restore), pixels are recomputed from this ratio. `firstSize()` and it are always consistent with each other.
         /// @note 0 = not yet determined (the next layout starts at 40%).
-        float firstRatio() const { return firstRatio_; }
+        float firstRatio() const { return paneRatio(0); }
 
         /// @brief Sets the ratio directly (0~1, clamped by the minimum size)
         void SetFirstRatio(float r);
@@ -143,8 +158,8 @@ namespace Kit {
         void SetMinFirst(float px);
         /// @brief Minimum main-axis size of the second panel (default 32)
         void SetMinSecond(float px);
-        float minFirst() const { return minFirst_; }
-        float minSecond() const { return minSecond_; }
+        float minFirst() const { return minPane(0); }
+        float minSecond() const { return minPane(1); }
 
         // -------------------------------------------------------------------
         //  Splitter bar appearance
@@ -211,54 +226,85 @@ namespace Kit {
 
     protected:
         /// @brief Whether the second panel participates in the split (present and visible)
-        /// @note After the app calls `SetVisible(false)` on a collapsible panel such as a "details pane", there is no split
-        ///       any more: the first panel fills the main axis, and the splitter bar is neither painted nor clickable. This is decided
-        ///       per frame (computed in `DoLayout` / `handleRect`), so it stays consistent on window resize --
-        ///       the caller does not have to compute "how much width is left" and manually change the first panel size.
-        bool secondVisible() const { return second_ != nullptr && second_->isVisible(); }
+        bool secondVisible() const { return paneAt(1) != nullptr && paneAt(1)->isVisible(); }
 
-        /// @brief Splitter bar rectangle (shared by painting and hit testing -- prevents "looks here but cannot be clicked")
-        /// @return false = not yet two panels / thickness is 0 / second panel invisible / degenerate geometry
-        bool handleRect(float& x, float& y, float& w, float& h) const;
+        /// @brief Indices of the panels that take part in the split this frame (non-null and visible)
+        std::vector<int> visiblePanes() const;
 
-        /// @brief Whether (px, py) falls on the splitter bar
-        bool hitHandle(float px, float py) const;
+        /// @brief Splitter bar rectangle of gap `index` (gap i sits between visible panel i and i+1)
+        /// @return false = index out of range / thickness is 0 / degenerate geometry
+        bool handleRect(int index, float& x, float& y, float& w, float& h) const;
 
-        /// @brief Sets the first panel's main-axis size to px (written back after clamping by the minimum size and the container size)
+        /// @brief Which gap (px, py) falls on, -1 = none
+        int handleAt(float px, float py) const;
+
+        /// @brief Whether (px, py) falls on any splitter bar
+        bool hitHandle(float px, float py) const { return handleAt(px, py) >= 0; }
+
+        /// @brief Number of draggable gaps this frame
+        int handleCount() const;
+
+        /// @brief Writes a panel's main-axis size and flex grow
+        void setPaneMain(Widget* w, float px, float grow);
+
+        /// @brief Reads a panel's current main-axis size
+        float mainSizeOf(const Widget* w) const;
+
+        /// @brief Largest of SetMinPane and the panel's own SetMinWidth / SetMinHeight
+        float minMainOf(int i) const;
+
+        /// @brief Sets the first panel's main-axis size to px (legacy entry point of SetFirstSize)
         /// @param recordRatio whether to record this clamp result as the "user intent ratio"
-        /// @details
-        ///  * This parameter is the root fix for "shrink then enlarge, the share drifts"; do not delete it casually:
-        ///    callers of this function fall into two kinds --
-        ///      1. user intent (`SetFirstSize` / `SetFirstRatio` / dragging the splitter bar):
-        ///         pass true. Wherever the user drags or whatever they set becomes the new ratio baseline.
-        ///      2. conversion after the container size changed (recomputed by ratio in `DoLayout`):
-        ///         pass false. Here `px = ratio x available length`, and it only needs to land on the geometry;
-        ///         once it is clamped by the minimum size here (window shrunk very narrow),
-        ///         that clamped value only reflects "it does not fit at this moment", not the user's intent --
-        ///         recording it into `firstRatio_` permanently pollutes the ratio:
-        ///         measured (`_probe_out/splitter_ratio_probe.cpp`, minFirst=220,
-        ///         window 1000 -> 300 -> 1000) the left column goes 397.6 -> 743.8,
-        ///         and what the user sees is "shrink then enlarge, the split share visibly shifts".
         void applyFirstSize(float px, bool recordRatio = true);
 
     private:
+        template<class T>
+        T& setPaneAt(size_t idx, T&& w) {
+            T& ref = Panel::AddChild(std::forward<T>(w));
+            if (panes_.size() <= idx) {
+                panes_.resize(idx + 1, nullptr);
+                paneSizes_.resize(idx + 1, 0.0f);
+                paneRatios_.resize(idx + 1, 0.0f);
+                paneMins_.resize(idx + 1, 32.0f);
+            }
+            panes_[idx] = &ref;
+            ref.SetFlexGrow(0.0f);
+            if (!explicitRatios_) resetDefaultRatios();
+            Invalidate();
+            return ref;
+        }
+
+        Widget* paneAt(int i) const {
+            return (i >= 0 && i < static_cast<int>(panes_.size())) ? panes_[i] : nullptr;
+        }
+
+        /// @brief Equal shares (except the classic 40/60 two-panel default) while the app has not set a size yet
+        void resetDefaultRatios();
+
+        /// @brief Makes the last panel absorb the remainder, so the shares always add up to 1
+        void rebalanceRatios(int fixedIndex);
+
+        /// @brief Available main-axis length shared by the panels (container minus the bars)
+        float availableMainAxis() const;
+
+        /// @brief Moves the bar at gap `index` by delta pixels (clamped by both neighbours' minimum sizes)
+        void dragHandleBy(int index, float delta);
+
         bool  horizontal_ = true;    /// < left-right split?
         float handleW_ = 6.0f;       /// < splitter bar thickness = gap between the two panels
         float handleRadius_ = 2.0f;  /// < splitter bar corner radius
-        float minFirst_ = 32.0f;
-        float minSecond_ = 32.0f;
-        float firstSize_ = 0.0f;     /// < first panel's current main-axis size (0 = not yet determined)
-        float firstRatio_ = 0.0f;    /// < first panel's share of the available main-axis length (0 = not yet determined)
-        float lastAvail_ = -1.0f;    /// < available main-axis length of the previous layout (detects container change; -1 = first round)
-        bool  collapsed_ = false;    /// < second panel was invisible (collapsed) in the previous round
 
-        Widget* first_ = nullptr;    /// < first panel (borrowed; heap object address is stable, does not become invalid when the value moves)
-        Widget* second_ = nullptr;   /// < second panel (borrowed)
+        std::vector<Widget*> panes_;      /// < panels in order (borrowed; heap addresses are stable)
+        std::vector<float>   paneSizes_;  /// < main-axis size of each panel from the last layout
+        std::vector<float>   paneRatios_; /// < share of the available main axis (last panel absorbs the remainder)
+        std::vector<float>   paneMins_;   /// < minimum main-axis size of each panel
+        bool explicitRatios_ = false;     /// < the app has set a size/ratio, so the default split no longer applies
 
         bool  dragging_ = false;
-        float dragStartPos_ = 0.0f;  /// < main-axis coordinate at press
-        float dragStartSize_ = 0.0f; /// < first panel size at press
-        bool  hoverHandle_ = false;  /// < whether the pointer is hovering over the splitter bar
+        int   dragHandle_ = -1;           /// < gap being dragged (-1 = none)
+        float dragStartPos_ = 0.0f;       /// < main-axis coordinate at press
+        std::vector<float> dragStartSizes_; /// < panel sizes at press (restored on every move, so the drag never accumulates)
+        int   hoverHandle_ = -1;          /// < gap under the pointer (-1 = none)
 
         float   handleThickness_ = 3.0f;           /// < grip thickness while hovering / dragging
         float   handleInset_ = 8.0f;               /// < inset at both ends of the grip

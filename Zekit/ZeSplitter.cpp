@@ -15,6 +15,8 @@ namespace Kit {
 
     namespace {
         constexpr float kHitSlop = 2.0f;
+        constexpr float kDefaultMin = 32.0f;
+        constexpr float kTwoPaneFirst = 0.4f;
     }
 
     Splitter::Splitter(bool horizontal) : horizontal_(horizontal) {
@@ -30,7 +32,6 @@ namespace Kit {
         if (horizontal_ == on) return;
         horizontal_ = on;
         SetDirection(on ? FlexDirection::Row : FlexDirection::Column);
-        lastAvail_ = -1.0f;
         Invalidate();
         RequestWindowRedraw();
     }
@@ -38,7 +39,6 @@ namespace Kit {
     void Splitter::SetHandleWidth(float px) {
         handleW_ = (px > 0.0f) ? px : 0.0f;
         SetGap(handleW_, handleW_);
-        lastAvail_ = -1.0f;
         Invalidate();
         RequestWindowRedraw();
     }
@@ -61,13 +61,135 @@ namespace Kit {
         RequestWindowRedraw();
     }
 
-    void Splitter::SetMinFirst(float px) { minFirst_ = (px > 0.0f) ? px : 0.0f;   RequestWindowRedraw();}
-    void Splitter::SetMinSecond(float px) { minSecond_ = (px > 0.0f) ? px : 0.0f;   RequestWindowRedraw();}
-
     void Splitter::ApplyTheme(const Theme& t) {
         handleColor_ = t.splitter.handleColor;
         handleActiveColor_ = t.splitter.handleActiveColor;
         handleRadius_ = (t.splitter.radius > 0.0f) ? t.splitter.radius : 0.0f;
+    }
+
+    void Splitter::resetDefaultRatios() {
+        int n = 0;
+        for (Widget* w : panes_) if (w) ++n;
+        if (n <= 0) return;
+
+        if (n == 2) {
+            paneRatios_[0] = kTwoPaneFirst;
+            paneRatios_[1] = 1.0f - kTwoPaneFirst;
+            return;
+        }
+
+        const float each = 1.0f / static_cast<float>(n);
+        for (size_t i = 0; i < panes_.size(); ++i)
+            paneRatios_[i] = panes_[i] ? each : 0.0f;
+    }
+
+    std::vector<int> Splitter::visiblePanes() const {
+        std::vector<int> vis;
+        for (int i = 0; i < static_cast<int>(panes_.size()); ++i)
+            if (panes_[i] && panes_[i]->isVisible()) vis.push_back(i);
+        return vis;
+    }
+
+    int Splitter::handleCount() const {
+        const int n = static_cast<int>(visiblePanes().size());
+        return (n > 1) ? n - 1 : 0;
+    }
+
+    float Splitter::availableMainAxis() const {
+        const float axis = horizontal_ ? width() : height();
+        return std::max(0.0f, axis - handleW_ * static_cast<float>(handleCount()));
+    }
+
+    void Splitter::setPaneMain(Widget* w, float px, float grow) {
+        if (!w) return;
+        if (horizontal_) w->SetWidth(px);
+        else             w->SetHeight(px);
+        w->SetFlexGrow(grow);
+    }
+
+    float Splitter::minMainOf(int i) const {
+        const Widget* w = (i >= 0 && i < static_cast<int>(panes_.size())) ? panes_[i] : nullptr;
+        float m = minPane(i);
+        if (w) m = std::max(m, horizontal_ ? w->minWidth() : w->minHeight());
+        return m;
+    }
+
+    float Splitter::mainSizeOf(const Widget* w) const {
+        if (!w) return 0.0f;
+        return horizontal_ ? w->width() : w->height();
+    }
+
+    void Splitter::SetMinPane(int i, float px) {
+        if (i < 0) return;
+        if (static_cast<size_t>(i) >= paneMins_.size())
+            paneMins_.resize(i + 1, kDefaultMin);
+        paneMins_[i] = (px > 0.0f) ? px : 0.0f;
+        Invalidate();
+        RequestWindowRedraw();
+    }
+
+    float Splitter::minPane(int i) const {
+        if (i < 0 || static_cast<size_t>(i) >= paneMins_.size()) return kDefaultMin;
+        return paneMins_[i];
+    }
+
+    void Splitter::SetMinFirst(float px)  { SetMinPane(0, px); }
+    void Splitter::SetMinSecond(float px) { SetMinPane(1, px); }
+
+    float Splitter::paneSize(int i) const {
+        if (i < 0 || static_cast<size_t>(i) >= paneSizes_.size()) return 0.0f;
+        return paneSizes_[i];
+    }
+
+    float Splitter::paneRatio(int i) const {
+        if (i < 0 || static_cast<size_t>(i) >= paneRatios_.size()) return 0.0f;
+        return paneRatios_[i];
+    }
+
+    void Splitter::rebalanceRatios(int fixedIndex) {
+        const std::vector<int> vis = visiblePanes();
+        if (vis.size() < 2) return;
+
+        const int last = vis.back();
+        if (last == fixedIndex) return;
+
+        float sum = 0.0f;
+        for (int i : vis) if (i != last) sum += paneRatios_[i];
+        paneRatios_[last] = std::max(0.0f, 1.0f - sum);
+    }
+
+    void Splitter::SetPaneRatio(int i, float r) {
+        if (i < 0 || i >= static_cast<int>(panes_.size()) || !panes_[i]) return;
+
+        paneRatios_[i] = std::clamp(r, 0.0f, 1.0f);
+        explicitRatios_ = true;
+        rebalanceRatios(i);
+        Invalidate();
+        RequestWindowRedraw();
+    }
+
+    void Splitter::SetPaneSize(int i, float px) {
+        if (i < 0 || i >= static_cast<int>(panes_.size()) || !panes_[i]) return;
+
+        const float avail = availableMainAxis();
+        if (avail <= 0.0f) {
+            paneSizes_[i] = 0.0f;
+            setPaneMain(panes_[i], std::max(0.0f, px), 0.0f);
+            RequestWindowRedraw();
+            return;
+        }
+
+        const std::vector<int> vis = visiblePanes();
+        const bool trailing = !vis.empty() && vis.back() == i && vis.size() >= 2;
+        if (trailing) {
+            const int prev = vis[vis.size() - 2];
+            float others = 0.0f;
+            for (int j : vis) if (j != i && j != prev) others += paneSizes_[j];
+            SetPaneSize(prev, avail - others - std::max(0.0f, px));
+            return;
+        }
+
+        SetPaneRatio(i, std::max(0.0f, px) / avail);
     }
 
     void Splitter::SetFirstSize(float px) {
@@ -75,143 +197,157 @@ namespace Kit {
         RequestWindowRedraw();
     }
 
-    void Splitter::SetFirstRatio(float r) {
-        if (!first_) return;
-        const float axis = horizontal_ ? width() : height();
-        const float avail = std::max(0.0f, axis - handleW_);
-        if (avail <= 0.0f) {
-            firstRatio_ = std::clamp(r, 0.0f, 1.0f);
-            firstSize_ = 0.0f;
-            return;
-        }
-        applyFirstSize(std::clamp(r, 0.0f, 1.0f) * avail);
-        RequestWindowRedraw();
-    }
+    void Splitter::SetFirstRatio(float r) { SetPaneRatio(0, r); }
 
     void Splitter::applyFirstSize(float px, bool recordRatio) {
-        if (!first_) return;
+        if (panes_.empty() || !panes_[0]) return;
 
-        const float axis = horizontal_ ? width() : height();
-        const float avail = std::max(0.0f, axis - handleW_);
-
-        float v = std::max(px, 0.0f);
-        if (avail > 0.0f) {
-            const float hi = std::max(minFirst_, avail - minSecond_);
-            v = std::clamp(v, minFirst_, hi);
+        if (recordRatio) {
+            SetPaneSize(0, px);
+            return;
         }
 
-        if (horizontal_) first_->SetWidth(v);
-        else             first_->SetHeight(v);
-
-        const float accepted = horizontal_ ? first_->width() : first_->height();
-        firstSize_ = accepted;
-
-        if (recordRatio && avail > 0.0f)
-            firstRatio_ = accepted / avail;
-
+        const std::vector<int> vis = visiblePanes();
+        const bool trailing = !vis.empty() && vis.back() == 0;
+        setPaneMain(panes_[0], trailing ? 0.0f : std::max(0.0f, px), trailing ? 1.0f : 0.0f);
     }
 
     void Splitter::DoLayout() {
-        if (!secondVisible()) {
-            collapsed_ = true;
-            if (first_) {
-                const float axis = horizontal_ ? width() : height();
-                if (axis > 0.0f) {
-                    if (horizontal_) first_->SetWidth(axis);
-                    else             first_->SetHeight(axis);
-                }
-            }
+        const std::vector<int> vis = visiblePanes();
+        const float axis = horizontal_ ? width() : height();
+
+        if (axis <= 0.0f || vis.empty()) {
             Panel::DoLayout();
             return;
         }
 
-        const float axis = horizontal_ ? width() : height();
-        const float avail = std::max(0.0f, axis - handleW_);
+        if (vis.size() == 1) {
+            setPaneMain(panes_[vis[0]], 0.0f, 1.0f);
+            Panel::DoLayout();
+            paneSizes_[vis[0]] = mainSizeOf(panes_[vis[0]]);
+            return;
+        }
 
-        if (first_ && avail > 0.0f) {
-            const float curPref = horizontal_ ? first_->prefWidth() : first_->prefHeight();
+        const float avail = availableMainAxis();
 
-            if (collapsed_) {
-                collapsed_ = false;
-                applyFirstSize((firstRatio_ > 0.0f ? firstRatio_ : 0.4f) * avail, false);
-            }
-            else if (curPref > 0.0f && std::fabs(curPref - firstSize_) > 0.5f) {
-                applyFirstSize(curPref, true);
-            }
-            else if (std::fabs(avail - lastAvail_) > 0.5f) {
-                if (firstRatio_ > 0.0f) {
-                    applyFirstSize(firstRatio_ * avail, false);
-                }
-                else {
-                    applyFirstSize(firstSize_ > 0.0f ? firstSize_ : 0.4f * avail, true);
-                }
+        for (size_t k = 0; k + 1 < vis.size(); ++k) {
+            const int i = vis[k];
+            const float pref = horizontal_ ? panes_[i]->prefWidth() : panes_[i]->prefHeight();
+            if (paneSizes_[i] > 0.0f && pref > 0.0f && std::fabs(pref - paneSizes_[i]) > 0.5f) {
+                paneSizes_[i] = pref;
+                if (avail > 0.0f) paneRatios_[i] = pref / avail;
+                explicitRatios_ = true;
             }
         }
 
+        float sum = 0.0f;
+        for (int i : vis) sum += paneRatios_[i];
+        if (sum <= 0.0f) {
+            resetDefaultRatios();
+            sum = 0.0f;
+            for (int i : vis) sum += paneRatios_[i];
+            if (sum <= 0.0f) {
+                const float each = 1.0f / static_cast<float>(vis.size());
+                for (int i : vis) paneRatios_[i] = each;
+                sum = 1.0f;
+            }
+        }
+
+        const int last = vis.back();
+        float used = 0.0f;
+        for (size_t k = 0; k + 1 < vis.size(); ++k) {
+            const int i = vis[k];
+
+            float restMin = 0.0f;
+            for (size_t j = k + 1; j < vis.size(); ++j) restMin += minMainOf(vis[j]);
+
+            float px = avail * paneRatios_[i] / sum;
+            const float lo = minMainOf(i);
+            const float hi = std::max(lo, avail - used - restMin);
+            px = std::clamp(px, lo, hi);
+
+            setPaneMain(panes_[i], px, 0.0f);
+            used += px;
+        }
+        setPaneMain(panes_[last], 0.0f, 1.0f);
+
         Panel::DoLayout();
 
-        lastAvail_ = avail;
+        for (int i : vis) paneSizes_[i] = mainSizeOf(panes_[i]);
     }
 
-    bool Splitter::handleRect(float& rx, float& ry, float& rw, float& rh) const {
-        if (!first_ || handleW_ <= 0.0f) return false;
-        if (!secondVisible()) return false;
+    bool Splitter::handleRect(int index, float& rx, float& ry, float& rw, float& rh) const {
+        if (handleW_ <= 0.0f) return false;
+
+        const std::vector<int> vis = visiblePanes();
+        if (index < 0 || index + 1 >= static_cast<int>(vis.size())) return false;
+
+        Widget* before = panes_[vis[index]];
+        if (!before) return false;
 
         if (horizontal_) {
-            rx = first_->x() + first_->width();
+            rx = before->x() + before->width();
             ry = y();
             rw = handleW_;
             rh = height();
         }
         else {
             rx = x();
-            ry = first_->y() + first_->height();
+            ry = before->y() + before->height();
             rw = width();
             rh = handleW_;
         }
         return rw > 0.0f && rh > 0.0f;
     }
 
-    bool Splitter::hitHandle(float px, float py) const {
-        float rx, ry, rw, rh;
-        if (!handleRect(rx, ry, rw, rh)) return false;
-        return px >= rx - kHitSlop && px < rx + rw + kHitSlop
-            && py >= ry - kHitSlop && py < ry + rh + kHitSlop;
+    int Splitter::handleAt(float px, float py) const {
+        const int n = handleCount();
+        for (int i = 0; i < n; ++i) {
+            float rx, ry, rw, rh;
+            if (!handleRect(i, rx, ry, rw, rh)) continue;
+            if (px >= rx - kHitSlop && px < rx + rw + kHitSlop
+                && py >= ry - kHitSlop && py < ry + rh + kHitSlop)
+                return i;
+        }
+        return -1;
     }
 
     void Splitter::Paint(FrameCollector& fc) const {
         Panel::Paint(fc);
 
-        float rx, ry, rw, rh;
-        if (!handleRect(rx, ry, rw, rh)) return;
+        const int n = handleCount();
+        for (int i = 0; i < n; ++i) {
+            float rx, ry, rw, rh;
+            if (!handleRect(i, rx, ry, rw, rh)) continue;
 
-        const bool active = dragging_ || hoverHandle_;
+            const bool active = (dragging_ && dragHandle_ == i) || (!dragging_ && hoverHandle_ == i);
 
-        if (active && handleActiveColor_.a > 0.0f && handleThickness_ > 0.0f) {
-            const float t = std::min(handleThickness_, std::min(rw, rh));
-            const float along = horizontal_ ? rh : rw;
-            const float inset = std::min(handleInset_, (along - t) * 0.5f);
-            const float span = std::max(t, along - inset * 2.0f);
-            const float r = std::min(handleRadius_ > 0.0f ? handleRadius_ : t * 0.5f, t * 0.5f);
+            if (active && handleActiveColor_.a > 0.0f && handleThickness_ > 0.0f) {
+                const float t = std::min(handleThickness_, std::min(rw, rh));
+                const float along = horizontal_ ? rh : rw;
+                const float inset = std::min(handleInset_, (along - t) * 0.5f);
+                const float span = std::max(t, along - inset * 2.0f);
+                const float r = std::min(handleRadius_ > 0.0f ? handleRadius_ : t * 0.5f, t * 0.5f);
+                if (horizontal_) {
+                    const float x = rx + (rw - t) * 0.5f;
+                    drawutil::PaintRoundedRect(fc, x, ry + (rh - span) * 0.5f, t, span, r, handleActiveColor_);
+                }
+                else {
+                    const float y = ry + (rh - t) * 0.5f;
+                    drawutil::PaintRoundedRect(fc, rx + (rw - span) * 0.5f, y, span, t, r, handleActiveColor_);
+                }
+                continue;
+            }
+
+            if (handleColor_.a <= 0.0f) continue;
             if (horizontal_) {
-                const float x = rx + (rw - t) * 0.5f;
-                drawutil::PaintRoundedRect(fc, x, ry + (rh - span) * 0.5f, t, span, r, handleActiveColor_);
+                const float x = rx + (rw - 1.0f) * 0.5f;
+                drawutil::PaintRoundedRect(fc, x, ry, 1.0f, rh, 0.0f, handleColor_);
             }
             else {
-                const float y = ry + (rh - t) * 0.5f;
-                drawutil::PaintRoundedRect(fc, rx + (rw - span) * 0.5f, y, span, t, r, handleActiveColor_);
+                const float y = ry + (rh - 1.0f) * 0.5f;
+                drawutil::PaintRoundedRect(fc, rx, y, rw, 1.0f, 0.0f, handleColor_);
             }
-            return;
-        }
-
-        if (handleColor_.a <= 0.0f) return;
-        if (horizontal_) {
-            const float x = rx + (rw - 1.0f) * 0.5f;
-            drawutil::PaintRoundedRect(fc, x, ry, 1.0f, rh, 0.0f, handleColor_);
-        }
-        else {
-            const float y = ry + (rh - 1.0f) * 0.5f;
-            drawutil::PaintRoundedRect(fc, rx, y, rw, 1.0f, 0.0f, handleColor_);
         }
     }
 
@@ -225,16 +361,52 @@ namespace Kit {
         RequestWindowRedraw();
     }
 
+    void Splitter::dragHandleBy(int index, float delta) {
+        const std::vector<int> vis = visiblePanes();
+        if (index < 0 || index + 1 >= static_cast<int>(vis.size())) return;
+
+        const int a = vis[index];
+        const int b = vis[index + 1];
+        if (static_cast<size_t>(a) >= dragStartSizes_.size()) return;
+
+        const float sa = dragStartSizes_[a];
+        const float sb = (static_cast<size_t>(b) < dragStartSizes_.size())
+                       ? dragStartSizes_[b] : paneSizes_[b];
+        const float total = sa + sb;
+        const float lo = minMainOf(a);
+        const float hi = total - minMainOf(b);
+
+        const float na = (hi >= lo) ? std::clamp(sa + delta, lo, hi) : sa;
+        const float nb = total - na;
+
+        const float avail = availableMainAxis();
+        if (avail > 0.0f) {
+            paneRatios_[a] = na / avail;
+            paneRatios_[b] = nb / avail;
+        }
+
+        setPaneMain(panes_[a], na, 0.0f);
+        if (b == vis.back()) setPaneMain(panes_[b], 0.0f, 1.0f);
+        else                 setPaneMain(panes_[b], nb, 0.0f);
+
+        paneSizes_[a] = na;
+        explicitRatios_ = true;
+    }
+
     bool Splitter::OnMousePress(MouseEvent& e) {
         if (e.button != MouseButton::Left) return false;
-        if (!hitHandle(e.x, e.y)) return false;
+
+        const int h = handleAt(e.x, e.y);
+        if (h < 0) return false;
 
         dragging_ = true;
+        dragHandle_ = h;
         dragStartPos_ = horizontal_ ? e.x : e.y;
-        dragStartSize_ = first_ ? (horizontal_ ? first_->width() : first_->height())
-                                : firstSize_;
-        RequestWindowRedraw();
+        dragStartSizes_.assign(panes_.size(), 0.0f);
+        for (size_t i = 0; i < panes_.size(); ++i)
+            dragStartSizes_[i] = mainSizeOf(panes_[i]);
 
+        RequestWindowRedraw();
         e.accept();
         return true;
     }
@@ -242,12 +414,12 @@ namespace Kit {
     bool Splitter::OnMouseMove(MouseEvent& e) {
         if (dragging_) {
             const float cur = horizontal_ ? e.x : e.y;
-            applyFirstSize(dragStartSize_ + (cur - dragStartPos_));
+            dragHandleBy(dragHandle_, cur - dragStartPos_);
             e.accept();
             return true;
         }
 
-        const bool over = hitHandle(e.x, e.y);
+        const int over = handleAt(e.x, e.y);
         if (over != hoverHandle_) {
             hoverHandle_ = over;
             RequestWindowRedraw();
@@ -260,22 +432,21 @@ namespace Kit {
         if (!dragging_) return false;
 
         dragging_ = false;
-        hoverHandle_ = hitHandle(e.x, e.y);
+        dragHandle_ = -1;
+        hoverHandle_ = handleAt(e.x, e.y);
         RequestWindowRedraw();
         e.accept();
         return true;
     }
 
     void Splitter::OnMouseLeave() {
-        if (hoverHandle_) {
-            hoverHandle_ = false;
+        if (hoverHandle_ >= 0) {
+            hoverHandle_ = -1;
             RequestWindowRedraw();
         }
     }
 
     Cursor Splitter::cursorAt(float x, float y) const {
-        if (!secondVisible()) return Cursor::Arrow;
-
         if (dragging_ || hitHandle(x, y))
             return horizontal_ ? Cursor::SizeWE : Cursor::SizeNS;
 
