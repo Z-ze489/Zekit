@@ -2472,12 +2472,17 @@ namespace Kit {
 		//   - Tab cycles to the next focusable widget within the focus chain.
 		// -------------------------------------------------------------------
 
+	public:
 		// Gives w focus (w == nullptr = clear focus); edge-notifies OnFocusIn/Out.
+		// This is the only way to hand out focus: widgets must not grab it themselves
+		// (Widget::setFocused is protected and reserved for this call).
 		void setFocusedWidget(Widget* w);
 
 		// The current focused widget (with a liveness check: it may have been detached from
 		// the tree).
 		Widget* focusedWidget() const;
+
+	private:
 
 		// Hit-test convenience entry: finds the topmost widget hit at this point among the
 		// window's top-level widgets.
