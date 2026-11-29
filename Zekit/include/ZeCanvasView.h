@@ -54,12 +54,13 @@ namespace Kit {
     // Child (WS_CHILD): real child window, clipped to the host client area; use
     // for OpenGL (WGL works fine on child windows).
     // OwnedWindow (WS_POPUP owned window): separate HWND, repositioned by the
-    // canvas each frame. Required for D3D12 / Vulkan because swap chains cannot
-    // attach to child windows (CreateSwapChainForHwnd rejects them). Cost: the
-    // library must reposition it whenever the host moves.
+    // canvas each frame. Required for D3D12 (CreateSwapChainForHwnd rejects
+    // WS_CHILD). NOT required for Vulkan on Win32: vkCreateWin32SurfaceKHR
+    // accepts a child HWND and that path presents correctly, while the popup
+    // path currently presents to nothing there -- prefer Child for Vulkan.
     enum class CanvasSurface {
         Child,        // Real child window (GL default)
-        OwnedWindow   // Owned top-level window (D3D12 / Vulkan default)
+        OwnedWindow   // Owned top-level window (required by D3D12; avoid for Vulkan on Win32)
     };
 
     // How the canvas is presented: embedded in the host layout or standalone.
