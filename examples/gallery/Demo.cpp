@@ -2419,10 +2419,13 @@ void Demo::BuildChartPage(Kit::Panel& page) {
         sp.SetMinHeight(110.0f);
         Kit::Panel& left = sp.SetFirst(ToneTile("Pane A", "面板 A", TileTone::Sunken));
         left.SetMinWidth(80.0f);
-        Kit::Panel& right = sp.SetSecond(ToneTile("Pane B", "面板 B", TileTone::Sunken));
+        Kit::Panel& mid = sp.AddPane(ToneTile("Pane B", "面板 B", TileTone::Sunken));
+        mid.SetMinWidth(80.0f);
+        Kit::Panel& right = sp.AddPane(ToneTile("Pane C", "面板 C", TileTone::Sunken));
         right.SetMinWidth(80.0f);
-        sp.SetFirstRatio(0.38f);
-        Cap(c, "Drag the handle to change the ratio", "拖动中间的分隔条改变比例");
+        sp.SetPaneRatio(0, 0.30f);
+        sp.SetPaneRatio(1, 0.35f);
+        Cap(c, "Three panes, two independent handles", "三栏共用一个分割面板，两条分隔条都能拖");
     }
 
     // ---- ScrollView / DockPanel ----

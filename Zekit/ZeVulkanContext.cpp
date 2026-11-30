@@ -132,6 +132,22 @@ namespace Vk {
             std::snprintf(dst, N, "%.*s", static_cast<int>(N - 1), src ? src : "");
         }
 
+        constexpr VkSampleCountFlagBits kMsaaSampleCount = VK_SAMPLE_COUNT_4_BIT;
+
+        inline uint32_t FindMemoryType(VkPhysicalDevice phys, uint32_t typeFilter,
+                                       VkMemoryPropertyFlags props)
+        {
+            VkPhysicalDeviceMemoryProperties mp{};
+            vkGetPhysicalDeviceMemoryProperties(phys, &mp);
+
+            for (uint32_t i = 0; i < mp.memoryTypeCount; ++i) {
+                if ((typeFilter & (1u << i)) &&
+                    (mp.memoryTypes[i].propertyFlags & props) == props)
+                    return i;
+            }
+            return 0;
+        }
+
 #define VK_CHECK(x, msg)                                                    \
     do {                                                                    \
         VkResult res = (x);                                                 \
@@ -211,8 +227,10 @@ namespace Vk {
 
         try {
             createSwapchain();
+            chooseSampleCount();
             createRenderPass();
             createImageViews();
+            createMsaaTargets();
             createFramebuffers();
             createRenderFinishedSemaphores();
             createCommandPool();
@@ -300,6 +318,7 @@ namespace Vk {
 
             for (RetiredSwapchain& r : m_retired) {
                 destroyFramebuffers(r.framebuffers);
+                destroyMsaaTargets(m_device, r.msaaImages, r.msaaViews, r.msaaMemory);
                 for (VkSemaphore s : r.renderFinished)
                     if (s) vkDestroySemaphore(m_device, s, nullptr);
                 for (VkImageView v : r.views)
@@ -313,6 +332,7 @@ namespace Vk {
                 vkDestroyRenderPass(m_device, m_renderPass, nullptr);
                 m_renderPass = VK_NULL_HANDLE;
                 m_renderPassFormat = VK_FORMAT_UNDEFINED;
+                m_renderPassSamples = VK_SAMPLE_COUNT_1_BIT;
             }
 
             if (m_commandPool != VK_NULL_HANDLE) {
@@ -827,31 +847,141 @@ namespace Vk {
         }
     }
 
+    void VulkanContext::chooseSampleCount() {
+        m_sampleCount = VK_SAMPLE_COUNT_1_BIT;
+
+        if (const char* v = std::getenv("ZEKIT_MSAA"); v && std::strcmp(v, "0") == 0)
+            return;
+
+        VkImageFormatProperties props{};
+        const VkResult r = vkGetPhysicalDeviceImageFormatProperties(
+            m_physicalDevice, m_swapFormat, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL,
+            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, 0, &props);
+        if (r == VK_SUCCESS && (props.sampleCounts & kMsaaSampleCount) != 0)
+            m_sampleCount = kMsaaSampleCount;
+    }
+
+    void VulkanContext::createMsaaTargets() {
+        destroyMsaaTargets(m_device, m_msaaImages, m_msaaViews, m_msaaMemory);
+        if (m_sampleCount == VK_SAMPLE_COUNT_1_BIT) return;
+
+        const size_t n = m_swapImageViews.size();
+        m_msaaImages.assign(n, VK_NULL_HANDLE);
+        m_msaaViews.assign(n, VK_NULL_HANDLE);
+        m_msaaMemory.assign(n, VK_NULL_HANDLE);
+
+        for (size_t i = 0; i < n; ++i) {
+            VkImageCreateInfo ci{};
+            ci.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+            ci.imageType = VK_IMAGE_TYPE_2D;
+            ci.format = m_swapFormat;
+            ci.extent = { m_swapExtent.width, m_swapExtent.height, 1 };
+            ci.mipLevels = 1;
+            ci.arrayLayers = 1;
+            ci.samples = m_sampleCount;
+            ci.tiling = VK_IMAGE_TILING_OPTIMAL;
+            ci.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+            ci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+            ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+
+            VK_CHECK(vkCreateImage(m_device, &ci, nullptr, &m_msaaImages[i]),
+                "vkCreateImage(msaa)");
+
+            VkMemoryRequirements req{};
+            vkGetImageMemoryRequirements(m_device, m_msaaImages[i], &req);
+
+            VkMemoryAllocateInfo ai{};
+            ai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+            ai.allocationSize = req.size;
+            ai.memoryTypeIndex = FindMemoryType(m_physicalDevice, req.memoryTypeBits,
+                                                VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+            VK_CHECK(vkAllocateMemory(m_device, &ai, nullptr, &m_msaaMemory[i]),
+                "vkAllocateMemory(msaa)");
+            VK_CHECK(vkBindImageMemory(m_device, m_msaaImages[i], m_msaaMemory[i], 0),
+                "vkBindImageMemory(msaa)");
+
+            VkImageViewCreateInfo vi{};
+            vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+            vi.image = m_msaaImages[i];
+            vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+            vi.format = m_swapFormat;
+            vi.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+
+            VK_CHECK(vkCreateImageView(m_device, &vi, nullptr, &m_msaaViews[i]),
+                "vkCreateImageView(msaa)");
+        }
+
+        if (TraceStartup())
+            std::cerr << "[Zekit/trace] MSAA 开启："
+                      << static_cast<int>(m_sampleCount) << "x，"
+                      << n << " 张 " << m_swapExtent.width << "x" << m_swapExtent.height
+                      << " 多重采样附件\n";
+    }
+
+    void VulkanContext::destroyMsaaTargets(VkDevice dev,
+                                           std::vector<VkImage>& images,
+                                           std::vector<VkImageView>& views,
+                                           std::vector<VkDeviceMemory>& memory) {
+        if (dev != VK_NULL_HANDLE) {
+            for (VkImageView v : views)   if (v) vkDestroyImageView(dev, v, nullptr);
+            for (VkImage i : images)      if (i) vkDestroyImage(dev, i, nullptr);
+            for (VkDeviceMemory m : memory) if (m) vkFreeMemory(dev, m, nullptr);
+        }
+        views.clear();
+        images.clear();
+        memory.clear();
+    }
+
     void VulkanContext::createRenderPass() {
-        if (m_renderPass != VK_NULL_HANDLE && m_renderPassFormat == m_swapFormat) return;
+        if (m_renderPass != VK_NULL_HANDLE &&
+            m_renderPassFormat == m_swapFormat &&
+            m_renderPassSamples == m_sampleCount) return;
         if (m_renderPass != VK_NULL_HANDLE) {
             vkDestroyRenderPass(m_device, m_renderPass, nullptr);
             m_renderPass = VK_NULL_HANDLE;
         }
 
-        VkAttachmentDescription color{};
-        color.format = m_swapFormat;
-        color.samples = VK_SAMPLE_COUNT_1_BIT;
-        color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-        color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        color.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-        color.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        color.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        color.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        const bool msaa = (m_sampleCount != VK_SAMPLE_COUNT_1_BIT);
 
-        VkAttachmentReference ref{};
-        ref.attachment = 0;
-        ref.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        VkAttachmentDescription atts[2]{};
+        atts[0].format = m_swapFormat;
+        atts[0].samples = m_sampleCount;
+        atts[0].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        atts[0].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        atts[0].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        atts[0].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+
+        if (msaa) {
+            atts[0].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+            atts[0].finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+
+            atts[1].format = m_swapFormat;
+            atts[1].samples = VK_SAMPLE_COUNT_1_BIT;
+            atts[1].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+            atts[1].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+            atts[1].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            atts[1].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+            atts[1].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+            atts[1].finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        }
+        else {
+            atts[0].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            atts[0].finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        }
+
+        VkAttachmentReference colorRef{};
+        colorRef.attachment = 0;
+        colorRef.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+
+        VkAttachmentReference resolveRef{};
+        resolveRef.attachment = 1;
+        resolveRef.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
 
         VkSubpassDescription sub{};
         sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
         sub.colorAttachmentCount = 1;
-        sub.pColorAttachments = &ref;
+        sub.pColorAttachments = &colorRef;
+        sub.pResolveAttachments = msaa ? &resolveRef : nullptr;
 
         VkSubpassDependency dep{};
         dep.srcSubpass = VK_SUBPASS_EXTERNAL;
@@ -863,8 +993,8 @@ namespace Vk {
 
         VkRenderPassCreateInfo ci{};
         ci.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
-        ci.attachmentCount = 1;
-        ci.pAttachments = &color;
+        ci.attachmentCount = msaa ? 2u : 1u;
+        ci.pAttachments = atts;
         ci.subpassCount = 1;
         ci.pSubpasses = &sub;
         ci.dependencyCount = 1;
@@ -873,18 +1003,32 @@ namespace Vk {
         VK_CHECK(vkCreateRenderPass(m_device, &ci, nullptr, &m_renderPass),
             "vkCreateRenderPass");
         m_renderPassFormat = m_swapFormat;
+        m_renderPassSamples = m_sampleCount;
     }
 
     void VulkanContext::createFramebuffers() {
         m_swapFramebuffers.assign(m_swapImageViews.size(), VK_NULL_HANDLE);
 
+        if (m_sampleCount != VK_SAMPLE_COUNT_1_BIT &&
+            m_msaaViews.size() != m_swapImageViews.size()) {
+            m_sampleCount = VK_SAMPLE_COUNT_1_BIT;
+            createRenderPass();
+        }
+
+        const bool msaa = (m_sampleCount != VK_SAMPLE_COUNT_1_BIT);
         for (size_t i = 0; i < m_swapImageViews.size(); ++i) {
-            VkImageView attachments[] = { m_swapImageViews[i] };
+            VkImageView attachments[2] = { m_swapImageViews[i], VK_NULL_HANDLE };
+            uint32_t attachmentCount = 1;
+            if (msaa) {
+                attachments[0] = m_msaaViews[i];
+                attachments[1] = m_swapImageViews[i];
+                attachmentCount = 2;
+            }
 
             VkFramebufferCreateInfo ci{};
             ci.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
             ci.renderPass = m_renderPass;
-            ci.attachmentCount = 1;
+            ci.attachmentCount = attachmentCount;
             ci.pAttachments = attachments;
             ci.width = m_swapExtent.width;
             ci.height = m_swapExtent.height;
@@ -1070,6 +1214,8 @@ namespace Vk {
     void VulkanContext::cleanupSwapchain() {
         destroyFramebuffers(m_swapFramebuffers);
 
+        destroyMsaaTargets(m_device, m_msaaImages, m_msaaViews, m_msaaMemory);
+
         for (VkSemaphore s : m_renderFinished) {
             if (s) vkDestroySemaphore(m_device, s, nullptr);
         }
@@ -1095,6 +1241,9 @@ namespace Vk {
         r.views = std::move(m_swapImageViews);
         r.framebuffers = std::move(m_swapFramebuffers);
         r.renderFinished = std::move(m_renderFinished);
+        r.msaaImages = std::move(m_msaaImages);
+        r.msaaViews = std::move(m_msaaViews);
+        r.msaaMemory = std::move(m_msaaMemory);
         r.framesToWait = kFramesInFlight + 1;
 
         m_retired.push_back(std::move(r));
@@ -1103,6 +1252,9 @@ namespace Vk {
         m_swapFramebuffers.clear();
         m_swapImages.clear();
         m_renderFinished.clear();
+        m_msaaImages.clear();
+        m_msaaViews.clear();
+        m_msaaMemory.clear();
         m_swapchain = VK_NULL_HANDLE;
     }
 
@@ -1114,6 +1266,7 @@ namespace Vk {
                 continue;
             }
             destroyFramebuffers(it->framebuffers);
+            destroyMsaaTargets(m_device, it->msaaImages, it->msaaViews, it->msaaMemory);
             for (VkSemaphore s : it->renderFinished)
                 if (s) vkDestroySemaphore(m_device, s, nullptr);
             for (VkImageView v : it->views)
@@ -1133,8 +1286,10 @@ namespace Vk {
         retireCurrentSwapchain();
 
         createSwapchain(oldSwapchain);
+        chooseSampleCount();
         createRenderPass();
         createImageViews();
+        createMsaaTargets();
         createFramebuffers();
         createRenderFinishedSemaphores();
         return true;

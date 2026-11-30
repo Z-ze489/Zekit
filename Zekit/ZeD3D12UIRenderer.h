@@ -155,6 +155,8 @@ namespace Dx {
         // ---- Pipeline ----
         Microsoft::WRL::ComPtr<ID3D12RootSignature> m_rootSignature;
         Microsoft::WRL::ComPtr<ID3D12PipelineState> m_pipeline;
+        DXGI_FORMAT m_pipelineFormat  = DXGI_FORMAT_UNKNOWN;
+        UINT        m_pipelineSamples = 1;
 
         // ---- Descriptor heaps (SRV + sampler) ----
         // One heap holding both SRV and sampler: D3D12 allows it (as long as allocation advances by each one's size),

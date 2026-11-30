@@ -145,6 +145,7 @@ namespace Vk {
         VkFormat         swapchainFormat() const { return m_swapFormat; }
         VkExtent2D       swapchainExtent() const { return m_swapExtent; }
 
+        VkSampleCountFlagBits sampleCount() const { return m_sampleCount; }
         // Render pass used for frame boundaries; graphics pipelines must be built against it.
         // A classic render pass replaces dynamic rendering: fill this handle plus subpass 0 instead
         // of VK_NULL_HANDLE + VkPipelineRenderingCreateInfo.
@@ -162,6 +163,12 @@ namespace Vk {
         // ---- Steps 5-7 (swapchain / sync / command buffers) ----
         void createSwapchain(VkSwapchainKHR oldSwapchain = VK_NULL_HANDLE);
         void createImageViews();
+        void chooseSampleCount();
+        void createMsaaTargets();
+        static void destroyMsaaTargets(VkDevice dev,
+                                       std::vector<VkImage>& images,
+                                       std::vector<VkImageView>& views,
+                                       std::vector<VkDeviceMemory>& memory);
         // Creates or reuses the render pass; it only depends on m_swapFormat, so resizes keep it.
         void createRenderPass();
         // Creates one framebuffer per swapchain image (binds m_renderPass + that image view).
@@ -264,6 +271,11 @@ namespace Vk {
         // only a real format change rebuilds it, detected through m_renderPassFormat.
         VkRenderPass             m_renderPass = VK_NULL_HANDLE;
         VkFormat                 m_renderPassFormat = VK_FORMAT_UNDEFINED;  // Format it was built with
+        VkSampleCountFlagBits    m_renderPassSamples = VK_SAMPLE_COUNT_1_BIT;
+        VkSampleCountFlagBits    m_sampleCount = VK_SAMPLE_COUNT_1_BIT;
+        std::vector<VkImage>        m_msaaImages;
+        std::vector<VkImageView>    m_msaaViews;
+        std::vector<VkDeviceMemory> m_msaaMemory;
 
         // One framebuffer per swapchain image, binding that image's view into the render pass.
         // Lives and dies with the swapchain since framebuffers carry a size.
@@ -280,6 +292,9 @@ namespace Vk {
             std::vector<VkImageView> views;            // Owned: must be destroyed explicitly
             std::vector<VkFramebuffer> framebuffers;   // Owned: must be destroyed before views
             std::vector<VkSemaphore> renderFinished;   // Owned: must be destroyed explicitly
+            std::vector<VkImage>        msaaImages;
+            std::vector<VkImageView>    msaaViews;
+            std::vector<VkDeviceMemory> msaaMemory;
             uint32_t                 framesToWait = 0; // Frames left before destruction is safe
         };
         std::vector<RetiredSwapchain> m_retired;

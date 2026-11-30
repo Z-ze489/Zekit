@@ -159,6 +159,7 @@ namespace Vk {
         VkDescriptorPool      m_pool = VK_NULL_HANDLE;
         VkPipelineLayout      m_pipelineLayout = VK_NULL_HANDLE;
         VkPipeline            m_pipeline = VK_NULL_HANDLE;
+        VkSampleCountFlagBits m_pipelineSamples = VK_SAMPLE_COUNT_1_BIT;
         VkSampler             m_sampler = VK_NULL_HANDLE;
 
         // ---- Vertex/index buffers (per frame slot) ----
