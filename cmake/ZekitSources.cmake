@@ -47,6 +47,7 @@ set(ZEKIT_PLATFORM_FILES_WINDOWS
 )
 set(ZEKIT_PLATFORM_FILES_LINUX
     ZeWindowX11.cpp
+    ZeWindowwayland.cpp
     ZeEglContext.cpp
     ZeSoilCompat.cpp
     ZeRenderBackendLinux.cpp

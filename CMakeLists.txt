@@ -49,6 +49,9 @@ set(CMAKE_CXX_EXTENSIONS OFF)     # -std=c++20, not gnu++20
 set(ZEKIT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
 include("${ZEKIT_ROOT}/cmake/ZekitSources.cmake")
 
+# Wayland protocol code is generated with pkg-config-provided data dirs.
+find_package(PkgConfig QUIET)
+
 # ---- Platform detection (ANDROID must be tested before UNIX: it is UNIX) ----
 if(WIN32)
     set(ZEKIT_PLATFORM WINDOWS)
@@ -275,6 +278,22 @@ elseif(ZEKIT_PLATFORM STREQUAL "LINUX")
     # pull in <X11/Xlib.h>, leaking None / Status / Bool macros into every
     # translation unit. Only ZeVulkanContext.cpp needs it and it defines it in
     # its own file header.
+
+    # ---- Wayland (optional) -------------------------------------------
+    # ZeWindow.cpp switches to the Wayland window at run time when
+    # WAYLAND_DISPLAY is set, but only if the build defines ZEKIT_HAS_WAYLAND.
+    # OFF by default so a plain X11 build needs no extra dev packages; pass
+    # -DZEKIT_HAS_WAYLAND=ON to enable it.
+    option(ZEKIT_HAS_WAYLAND "Build the Wayland window + renderer backends (Linux)" OFF)
+    if(ZEKIT_HAS_WAYLAND)
+        if(NOT PKG_CONFIG_FOUND)
+            message(FATAL_ERROR "ZEKIT_HAS_WAYLAND=ON requires pkg-config (libwayland-dev etc.)")
+        endif()
+        include("${ZEKIT_ROOT}/cmake/ZekitWayland.cmake")
+        zekit_setup_wayland()
+    else()
+        message(STATUS "Zekit Wayland: OFF (add -DZEKIT_HAS_WAYLAND=ON to enable)")
+    endif()
 
 elseif(ZEKIT_PLATFORM STREQUAL "ANDROID")
     target_link_libraries(zekit PUBLIC android log EGL GLESv3)
