@@ -504,7 +504,135 @@ namespace GL {
         return true;
     }
 
-#endif
+#endif // !__ANDROID__ && !__OHOS__
+
+#if defined(ZEKIT_HAS_WAYLAND)
+    // Wayland GL surface. wl_egl_window lives in libwayland-egl and the
+    // platform-surface entry point is an EXT (loaded via eglGetProcAddress),
+    // so neither needs a compile-time header beyond the opaque void* handles.
+    namespace {
+        struct WaylandEglFns {
+            void* (*create)(void* surface, int w, int h) = nullptr;
+            void  (*destroy)(void* window) = nullptr;
+            void  (*resize)(void* window, int w, int h, int dx, int dy) = nullptr;
+            PFNEGLCREATEPLATFORMWINDOWSURFACEPROC createSurface = nullptr;
+
+            bool Load() {
+                if (create) return true;
+                static void* lib = dlopen("libwayland-egl.so.1", RTLD_NOW | RTLD_LOCAL);
+                if (!lib) lib = dlopen("libwayland-egl.so", RTLD_NOW | RTLD_LOCAL);
+                if (!lib) return false;
+                create  = reinterpret_cast<decltype(create)>(dlsym(lib, "wl_egl_window_create"));
+                destroy = reinterpret_cast<decltype(destroy)>(dlsym(lib, "wl_egl_window_destroy"));
+                resize  = reinterpret_cast<decltype(resize)>(dlsym(lib, "wl_egl_window_resize"));
+                createSurface = reinterpret_cast<PFNEGLCREATEPLATFORMWINDOWSURFACEPROC>(
+                    eglGetProcAddress("eglCreatePlatformWindowSurfaceEXT"));
+                return create && destroy && resize && createSurface;
+            }
+        };
+        WaylandEglFns& WlEgl() { static WaylandEglFns f; return f; }
+    }
+
+    bool EglContext::CreateWayland(void* waylandDisplay, void* waylandSurface,
+                                   int width, int height,
+                                   int major, int minor, bool coreProfile,
+                                   Rhi::Gpu gpu) {
+        if (IsValid()) return true;
+        if (!waylandDisplay || !waylandSurface || width <= 0 || height <= 0) {
+            std::cerr << "[EGL] CreateWayland: missing wl_display / wl_surface / size\n";
+            return false;
+        }
+        if (!LoadEgl()) { std::cerr << "[EGL] " << g_eglError << "\n"; return false; }
+        auto& fns = WlEgl();
+        if (!fns.Load()) {
+            std::cerr << "[EGL] wl_egl_window / eglCreatePlatformWindowSurfaceEXT "
+                         "unavailable (install libwayland-egl-backend-dev + a Mesa EGL driver)\n";
+            return false;
+        }
+
+        m_deviceInfo = {};
+        auto Fail = [this](const char* what) {
+            std::cerr << "[EGL] " << what << " (EGL error 0x"
+                      << std::hex << eglGetError() << std::dec << ")\n";
+            Destroy();
+            return false;
+        };
+
+        // Wayland platform display -- do NOT go through EGL_PLATFORM_DEVICE_EXT:
+        // a device display cannot present to a wl_surface on mainstream drivers.
+        EGLDisplay dpy = eglGetPlatformDisplay(EGL_PLATFORM_WAYLAND_EXT,
+                                               waylandDisplay, nullptr);
+        if (dpy == EGL_NO_DISPLAY) return Fail("no Wayland EGL display");
+
+        EGLint mj = 0, mn = 0;
+        if (!eglInitialize(dpy, &mj, &mn)) return Fail("eglInitialize failed on Wayland display");
+        eglBindAPI(EGL_OPENGL_API);
+
+        EGLConfig cfg = nullptr;
+        EGLint nc = 0;
+        EGLConfig cands[64] = {};
+        if (!eglChooseConfig(dpy, kConfigAttrs, cands, 64, &nc) || nc == 0)
+            return Fail("no EGL config for Wayland window surface");
+        cfg = cands[0];
+
+        void* wlwin = fns.create(waylandSurface, width, height);
+        if (!wlwin) return Fail("wl_egl_window_create failed");
+
+        EGLSurface surf = fns.createSurface(dpy, cfg, wlwin, nullptr);
+        if (surf == EGL_NO_SURFACE) { fns.destroy(wlwin); return Fail("eglCreatePlatformWindowSurface failed"); }
+
+        EGLContext ctx = EGL_NO_CONTEXT;
+        if (coreProfile) {
+            const EGLint attrs[] = {
+                EGL_CONTEXT_MAJOR_VERSION, major,
+                EGL_CONTEXT_MINOR_VERSION, minor,
+                EGL_CONTEXT_OPENGL_PROFILE_MASK, EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT,
+                EGL_NONE
+            };
+            ctx = eglCreateContext(dpy, cfg, EGL_NO_CONTEXT, attrs);
+        }
+        if (ctx == EGL_NO_CONTEXT) {
+            const EGLint attrs[] = { EGL_CONTEXT_MAJOR_VERSION, 3,
+                                     EGL_CONTEXT_MINOR_VERSION, 3,
+                                     EGL_CONTEXT_OPENGL_PROFILE_MASK,
+                                     EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT, EGL_NONE };
+            ctx = eglCreateContext(dpy, cfg, EGL_NO_CONTEXT, attrs);
+        }
+        if (ctx == EGL_NO_CONTEXT) {
+            const EGLint attrs[] = { EGL_NONE };
+            ctx = eglCreateContext(dpy, cfg, EGL_NO_CONTEXT, attrs);
+        }
+        if (ctx == EGL_NO_CONTEXT) { fns.destroy(wlwin); return Fail("eglCreateContext failed"); }
+
+        m_dpy = dpy;
+        m_surf = surf;
+        m_ctx = ctx;
+        m_config = cfg;
+        m_wlWindow = wlwin;
+        m_ownsDisplay = true;
+
+        if (!eglMakeCurrent(dpy, surf, surf, ctx)) return Fail("eglMakeCurrent failed");
+        if (!gladLoadGLLoader(reinterpret_cast<GLADloadproc>(&LoadGlProc)))
+            return Fail("gladLoadGLLoader failed");
+
+        const char* vendor = reinterpret_cast<const char*>(glGetString(GL_VENDOR));
+        const char* renderer = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
+        const char* version = reinterpret_cast<const char*>(glGetString(GL_VERSION));
+        CopyStr(m_deviceInfo.name, renderer ? renderer : "(unknown)");
+        CopyStr(m_deviceInfo.driver, version ? version : "(unknown)");
+        CopyStr(m_deviceInfo.api, "OpenGL (Wayland)");
+        m_deviceInfo.isDiscrete = Classify(vendor, false) == DeviceClass::Discrete ||
+                                  Classify(renderer, false) == DeviceClass::Discrete;
+        m_deviceInfo.valid = true;
+        (void)gpu;  // device selection is the compositor's on Wayland
+        return true;
+    }
+
+    void EglContext::ResizeWayland(int width, int height) {
+        if (m_wlWindow && width > 0 && height > 0)
+            WlEgl().resize(m_wlWindow, width, height, 0, 0);
+    }
+#endif // ZEKIT_HAS_WAYLAND
 
     bool EglContext::CreateShared(void* x11Display, unsigned long long xid,
                                   const EglContext& share,
@@ -588,6 +716,11 @@ namespace GL {
             if (m_ctx)    eglDestroyContext(dpy, static_cast<EGLContext>(m_ctx));
             if (m_ownsDisplay) eglTerminate(dpy);
         }
+#if defined(ZEKIT_HAS_WAYLAND)
+        // The wl_egl_window must outlive the EGLSurface (destroyed above) and
+        // be destroyed before the wl_surface itself.
+        if (m_wlWindow) { WlEgl().destroy(m_wlWindow); m_wlWindow = nullptr; }
+#endif
         m_surf   = nullptr;
         m_ctx    = nullptr;
         m_config = nullptr;

@@ -4,6 +4,9 @@
 #  ifndef VK_USE_PLATFORM_XLIB_KHR
 #    define VK_USE_PLATFORM_XLIB_KHR 1
 #  endif
+#  if defined(ZEKIT_HAS_WAYLAND) && !defined(VK_USE_PLATFORM_WAYLAND_KHR)
+#    define VK_USE_PLATFORM_WAYLAND_KHR 1
+#  endif
 #endif
 
 #if defined(__ANDROID__)
@@ -429,24 +432,44 @@ namespace Vk {
         VK_CHECK(pfnCreateSurface(m_instance, &ci, nullptr, &m_surface),
             "vkCreateWin32SurfaceKHR");
 #elif defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__)
-        if (!m_native.display || m_native.window == 0) {
-            throw std::runtime_error(
-                "Vulkan surface: missing X11 display or window id "
-                "(Plat::X11DisplayHandle()/X11WindowId() returned nothing)");
+        if (m_native.surface && m_native.display) {
+            // Wayland: the native window is a wl_surface; display is wl_display.
+#if defined(ZEKIT_HAS_WAYLAND)
+            VkWaylandSurfaceCreateInfoKHR ci{};
+            ci.sType = VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR;
+            ci.display = static_cast<struct wl_display*>(m_native.display);
+            ci.surface = static_cast<struct wl_surface*>(m_native.surface);
+
+            const auto pfnCreateSurface = reinterpret_cast<PFN_vkCreateWaylandSurfaceKHR>(
+                vkGetInstanceProcAddr(m_instance, "vkCreateWaylandSurfaceKHR"));
+            if (!pfnCreateSurface)
+                throw std::runtime_error("vkCreateWaylandSurfaceKHR not available (enable VK_KHR_wayland_surface)");
+
+            VK_CHECK(pfnCreateSurface(m_instance, &ci, nullptr, &m_surface),
+                "vkCreateWaylandSurfaceKHR");
+#else
+            throw std::runtime_error("Wayland Vulkan surface requested but ZEKIT_HAS_WAYLAND is off");
+#endif
+        } else {
+            if (!m_native.display || m_native.window == 0) {
+                throw std::runtime_error(
+                    "Vulkan surface: missing X11 display or window id "
+                    "(Plat::X11DisplayHandle()/X11WindowId() returned nothing)");
+            }
+
+            VkXlibSurfaceCreateInfoKHR ci{};
+            ci.sType = VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR;
+            ci.dpy = static_cast<Display*>(m_native.display);
+            ci.window = static_cast<::Window>(m_native.window);
+
+            const auto pfnCreateSurface = reinterpret_cast<PFN_vkCreateXlibSurfaceKHR>(
+                vkGetInstanceProcAddr(m_instance, "vkCreateXlibSurfaceKHR"));
+            if (!pfnCreateSurface)
+                throw std::runtime_error("vkCreateXlibSurfaceKHR not available");
+
+            VK_CHECK(pfnCreateSurface(m_instance, &ci, nullptr, &m_surface),
+                "vkCreateXlibSurfaceKHR");
         }
-
-        VkXlibSurfaceCreateInfoKHR ci{};
-        ci.sType = VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR;
-        ci.dpy = static_cast<Display*>(m_native.display);
-        ci.window = static_cast<::Window>(m_native.window);
-
-        const auto pfnCreateSurface = reinterpret_cast<PFN_vkCreateXlibSurfaceKHR>(
-            vkGetInstanceProcAddr(m_instance, "vkCreateXlibSurfaceKHR"));
-        if (!pfnCreateSurface)
-            throw std::runtime_error("vkCreateXlibSurfaceKHR not available");
-
-        VK_CHECK(pfnCreateSurface(m_instance, &ci, nullptr, &m_surface),
-            "vkCreateXlibSurfaceKHR");
 #elif defined(__ANDROID__)
         if (m_native.window == 0) {
             throw std::runtime_error(
@@ -1139,7 +1162,15 @@ namespace Vk {
 #if defined(_WIN32)
             "VK_KHR_win32_surface",
 #elif defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__)
+#if defined(ZEKIT_HAS_WAYLAND)
+            // A surface pointer selects Wayland; otherwise X11. The instance
+            // is created once, so both extensions are advertised up front and
+            // only the one actually used gets a surface created above.
             "VK_KHR_xlib_surface",
+            "VK_KHR_wayland_surface",
+#else
+            "VK_KHR_xlib_surface",
+#endif
 #elif defined(__ANDROID__)
             "VK_KHR_android_surface",
 #elif defined(__OHOS__)
