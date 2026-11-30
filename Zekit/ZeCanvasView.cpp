@@ -96,6 +96,7 @@ namespace Kit {
             win_->GetClientSize(w, h);
             if (w > 0) return w;
         }
+        if (lastW_ > 0) return lastW_;
         return static_cast<int>(std::lround(width()));
     }
 
@@ -105,6 +106,7 @@ namespace Kit {
             win_->GetClientSize(w, h);
             if (h > 0) return h;
         }
+        if (lastH_ > 0) return lastH_;
         return static_cast<int>(std::lround(height()));
     }
 

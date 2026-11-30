@@ -120,6 +120,10 @@ namespace Dx {
         /// Gets the resource of the current back buffer (for layout transitions / creating SRVs)
         ID3D12Resource* backBuffer(uint32_t imageIndex) const;
 
+        UINT sampleCount() const { return m_msaaCount; }
+        D3D12_CPU_DESCRIPTOR_HANDLE msaaRtv() const { return m_msaaRtv; }
+        ID3D12Resource* msaaTarget() const { return m_msaaTarget.Get(); }
+
     private:
         // ---- Staged initialization
         void createFactory();
@@ -134,6 +138,8 @@ namespace Dx {
 
         void cleanupSwapchain();
         bool recreateSwapchain();
+        void createMsaaTarget();
+        void releaseMsaaTarget();
 
         /// @brief Swap chain buffer count = frame slot count
         /// @details 3 rather than 2: under the flip model, `Present(0)` (no vblank wait) returns immediately only when there is still
@@ -160,6 +166,11 @@ namespace Dx {
         DXGI_FORMAT                 m_swapFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
         uint32_t                    m_width = 0;
         uint32_t                    m_height = 0;
+
+        static constexpr UINT       kMsaaSampleCount = 4;
+        UINT                        m_msaaCount = 1;
+        ComPtr<ID3D12Resource>      m_msaaTarget;
+        D3D12_CPU_DESCRIPTOR_HANDLE m_msaaRtv{};
 
         // ---- DirectComposition (for transparent child windows only) ----
         //  * DXGI rule: alpha-blended swap chains (STRAIGHT / PREMULTIPLIED) cannot use
