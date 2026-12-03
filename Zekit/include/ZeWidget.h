@@ -1010,6 +1010,26 @@ namespace Kit {
         bool hasCustomStyle() const { return styled_; }
 
         // ===================================================================
+        //  Global widget-type style (see ZeGlobalStyle.h)
+        // ===================================================================
+        //  `Kit::style<Kit::Button>.Set(...)` applies an override to EVERY
+        //  Button in the process. This switch detaches ONE instance: it keeps
+        //  following the window's plain theme while its siblings keep the
+        //  global override. Default true (follow the global style).
+        //
+        //  The flag lives on the widget value and moves with it, so it can be
+        //  set before AddWidget -- the same "configure first, hand over"
+        //  pattern as the style setters. Flipping it on a widget that is
+        //  already in a window re-injects that subtree immediately.
+        // ===================================================================
+
+        // Sets whether this instance follows the global per-type style.
+        // use = false -> bypass the global override for this widget only.
+        void SetUseGlobalStyle(bool use);
+        // Whether this instance follows the global per-type style (default true).
+        bool usesGlobalStyle() const { return useGlobalStyle_; }
+
+        // ===================================================================
         //  Hit testing
         // ===================================================================
         // Whether a client-area point falls inside this widget's hittable
@@ -1635,6 +1655,7 @@ namespace Kit {
         bool focused_ = false;                            // Whether focus is held (only Window::setFocused writes it)
         bool disabled_ = false;                           // Disabled state (SetEnabled; user setting, moves with value)
         bool styled_ = false;                             // Whether the user Set a style (theme injection at attach defers to it; moves with value)
+        bool useGlobalStyle_ = true;                      // Whether the global per-type style applies here (SetUseGlobalStyle; moves with value)
 
         // Child layout properties ("how this widget wants to be placed",
         // matching the FlexStyle.h boundary)

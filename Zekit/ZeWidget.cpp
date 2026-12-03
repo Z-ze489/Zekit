@@ -36,6 +36,7 @@ namespace Kit {
         , focusable_(other.focusable_)
         , disabled_(other.disabled_)
         , styled_(other.styled_)
+        , useGlobalStyle_(other.useGlobalStyle_)
         , margin_(other.margin_)
         , flexGrow_(other.flexGrow_)
         , alignSelf_(other.alignSelf_)
@@ -681,6 +682,20 @@ namespace Kit {
         if (on) {
             if (Window* w = window()) w->SetAcceptFileDrop(true);
         }
+        RequestWindowRedraw();
+    }
+
+    void Widget::SetUseGlobalStyle(bool use) {
+        if (useGlobalStyle_ == use) return;
+        useGlobalStyle_ = use;
+
+        // Already attached: re-inject this subtree now, otherwise the switch
+        // would only take effect at the next theme switch -- which reads as
+        // "the setter did nothing". Detached widgets just carry the flag; the
+        // attach-time injection reads it.
+        if (Window* win = window())
+            win->RefreshWidgetStyle(*this);
+
         RequestWindowRedraw();
     }
 

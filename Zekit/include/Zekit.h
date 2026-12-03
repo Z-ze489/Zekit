@@ -19,6 +19,9 @@
 #include "ZeWidget.h"
 #include "FontDesc.h"          // TextMetrics / FontDesc (public contract of MeasureText)
 #include "ZeTheme.h"
+#include "ZeGlobalStyle.h"     // Per-widget-TYPE global style overrides (Kit::style<Kit::Button>) + the
+                               // per-instance opt-out switch. After ZeTheme.h because the override table
+                               // stores Theme sections; light otherwise (no widget headers pulled in).
 #include "ZeCapability.h"      // Kit::Capability - platform capability bits (used by Supports())
 #include "ZeFileDialog.h"      // FileDialogDesc / FileDialog - native file dialogs
 #include "ZeRenderBackend.h"   // Rhi::Api - render backend choice (enum values restricted per platform)
@@ -1915,6 +1918,34 @@ namespace Kit {
 
 		// The currently active theme (widgets / drawing read it only).
 		const Theme& theme() const;
+
+		// ===============================================================
+		//  Global per-type style overrides (see ZeGlobalStyle.h)
+		// ===============================================================
+		//  Kit::style<Kit::Button>.Set(...) is process-wide; every live window
+		//  re-injects itself on the spot. These two entry points exist for the
+		//  cases the table cannot cover on its own:
+		//   - RefreshGlobalStyles: force a full re-inject of THIS window (useful
+		//     after mutating a Theme section by hand, or to recover a UI whose
+		//     widgets were styled before the override was registered);
+		//   - RefreshWidgetStyle:  re-inject one subtree (used by
+		//     Widget::SetUseGlobalStyle so flipping the switch is immediate).
+		//
+		//  Injection is "start over" semantics, same as SetTheme: styles the
+		//  user set by hand on these widgets are overwritten. That is the
+		//  intended reading of "apply the global style now".
+		// ===============================================================
+
+		// Re-folds the global overrides into the active theme and re-injects the
+		// whole tree. Call after changing the override table if a window was
+		// created before the change (normally not needed: Set/Patch/Reset already
+		// do this for every live window).
+		void RefreshGlobalStyles();
+
+		// Re-injects styles for `root` and its subtree, honouring each widget's
+		// usesGlobalStyle() flag. Public because Widget::SetUseGlobalStyle needs
+		// it; also handy for "I just built this subtree off-tree, style it now".
+		void RefreshWidgetStyle(Widget& root);
 
 		// ===============================================================
 		//  Dark mode (follows the system by default)

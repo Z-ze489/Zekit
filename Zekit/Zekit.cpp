@@ -447,6 +447,13 @@ namespace Kit {
         ImageStore    m_imageStore;
         Theme         m_theme = Themes::Light();
 
+        // The theme widgets are injected with: m_theme plus the global
+        // per-type overrides (see ZeGlobalStyle.h). Kept as a second copy so
+        // that a single widget can opt out (Widget::SetUseGlobalStyle) and
+        // still receive the PLAIN m_theme -- one copy could not express
+        // "global for everyone except this one".
+        Theme         m_themeGlobal = Themes::Light();
+
         bool m_dark = false;
         bool m_followSystem = true;
         bool m_userTheme = false;
@@ -1337,6 +1344,14 @@ namespace Kit {
 
         void applyTheme(const Theme& t) {
             m_theme = t;
+
+            // Fold the global per-type overrides into the copy that widgets
+            // are injected with. Recomputed on every theme application, so
+            // overrides survive SetTheme / dark-mode flips / child windows
+            // without any extra bookkeeping.
+            m_themeGlobal = t;
+            Detail::ApplyGlobalStyles(m_themeGlobal);
+
             syncBackdropColor();
 
             ++m_themeEpoch;
@@ -2521,16 +2536,47 @@ namespace Kit {
     }
 
     void Window::applyThemeToAll(Widget& w) {
-        w.ApplyTheme(m_impl->m_theme);
+        w.ApplyTheme(w.usesGlobalStyle() ? m_impl->m_themeGlobal : m_impl->m_theme);
         for (Widget* c : w.children())
             if (c) applyThemeToAll(*c);
     }
 
     void Window::applyThemeToPristine(Widget& w) {
         if (!w.hasCustomStyle())
-            w.ApplyTheme(m_impl->m_theme);
+            w.ApplyTheme(w.usesGlobalStyle() ? m_impl->m_themeGlobal : m_impl->m_theme);
         for (Widget* c : w.children())
             if (c) applyThemeToPristine(*c);
+    }
+
+    void Window::RefreshGlobalStyles() {
+        if (!m_impl) return;
+
+        // Rebuild the augmented copy from the plain theme (not from the old
+        // augmented one): an override that was Reset must disappear, which
+        // only holds if we start from m_theme again.
+        m_impl->m_themeGlobal = m_impl->m_theme;
+        Detail::ApplyGlobalStyles(m_impl->m_themeGlobal);
+        ++m_impl->m_themeEpoch;
+
+        for (Widget* w : m_impl->m_widgets)
+            if (w) applyThemeToAll(*w);
+
+        m_impl->propagateThemeToDependents();
+        m_impl->frameAfterInput();
+        RequestRedraw();
+    }
+
+    void Window::RefreshWidgetStyle(Widget& root) {
+        if (!m_impl) return;
+
+        // The per-instance switch only changes which theme copy one subtree
+        // sees, so re-injecting that subtree is enough; the epoch bump keeps
+        // the paint cache from serving the pre-switch frame.
+        ++m_impl->m_themeEpoch;
+        applyThemeToAll(root);
+
+        m_impl->frameAfterInput();
+        RequestRedraw();
     }
 
     bool Window::SystemPrefersDarkMode() { return Plat::SystemPrefersDark(); }
@@ -2589,9 +2635,56 @@ namespace Kit {
         m_impl->frameAfterInput();
     }
 
+    // =====================================================================
+    //  Live-window registry for global style overrides (ZeGlobalStyle.h)
+    // =====================================================================
+    //  Kit::style<Button>.Set(...) is process-wide, so the table has to reach
+    //  every existing window, not just "the next one created". Windows register
+    //  themselves in their constructors and unregister in the destructor; the
+    //  list is guarded by a mutex because the table may be mutated from a
+    //  worker thread while the UI thread is creating a window.
+    //
+    //  Window is non-copyable and non-movable (Zekit.h), so the stored pointer
+    //  stays valid for the whole lifetime -- no weak-handle machinery needed.
+    namespace Detail {
+
+        namespace {
+            std::mutex            g_liveWindowMutex;
+            std::vector<Window*>  g_liveWindows;
+
+            void RegisterLiveWindow(Window* w) {
+                if (!w) return;
+                std::lock_guard<std::mutex> lock(g_liveWindowMutex);
+                if (std::find(g_liveWindows.begin(), g_liveWindows.end(), w) == g_liveWindows.end())
+                    g_liveWindows.push_back(w);
+            }
+
+            void UnregisterLiveWindow(Window* w) {
+                std::lock_guard<std::mutex> lock(g_liveWindowMutex);
+                g_liveWindows.erase(std::remove(g_liveWindows.begin(), g_liveWindows.end(), w),
+                                    g_liveWindows.end());
+            }
+        } // namespace
+
+        void NotifyGlobalStyleChanged() {
+            // Snapshot first, then release the lock: RefreshGlobalStyles runs
+            // user-visible work (layout / redraw) and must never hold a lock
+            // that a concurrent window destruction needs.
+            std::vector<Window*> snapshot;
+            {
+                std::lock_guard<std::mutex> lock(g_liveWindowMutex);
+                snapshot = g_liveWindows;
+            }
+            for (Window* w : snapshot)
+                if (w) w->RefreshGlobalStyles();
+        }
+
+    } // namespace Detail
+
     Window::Window()
         :m_impl(std::make_unique<Impl>()) {
         m_impl->m_ownerWindow = this;
+        Detail::RegisterLiveWindow(this);
 
         m_impl->m_native = std::unique_ptr<Plat::IWindow>(Plat::CreateNativeWindow());
 
@@ -2623,6 +2716,7 @@ namespace Kit {
     Window::Window(const GadgetDesc& desc)
         : m_impl(std::make_unique<Impl>()) {
         m_impl->m_ownerWindow = this;
+        Detail::RegisterLiveWindow(this);
 
 #if ZEKIT_HAS_COMPOSITION_API
         m_impl->m_api = Rhi::Api::D3D12;
@@ -2680,6 +2774,7 @@ namespace Kit {
                    bool borderlessAtBirth, bool systemShadow)
         : m_impl(std::make_unique<Impl>()) {
         m_impl->m_ownerWindow = this;
+        Detail::RegisterLiveWindow(this);
         m_impl->m_isChild = true;
         m_impl->m_parentImpl = parent.m_impl.get();
 
@@ -3819,6 +3914,7 @@ namespace Kit {
     }
 
     Window::~Window() {
+        Detail::UnregisterLiveWindow(this);
         Impl::UnregisterHeir(m_impl.get());
         m_impl->m_onInherited = nullptr;
         if (m_impl->m_parentImpl)
