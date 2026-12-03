@@ -1,10 +1,8 @@
 #pragma once
 // Platform-independent Vulkan context: instance -> surface -> device -> swapchain -> frame loop.
-// The native window arrives as an opaque triple (instance / display / window): Win32 = HWND,
-// X11 = Display* + XID, Android = ANativeWindow*. No platform header is included here, and
-// VK_USE_PLATFORM_* stays undefined: Xlib's `None` macro would break RadiusMode::None and
-// BorderStyle::None in every translation unit that includes this header. Only the .cpp that
-// needs platform surfaces defines it, ahead of including this header.
+// Native window is an opaque triple (Win32 HWND, X11 Display*+XID, Android ANativeWindow*);
+// no platform header is included here.
+// VK_USE_PLATFORM_* must stay undefined here (Xlib's `None` macro breaks RadiusMode::None/BorderStyle::None);
 #include <vulkan/vulkan.h>
 
 #include "include/ZeRenderBackend.h"   // Rhi::Gpu / Rhi::DeviceInfo
@@ -53,21 +51,21 @@ namespace Vk {
         VulkanContext& operator=(const VulkanContext&) = delete;
 
         // Initializes instance, surface, device, queues, swapchain, command buffers and sync.
-        // Throws std::runtime_error on failure after releasing every partially created resource,
-        // so a retry is safe. Equivalent to initDevice() + initSwapchain(); both are idempotent.
+        // Throws std::runtime_error on failure after releasing every partially created resource, so a retry is safe.
+        // Equivalent to initDevice() + initSwapchain(); both are idempotent.
         void init(const NativeWindow& native, Rhi::Gpu gpu = Rhi::Gpu::Auto);
 
-        // Preheats only the half that does not need a visible window: driver load, instance,
-        // surface handle, physical device, logical device.
-        // Returns true on success (a later init only adds the swapchain); false is not an error,
-        // the following init then takes the full path. Failures are traced internally only.
+        // Preheats only the half that does not need a visible window: driver load, instance, surface handle, physical device, logical device.
+        // Returns true on success (a later init only adds the swapchain);
+        // false is not an error, the following init then takes the full path.
+        // Failures are traced internally only.
         bool preheat(const NativeWindow& native, Rhi::Gpu gpu = Rhi::Gpu::Auto);
 
         // Builds only the device half (idempotent); shared by preheat and init.
         bool initDevice(const NativeWindow& native, Rhi::Gpu gpu = Rhi::Gpu::Auto);
 
-        // Builds only the swapchain half (idempotent): swapchain, image views, semaphores, pool,
-        // command buffers and sync. Throws std::runtime_error after cleanup on failure.
+        // Builds only the swapchain half (idempotent): swapchain, image views, semaphores, pool, command buffers and sync.
+        // Throws std::runtime_error after cleanup on failure.
         void initSwapchain();
 
         // Releases all resources (idempotent)
@@ -77,53 +75,43 @@ namespace Vk {
         bool isReady() const { return m_swapchain != VK_NULL_HANDLE; }
 
         // True once any Vulkan resource exists, even just an instance or a device.
-        // Kept distinct from isReady() on purpose: after preheat() the swapchain is missing but the
-        // surface exists, and skipping cleanup() would leave that surface holding the window XID,
-        // so any later backend rebuild hits NATIVE_WINDOW_IN_USE_KHR.
+        // Distinct from isReady(): after preheat() the surface exists without a swapchain, and skipping cleanup() leaves it holding the window XID, so later rebuilds hit NATIVE_WINDOW_IN_USE_KHR.
         bool hasAnyResource() const { return m_device != VK_NULL_HANDLE || m_instance != VK_NULL_HANDLE; }
 
         // Tells the backend the current client area size in pixels.
-        // Call it before drawFrame or whenever the size changes; this class decides whether the
-        // swapchain must be rebuilt and never asks the platform itself.
+        // Call before drawFrame or whenever the size changes; this class decides whether the swapchain must be rebuilt.
         // Returns whether the size changed versus the previous call.
         bool setClientSize(int width, int height);
 
-        // Tells the backend the UI coordinate size in logical pixels.
-        // Desktop does not need it: uiExtent follows extent, keeping the old behaviour.
-        // Mobile must call it (high DPI makes logical and physical sizes differ), otherwise the
-        // projection uses the physical size and the whole UI shrinks into the top-left corner.
+        // Tells the backend the UI coordinate size in logical pixels; affects projection only, not swapchain rebuilds.
+        // Mobile must call it (high DPI makes logical and physical sizes differ), otherwise the UI shrinks into the top-left corner.
         // Passing 0 for w or h restores "follow the swapchain size".
-        // setClientSize() decides swapchain rebuilds (physical size); this one only affects projection.
         void setUiSize(int w, int h) {
             m_uiW = (w > 0) ? static_cast<uint32_t>(w) : 0u;
             m_uiH = (h > 0) ? static_cast<uint32_t>(h) : 0u;
         }
 
         // Sets the clear alpha (0 = transparent background, 1 = opaque; default 1).
-        // Call it before creating the swapchain: it picks compositeAlpha (POST_MULTIPLIED for
-        // transparency, matching the UI renderer blend) and also feeds the clear color alpha.
+        // Call before creating the swapchain: it picks compositeAlpha (POST_MULTIPLIED for transparency) and feeds the clear color alpha.
         // Changing it later only affects later frames' clear alpha, not compositeAlpha.
         void setClearAlpha(float alpha) { m_clearAlpha = (alpha <= 0.0f) ? 0.0f : 1.0f; }
 
-        // True when this context really presents with an alpha-capable composite mode.
-        // Derived from the swapchain's final compositeAlpha: OPAQUE means opaque, POST/PRE_MULTIPLIED
-        // means per-pixel transparency really landed. Without this query, per-pixel transparent
-        // windows on the Vulkan path reported false and callers branched the wrong way.
+        // True when this context presents with an alpha-capable composite mode, derived from the swapchain's final compositeAlpha.
+        // OPAQUE means opaque; POST/PRE_MULTIPLIED means per-pixel transparency landed.
+        // Callers must use this instead of assuming transparency on the Vulkan path.
         bool isPerPixelTransparent() const { return m_perPixelTransparent; }
 
         // Draws one frame: acquire -> clear -> callback -> present.
         // r,g,b are the clear color in linear 0..1, same scale as theme tokens.
         // Returns false when nothing was presented (minimized, swapchain just rebuilt, device lost).
-        // A client size change rebuilds the swapchain internally; the size comes from setClientSize().
         bool drawFrame(float r, float g, float b);
 
-        // Sets the frame callback where UI drawing hooks in.
-        // It runs once per frame inside the render pass; pass nullptr to clear it.
+        // Sets the frame callback where UI drawing hooks in; runs once per frame inside the render pass, nullptr clears it.
         // The frame slot's fence has already been waited on, so writing into the slot is safe.
         // Do not throw from it: drawFrame catches the exception and aborts the frame.
         void setFrameRecorder(FrameRecordFn fn) { m_recordFn = std::move(fn); }
 
-        // Blocks until the GPU is idle (before swapchain rebuilds and before destruction)
+        // Blocks until the GPU is idle; call before swapchain rebuilds and before destruction.
         void waitIdle();
 
         // The render device this context actually landed on (valid after a successful init).
@@ -146,9 +134,8 @@ namespace Vk {
 
         VkSampleCountFlagBits sampleCount() const { return m_sampleCount; }
         // Render pass used for frame boundaries; graphics pipelines must be built against it.
-        // A classic render pass replaces dynamic rendering: fill this handle plus subpass 0 instead
-        // of VK_NULL_HANDLE + VkPipelineRenderingCreateInfo.
-        // It depends only on the swapchain format, so a resize never invalidates it.
+        // Fill this handle plus subpass 0 instead of VK_NULL_HANDLE + VkPipelineRenderingCreateInfo.
+        // Depends only on the swapchain format, so a resize never invalidates it.
         VkRenderPass     renderPass() const { return m_renderPass; }
 
     private:
@@ -178,19 +165,18 @@ namespace Vk {
         void createCommandPool();
         void createCommandBuffers();
         void createSyncObjects();
-        // Creates one renderFinished semaphore per swapchain image (see the .cpp notes)
+        // Creates one renderFinished semaphore per swapchain image; call after swapchain creation and before use.
         void createRenderFinishedSemaphores();
 
         void cleanupSwapchain();        // Destroys only the resources tied to the swapchain lifetime
         bool recreateSwapchain();       // Rebuilds after a size change or OUT_OF_DATE
 
-        // Retires the current swapchain: instead of destroying it now, it goes into a deferred queue.
+        // Retires the current swapchain into a deferred queue instead of destroying it now.
         // Its image views and renderFinished semaphores may still be referenced by in-flight frames,
-        // so they can only be destroyed once the GPU is done.
+        // so they are destroyed only once the GPU is done.
         void retireCurrentSwapchain();
         // Called every frame: decrements framesToWait and destroys retired swapchains at zero.
-        // Waiting kFramesInFlight+1 frames is a safe upper bound covering all in-flight frames plus
-        // the present, so no waitIdle is needed and nothing is destroyed too early.
+        // Waiting kFramesInFlight+1 frames covers all in-flight frames plus the present, so no waitIdle is needed.
         void collectRetiredSwapchains();
 
         VkSurfaceFormatKHR chooseSurfaceFormat(const std::vector<VkSurfaceFormatKHR>&) const;
@@ -207,12 +193,11 @@ namespace Vk {
         VkPhysicalDevice choosePhysicalDevice(
             const std::vector<VkPhysicalDevice>& devices, Rhi::Gpu gpu) const;
 
-        // Records "clear + draw" into the given command buffer (render pass open/close is closed here)
+        // Records "clear + draw" into the given command buffer; render pass open/close is closed here.
         void recordClear(VkCommandBuffer cmd, uint32_t imageIndex,
                          float r, float g, float b);
 
-        // Client area size in logical pixels. Returns false when never set: the platform-specific
-        // GetClientRect is now fed in through setClientSize().
+        // Client area size in logical pixels. Returns false when never set; set via setClientSize().
         bool clientSize(uint32_t& w, uint32_t& h) const;
 
         // Dumps window state when swapchain creation fails, to locate NATIVE_WINDOW_IN_USE.
@@ -226,11 +211,10 @@ namespace Vk {
         Rhi::Gpu     m_gpu = Rhi::Gpu::Auto;
 
         // Clear alpha (0 = transparent background, 1 = opaque; see setClearAlpha).
-        // Two consumers must stay in sync: createSwapchain picks compositeAlpha with it and
-        // recordClear uses it as the clear color alpha.
+        // createSwapchain picks compositeAlpha with it and recordClear uses it as the clear color alpha; keep both in sync.
         float        m_clearAlpha = 1.0f;
 
-        // The swapchain's compositeAlpha is not OPAQUE, i.e. per-pixel transparency really landed.
+        // True when the swapchain's compositeAlpha is not OPAQUE, i.e. per-pixel transparency really landed.
         // Assigned together with ci.compositeAlpha in initSwapchain, read by isPerPixelTransparent().
         bool         m_perPixelTransparent = false;
 
@@ -239,8 +223,7 @@ namespace Vk {
         uint32_t m_clientH = 0;
 
         // UI coordinate size (fed by setUiSize; 0 = follow the swapchain size).
-        // Desktop keeps it at 0, so FrameInfo::uiExtent == extent and nothing changes there;
-        // mobile backends fill in logical pixels.
+        // Desktop keeps it at 0, so FrameInfo::uiExtent == extent; mobile backends fill in logical pixels.
         uint32_t m_uiW = 0;
         uint32_t m_uiH = 0;
 
@@ -278,10 +261,9 @@ namespace Vk {
 
         // One framebuffer per swapchain image, binding that image's view into the render pass.
         // Lives and dies with the swapchain since framebuffers carry a size.
-        // Destruction order is hard: framebuffers must go before m_swapImageViews, otherwise
-        // VUID-vkDestroyImageView-01034 fires. See cleanupSwapchain().
+        // Must be destroyed before m_swapImageViews (VUID-vkDestroyImageView-01034); see cleanupSwapchain().
         std::vector<VkFramebuffer> m_swapFramebuffers;
-        // Present mode used for the last swapchain (only to log a line when the mode changes)
+        // Present mode used for the last swapchain; only read to log when the mode changes.
         VkPresentModeKHR         m_presentMode = VK_PRESENT_MODE_FIFO_KHR;
 
         // Batch of retired swapchain resources left over from a smooth oldSwapchain rebuild.
@@ -316,10 +298,9 @@ namespace Vk {
             VK_KHR_SWAPCHAIN_EXTENSION_NAME
         };
 
-        // Compile-time "do we want" the validation layers, off by default and opted in explicitly.
-        // Do not use NDEBUG as the debug switch: the Linux build uses -O2 without -DNDEBUG, so every
-        // release binary asked for a debug layer Ubuntu does not ship and printed a warning each
-        // start. Enable with -DZEKIT_WANT_VULKAN_VALIDATION or ZEKIT_VULKAN_VALIDATION=1 at runtime.
+        // Compile-time opt-in for validation layers, off by default;
+        // enable with -DZEKIT_WANT_VULKAN_VALIDATION or ZEKIT_VULKAN_VALIDATION=1 at runtime.
+        // Do not use NDEBUG as the debug switch: the Linux build uses -O2 without -DNDEBUG, so release binaries requested a debug layer Ubuntu does not ship.
         // Kept separate from m_useValidationLayers because "wanting" and "getting" differ.
 #ifdef ZEKIT_WANT_VULKAN_VALIDATION
         static constexpr bool kWantValidationLayers = true;
@@ -329,8 +310,7 @@ namespace Vk {
 
         // Runtime "actually enabled" flag, set by createInstance() after checking driver support.
         // A missing layer degrades with a log line instead of throwing; it also decides whether
-        // getRequiredExtensions() includes VK_EXT_debug_utils, since an unconsumed extension
-        // makes some loaders report "extension not present".
+        // getRequiredExtensions() includes VK_EXT_debug_utils, since an unconsumed extension makes some loaders report "extension not present".
         bool m_useValidationLayers = false;
     };
 }

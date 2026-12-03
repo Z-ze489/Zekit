@@ -1,40 +1,7 @@
-/**
- * @file ZeTabView.h
- * @brief Kit::TabView -- tab bar + content area, shows one page at a time
- *
- * @details
- * A tab bar on top, a content area below; click a tab to switch, only one page is visible at a time.
- * The tab bar is drawn by the widget itself (not a pile of Button child widgets), so tab width, indicator line,
- * and hover highlight are all precisely controllable, and the tree does not gain a pile of buttons.
- *
- * @par How to reuse existing pieces
- * Inherit Kit::Panel (vertical) -- arrangement, padding, spacing, background all come for free. The key trick is
- * to write the tab bar height as the container's top padding (SetPadding(0, barHeight, 0, 0)):
- * so "the content area starts below the tab bar" is computed by the layout itself, and this class does not need to
- * manually offset the pages.
- *
- * Each page is a Panel child widget; switching relies on SetVisible -- hidden children do not participate in
- * layout (LayoutBase::visibleChildren), so the visible page naturally fills the content area.
- *
- * @par Usage
- * @code
- * Kit::TabView tv;
- * auto* page0 = tv.tabContent(tv.AddTab("General"));
- * page0->AddWidget(Kit::Label("General settings..."));
- * auto* page1 = tv.tabContent(tv.AddTab("Advanced"));
- * page1->AddWidget(Kit::Label("Advanced options..."));
- * tv.SetOnTabChanged([](Kit::Widget& self, int i) { ... });
- * win.AddWidget(tv);
- * @endcode
- *
- * @note "User switches page" and "program calls SetCurrentIndex" are two paths: only the former triggers the callback
- *       -- same rule as ComboBox / ListView.
- * @note Keyboard: Left / Right switch pages (Home / End jump to first/last). The tab bar area has no child widget
- *       covering it, so a press on a tab necessarily hits TabView itself -- no event filter needed.
- *
- * @see ZePanel.h    base class (source of arrangement / padding / background)
- * @see ZeListView.h another "list-type" widget from the same batch
- */
+/// @file ZeTabView.h
+/// @brief Kit::TabView -- tab bar + content area, shows one page at a time
+/// Tab bar height is set as the container's top padding; pages are Panel children toggled via SetVisible.
+/// Only user tab switches fire the callback; programmatic SetCurrentIndex does not.
 
 #pragma once
 #include "ZePanel.h"
@@ -54,19 +21,15 @@ namespace Kit {
         Fill    /// < a full rounded background block
     };
 
-    /**
-     * @brief Tab view: tab bar + content area
-     */
+    /// @brief Tab view: tab bar + content area
     class TabView : public Panel {
     public:
-        // Which Theme section `Kit::style<TabView>` patches. Declared by the widget
-        // itself: a type must never be handed a section it does not read.
+        // Theme section patched by Kit::style<TabView>;
+        // declared by the widget so a type is never given a section it does not read.
         static TabStyle& StyleSlot(Theme& t) { return t.tab; }
         TabView();
 
-        // -------------------------------------------------------------------
-        //  Pages
-        // -------------------------------------------------------------------
+        // Pages
 
         /// @brief Appends a page, returns its index
         /// @param title tab text
@@ -85,28 +48,23 @@ namespace Kit {
         /// @brief Returns the tab text of a page (returns a static empty string if out of range)
         const std::string& tabTitle(int index) const;
 
-        // -------------------------------------------------------------------
-        //  Current page
-        // -------------------------------------------------------------------
+        // Current page
 
         /// @brief Programmatically switches the current page (does not trigger the callback; silently ignored if out of range)
         void SetCurrentIndex(int index);
         /// @brief Current page index (-1 when there are no pages)
         int currentIndex() const { return current_; }
 
-        // -------------------------------------------------------------------
-        //  Callbacks (triggered only on the user path)
-        // -------------------------------------------------------------------
+        // Callbacks (triggered only on the user path)
 
         /// @brief Sets the page-change callback (with sender + new index)
         /// @note Triggered only on the user path (clicking a tab / arrow keys); programmatic SetCurrentIndex does not fire it.
         void SetOnTabChanged(SelfAction1<int> cb) { onChanged_ = std::move(cb); }
-        /// @brief Sets the page-change callback (form that only cares about the sender; dispatch calls the payload version first, then this one)
+        /// @brief Sets the page-change callback (sender-only form).
+        /// Dispatch calls the payload version first, then this one.
         void SetOnTabChanged(SelfAction cb) { onChangedSelf_ = std::move(cb); }
 
-        // -------------------------------------------------------------------
-        //  Appearance
-        // -------------------------------------------------------------------
+        // Appearance
 
         /// @brief Tab bar height (pixels); 0 = follow theme tab.barHeight
         void SetTabBarHeight(float h);
@@ -122,9 +80,7 @@ namespace Kit {
         /// @brief Current indication style
         TabIndicator indicator() const { return indicator_; }
 
-        // -------------------------------------------------------------------
-        //  Interaction
-        // -------------------------------------------------------------------
+        // Interaction
         // @brief Left / Right / Home / End switch pages; other keys return false
         bool OnKeyPress(KeyEvent& e) override;
 
@@ -137,9 +93,6 @@ namespace Kit {
         /// @brief Leave: clears the hover highlight
         void OnMouseLeave() override;
 
-        // -------------------------------------------------------------------
-        //  Paint / theme
-        // -------------------------------------------------------------------
         // @brief Paints the base class background first, then the tab bar (background / separator line / each tab / indicator)
         void Paint(FrameCollector& fc) const override;
 

@@ -1,48 +1,6 @@
-/**
- * @file ZeSidebar.h
- * @brief Sidebar: a vertical navigation list attached to one edge of a window (or panel)
- *
- * @details
- * `Sidebar : ItemStripBase` -- this class is the vertical usage of that base class
- * (`SetOrientation(StripOrientation::Vertical)`): items stacked vertically, whole row clickable,
- * mouse and arrow-key navigation, and "paint and hit test share one geometry" are all inherited.
- *
- * This class adds five sidebar-specific things on top of the base class:
- *
- *  1. Left-aligned full-row items: the horizontal base class centers items into a square block, but a sidebar wants
- *     "the whole row highlights, text left-aligned" -- override `paintStripItem`;
- *  2. An accent bar on the left of the current item: a clearer "you are on this page" signal than
- *     "the whole row changes background";
- *  3. Header / footer: `SetHeader` (group name, one notch quieter) / `SetFooter` (version number and the like),
- *     neither needs an extra child widget, both are painted directly (saves a tree layer);
- *  4. Collapsible: `SetCollapsed(true)` leaves only a narrow edge (driven by `AddToggleButton` or an external button);
- *  5. An edge-hugging skeleton: background color + three borders turned off (only the inner line of a sidebar is meaningful).
- *
- * @par Usage
- * @code
- * Kit::Sidebar side;
- * side.SetHeader("ZEKIT");
- * side.AddItem("Overview");
- * side.AddItem("Widgets");
- * side.AddItem("Settings");
- * side.SetCurrentItem(0);
- * side.SetOnItemActivated([](Kit::Widget& self, int i) {
- *     std::printf("switched to item %d\n", i);
- * });
- *
- * // Sidebar + content area: side by side in a horizontal layout
- * Kit::HBoxLayout& root = win.AddWidget(Kit::HBoxLayout());
- * side.SetDefaultSize(180.0f, 0.0f);
- * root.AddChild(side);
- * root.AddChild(contentPanel);
- * @endcode
- *
- * @note `SetCurrentItem` (programmatic) does not trigger the callback; only clicks / arrow keys do
- *       -- the same rule as `TabView` / `ComboBox` / `Pagination`.
- *
- * @see ZeItemStripBase.h  the library's common base class (item model / geometry / input; vertical is one of its orientations)
- * @see ZeDrawer.h         drawer (a floating sidebar; see that header for a comparison of the two)
- */
+/// @file ZeSidebar.h
+/// @brief Sidebar: a vertical navigation list attached to one edge of a window (or panel).
+/// SetCurrentItem does not trigger the callback; only clicks and arrow keys do.
 
 #pragma once
 #include "../ZeItemStripBase.h"
@@ -54,22 +12,18 @@
 
 namespace Kit {
 
-    /**
-     * @brief Sidebar navigation
-     *
-     * @details
-     * The theme takes the `sidebar` section (`SurfaceStyle`): background color / inner separator line / group title text.
-     * Item text still takes the `itemStrip` section -- so sidebar items look naturally consistent with breadcrumb / pagination items.
-     */
+    /// @brief Sidebar navigation
+    /// Reads the `sidebar` section (SurfaceStyle) for background, separator line and group title text;
+    /// item text uses the `itemStrip` section.
     class Sidebar : public ItemStripBase {
     public:
-        // Which Theme section `Kit::style<Sidebar>` patches. Declared by the widget
-        // itself: a type must never be handed a section it does not read.
+        // Theme section patched by Kit::style<Sidebar>;
+        // declared by the widget so a type is never given a section it does not read.
         static SurfaceStyle& StyleSlot(Theme& t) { return t.sidebar; }
         Sidebar();
 
         // -------------------------------------------------------------------
-        //  Items (navigation items)
+        // Items (navigation items)
         // -------------------------------------------------------------------
 
         /// @brief Appends a navigation item
@@ -84,18 +38,14 @@ namespace Kit {
         /// @brief Returns the text of one item (returns a static empty string if out of range)
         const std::string& itemText(int index) const { return itemLabel(index); }
 
-        // -------------------------------------------------------------------
-        //  Current item
-        // -------------------------------------------------------------------
+        // Current item
 
         /// @brief Sets the current item programmatically (does not trigger the callback; silently ignored if out of range)
         void SetCurrentItem(int index) { SetCurrentIndex(index);  RequestWindowRedraw();}
         /// @brief Index of the current item (-1 when there are no items)
         int currentItem() const { return currentIndex(); }
 
-        // -------------------------------------------------------------------
-        //  Header / footer
-        // -------------------------------------------------------------------
+        // Header / footer
 
         /// @brief Sets the top title (empty string = takes no space)
         void SetHeader(std::string text);
@@ -111,9 +61,7 @@ namespace Kit {
         void SetHeaderHeight(float h);
         void SetFooterHeight(float h);
 
-        // -------------------------------------------------------------------
-        //  Collapse
-        // -------------------------------------------------------------------
+        // Collapse
 
         /// @brief Collapses to a narrow edge (only the accent bar and a short label of the current item remain)
         void SetCollapsed(bool collapsed);
@@ -125,9 +73,7 @@ namespace Kit {
         /// @brief Returns the current collapsed width
         float collapsedWidth() const { return collapsedWidth_; }
 
-        // -------------------------------------------------------------------
-        //  Appearance
-        // -------------------------------------------------------------------
+        // Appearance
 
         /// @brief Width of the accent bar on the left of the current item (pixels; 0 = no accent bar)
         void SetIndicatorWidth(float w);
@@ -139,37 +85,28 @@ namespace Kit {
         /// @brief Returns the current accent bar color
         const Color4f& indicatorColor() const { return indicatorColor_; }
 
-        // -------------------------------------------------------------------
-        //  Callbacks (triggered only on the user path)
-        // -------------------------------------------------------------------
+        // Callbacks (triggered only on the user path)
 
         /// @brief Sets the "user clicked an item" callback (with sender + item index)
         void SetOnItemActivated(SelfAction1<int> cb) { onActivated_ = std::move(cb); }
         /// @brief Sets the "user clicked an item" callback (form that only cares about the sender)
         void SetOnItemActivated(SelfAction cb) { onActivatedSelf_ = std::move(cb); }
 
-        // -------------------------------------------------------------------
-        //  Measurement protocol
-        // -------------------------------------------------------------------
+        // Measurement protocol
         float hintWidth() const override;
         float hintHeight() const override;
 
-        // -------------------------------------------------------------------
-        //  Theme
-        // -------------------------------------------------------------------
         // @brief Re-injects from the theme's `sidebar` section (skeleton) + `itemStrip` section (item text)
         void ApplyTheme(const Theme& t) override;
 
         // -------------------------------------------------------------------
-        //  Paint
+        // Paint
         // -------------------------------------------------------------------
         // @brief Skeleton (background color + inner line) -> header -> items -> footer
         void Paint(FrameCollector& fc) const override;
 
     protected:
-        // -------------------------------------------------------------------
-        //  Base class hooks
-        // -------------------------------------------------------------------
+        // Base class hooks
 
         /// @brief Main-axis size of an item: vertical means this is the row height (theme itemHeight or fallback)
         float measureStripItem(int index) const override;
@@ -182,10 +119,8 @@ namespace Kit {
 
     private:
         /// @brief Item area (the available rect after subtracting header / footer) -- item geometry lands here
-        /// @note The base class's `stripArea` uses the whole content area, but a sidebar must give up top and bottom space to header and footer.
-        ///       Approach: write the header / footer heights into the layout padding (`SetPadding`),
-        ///       so the base class's `stripArea` is naturally the item area -- the same trick as `TabView` writing the tab bar height
-        ///       as top padding; this class does not need to override geometry.
+        /// Header and footer heights are written into layout padding via SetPadding, so the base class's stripArea is the item area.
+        /// Call syncPadding after changing header or footer heights; this class does not override geometry.
         void syncPadding();
 
         std::string header_;

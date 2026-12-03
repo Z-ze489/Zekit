@@ -1,25 +1,7 @@
 // ZeDockPanel.h: a draggable dock panel grid container.
-//
-// Lays out titled panes on a grid with draggable splitters; dragging a title
-// bar onto another pane's left/right/top/bottom/center splits the grid or
-// swaps panes in place. Unlike nested Splitters it supports drag-to-rearrange,
-// user-resizable proportions and arbitrary nesting depth.
-//
-// Deliberately out of scope in this version: tab merging (needs TabView
-// RemoveTab), floating-pane to floating-pane docking (drop a float back into
-// the host first), and layout persistence (record paneCount() / paneSideOf()
-// yourself, or wait for tree serialization).
-//
-// Look (2026-11-03 revision): rounded card panes (default 6px, no border) with
-// quiet gaps of splitterWidth; splitters only reveal a grip on hover/drag.
-// The divider is "space left", not "a line drawn", so nesting never shows
-// black frames. All adjustable via SetPaneRadius / SetPaneBorderWidth /
-// SetHandleAlwaysVisible / SetHandleThickness / SetSplitterWidth and the
-// dockPanel theme section.
-//
-// Pane content widgets are managed by value semantics (AddPane moves them into
-// the tree) and AddPane returns a stable reference to the placed copy.
-// See also ZeSplitter.h (simple two-pane version) and ZePanel.h (base class).
+// Lays out titled panes on a grid with draggable splitters;
+// dragging a title bar onto another pane's left/right/top/bottom/center splits the grid or swaps panes in place.
+// AddPane moves the content widget into the tree and returns a stable reference to the placed copy.
 
 #pragma once
 #include "ZePanel.h"
@@ -46,60 +28,35 @@ namespace Kit {
     // Dock panel: titled panes on a grid, with drag docking and draggable splitters
     class DockPanel : public Panel {
     public:
-        // Which Theme section `Kit::style<DockPanel>` patches. Declared by the widget
-        // itself: a type must never be handed a section it does not read.
+        // Theme section patched by Kit::style<DockPanel>;
+        // declared by the widget so a type is never given a section it does not read.
         static DockPanelStyle& StyleSlot(Theme& t) { return t.dockPanel; }
         DockPanel();
         ~DockPanel() override;
 
-        // ---- Value semantics: the container can be configured before being
-        // added to a window (win.AddWidget(DockPanel())) ----
-        //  The move constructor must be declared explicitly: declaring a
-        //  destructor suppresses the implicit move, so AddWidget's
-        //  make_unique<DockPanel>(std::move(w)) would fall back to the copy
-        //  constructor (deleted in the base) and fail to compile.
-        //  Moving is safe because DockPane::ownerPane() computes the owner along
-        //  the parent chain instead of caching a container reference, so there
-        //  is no dangling "pane pointing at the old address" after a move.
+        // Move constructor must be declared explicitly: the destructor suppresses the implicit move, so AddWidget's make_unique<DockPanel>(std::move(w)) would fall back to the deleted base copy constructor.
+        // Moving is safe because DockPane::ownerPane() computes the owner along the parent chain instead of caching a container reference.
         DockPanel(DockPanel&&) = default;
         DockPanel& operator=(DockPanel&&) = delete;
         DockPanel(const DockPanel&) = delete;
         DockPanel& operator=(const DockPanel&) = delete;
 
-        // ===================================================================
-        //  Adding panes
-        // ===================================================================
-        // Adds a titled pane docked at `side`.
-        // title: title bar text. content: content widget (value semantics: an
-        // lvalue is moved into the tree). Returns the reference of the placed
-        // copy in the tree (address-stable across layout changes).
-        //
-        // Placement rules (identical to the drag drop semantics, so code-built
-        // and drag-built layouts run through one logic):
-        // - Empty tree: any side makes it the root cell (fills the container);
-        //   Center is the natural choice.
-        // - Non-empty + Left/Right/Top/Bottom: wraps the whole tree on that side
-        //   ("Center, then Left, Right, Bottom" yields the classic grid).
-        // - Non-empty + Center: sits beside the root pane (same as the default
-        //   Right split) -- the pane is never silently dropped.
-        //
-        // The new side's default width/height comes from SetDefaultDockSize
-        // (200px): "left column 200px" is easier to write and read than 25%.
+        // Adds a titled pane docked at `side`; an lvalue content is moved into the tree.
+        // Returns the placed copy in the tree (address-stable across layout changes).
+        // Empty tree: any side becomes the root; non-empty Left/Right/Top/Bottom wraps the whole tree;
+        // Center splits beside the root.
         template<class T>
         T& AddPane(std::string title, T&& content, DockSide side = DockSide::Center) {
-            // 1. The pane frame (with title bar) enters this container's child
-            //    list first, same value semantics as Splitter::SetFirst(Panel()):
-            //    the temporary is moved into the tree and the return value is the
-            //    tree's copy. The pane frame holds no container reference (see
-            //    DockPane::ownerPane), so moving the container is always safe.
+            // Adds the pane frame to this container's child list first, then moves content into it.
+            // The returned reference is the tree's copy, not the temporary;
+            // the frame holds no container reference, so moving the container is safe.
             DockPane& pane = AddChild(DockPane(std::move(title)));
             // 2. Content goes into the pane (value semantics, parent chain set up)
             T& placed = pane.AddChild(std::forward<T>(content));
             pane.setContent(placed);
-            // 3. Register in the pane table -- required: paneCount / paneAt /
-            //    paneOf and all "find pane by content" APIs walk this table (the
-            //    dock tree only holds Leaf pointers; this table is the single
-            //    ledger of which panes still live in this container).
+            // 3. Register in the pane table: paneCount / paneAt / paneOf and all "find pane by content" APIs walk this table.
+            // The dock tree only holds Leaf pointers;
+            // this table is the single ledger of which panes still live in this container.
             panes_.push_back(&pane);
             // 4. Attach to the dock tree (touches only the tree structure, not the widget tree)
             attachPane(&pane, side);
@@ -107,9 +64,8 @@ namespace Kit {
         }
 
         // Removes a pane (its content widget is destroyed too). Returns true if found.
-        // Do not remove panes during a drag: pointer capture is attached to the
-        // pane's title bar and the release would reach an already destroyed
-        // widget (known m_pressed dangling issue). Remove after release.
+        // Do not remove panes during a drag: pointer capture is attached to the pane's title bar and the release would reach an already destroyed widget.
+        // Remove after release.
         bool RemovePane(Widget& content);
 
         // Removes all panes (content widgets destroyed too)
@@ -133,35 +89,23 @@ namespace Kit {
         // Whether `content` belongs to this container
         bool contains(const Widget& content) const { return indexOf(content) >= 0; }
 
-        // ===================================================================
-        //  Docking (code-driven)
-        // ===================================================================
-        // Re-docks a pane already in the container (equivalent to dragging it to
-        // a side of the whole tree). Returns false if the content does not belong
-        // to this container or the tree only holds it.
+        // Re-docks a pane already in the container, equivalent to dragging it to a side of the whole tree.
+        // Returns false if the content does not belong to this container or the tree only holds it.
         bool Dock(Widget& content, DockSide side);
 
-        // Docks a pane to one side of another pane (the key to fine grids).
-        // content: pane to move; target: target pane (not itself);
-        // side: Center swaps the two panes, other sides split the target's cell.
-        // Returns false if either content is not in this container, they are the
-        // same, or the target is invisible.
+        // Docks content beside target; Center swaps the two panes, other sides split the target's cell.
+        // Returns false if content is not in this container, content == target, or target is invisible.
         bool Dock(Widget& content, Widget& target, DockSide side);
 
-        // ===================================================================
-        //  Visibility (hiding keeps the content in the tree; show it again anytime)
-        // ===================================================================
-        // Collapses a pane (neighbors take over its cell; the splitter disappears)
+        // Visibility: hiding keeps the content in the tree; show it again anytime.
+        // Collapses a pane (neighbors take over its cell; the splitter disappears).
         void HidePane(Widget& content);
         // Shows it again
         void ShowPane(Widget& content);
         // Whether the pane is currently visible
         bool isPaneVisible(const Widget& content) const;
 
-        // ===================================================================
-        //  Layout parameters
-        // ===================================================================
-        // Title bar height in pixels (also the top edge of the pane content area)
+        // Title bar height in pixels; also sets the top edge of the pane content area.
         void SetTitleBarHeight(float h);
         float titleBarHeight() const { return titleBarHeight_; }
 
@@ -169,28 +113,21 @@ namespace Kit {
         void SetSplitterWidth(float w);
         float splitterWidth() const { return splitterW_; }
 
-        // -------------------------------------------------------------------
-        //  Appearance (rounded cards + quiet splitters)
-        // -------------------------------------------------------------------
-        // Corner radius of a pane in pixels (0 = square). The title bar rounds
-        // only its top two corners, so no round notches appear under it. The
-        // radius is visual only: hit testing stays rectangular (library-wide
-        // convention); with gaps >= 6px the difference is invisible, so no
-        // per-pixel hit testing is added.
+        // Appearance (rounded cards + quiet splitters)
+        // Corner radius of a pane in pixels (0 = square); the title bar rounds only its top two corners.
+        // Radius is visual only: hit testing stays rectangular, so keep gaps >= 6px to hide the difference.
         void SetPaneRadius(float r);
         float paneRadius() const { return paneRadius_; }
 
-        // Pane border (default 0 = none). Panes already have gaps and background
-        // contrast; an extra outline caused the reported "black line" look. Only
-        // worth enabling when a pane sits on a non-container background (e.g. a
-        // lone pane in a floating window).
+        // Pane border (default 0 = none). Panes already have gaps and background contrast;
+        // an extra outline caused the reported "black line" look.
+        // Only worth enabling when a pane sits on a non-container background (e.g. a lone pane in a floating window).
         void SetPaneBorder(float width, const Color4f& color);
         float paneBorderWidth() const { return paneBorderW_; }
         const Color4f& paneBorderColor() const { return paneBorderC_; }
 
-        // Whether splitters are also drawn at rest (default false: hover/drag
-        // only). Turning this on restores the old "line in every gap" look;
-        // kept as an option, not recommended.
+        // Whether splitters are drawn at rest (default false: hover/drag only). Enabling restores the old "line in every gap" look;
+        // not recommended.
         void SetHandleAlwaysVisible(bool on);
         bool isHandleAlwaysVisible() const { return handleAlwaysVisible_; }
 
@@ -211,26 +148,16 @@ namespace Kit {
         void SetDragEnabled(bool on) { dragEnabled_ = on;  RequestWindowRedraw();}
         bool isDragEnabled() const { return dragEnabled_; }
 
-        // ===================================================================
-        //  Floating (tear-off): dragging outside the host window turns the pane
-        //  into a standalone borderless window
-        // ===================================================================
         // Whether tearing off into a floating window is allowed (default yes).
-        // The torn-off window shares the main window's renderer context
-        // (ChildKind::Owned + SetBorderless); its title bar drags and its four
-        // edges resize. Dropping back inside the host re-docks with the same
-        // drop semantics as in-container dragging. When the platform does not
-        // support owned windows (Capability::ChildWindow not declared), this
-        // degrades to the old behavior: dragging out = cancel.
+        // The torn-off window shares the main window's renderer context; dropping it back inside the host re-docks it.
+        // Without Capability::ChildWindow support, dragging out cancels instead.
         void SetFloatEnabled(bool on) { floatEnabled_ = on;  RequestWindowRedraw();}
         bool isFloatEnabled() const { return floatEnabled_; }
         // Whether a pane is currently floating (host-side query)
         bool hasFloatingPane() const { return floatDock_ != nullptr; }
 
-        // ===================================================================
-        //  Interaction state (read by both painting and diagnostics)
-        // ===================================================================
-        // Whether a pane is being dragged right now
+        // Interaction state (read by both painting and diagnostics).
+        // Whether a pane is being dragged right now.
         bool isDragging() const { return dragging_; }
         // Current drop side while dragging (Center when not dragging / no target)
         DockSide dragTargetSide() const { return dropSide_; }
@@ -239,29 +166,20 @@ namespace Kit {
         // Drop target rect (client coordinates; returns false when no target)
         bool dropRect(float& x, float& y, float& w, float& h) const;
 
-        // ===================================================================
-        //  Callbacks
-        // ===================================================================
-        // The user clicked the close button of a pane's title bar (sender = this
-        // container, payload = the content widget). This class does not collapse
-        // automatically: the callback decides whether to collapse or confirm.
-        // Without a callback it falls back to collapsing in place (HidePane) --
-        // otherwise the close button does nothing.
+        // Callbacks
+        // Called when a pane's close button is clicked (payload = content widget); the callback decides whether to collapse.
+        // Without a callback it falls back to HidePane, otherwise the close button does nothing.
         void SetOnPaneCloseRequest(SelfAction1<Widget*> cb) { onPaneCloseRequest_ = std::move(cb); }
 
-        // Dock structure changed (drag settled / code Dock succeeded / pane removed)
+        // Called after the dock structure changes: drag settled, code Dock succeeded, or pane removed.
         void SetOnDockChanged(SelfAction cb) { onDockChanged_ = std::move(cb); }
 
-        // ===================================================================
-        //  Measurement / layout / painting / theme
-        // ===================================================================
-        // Natural size = the grid size computed recursively from the dock tree
-        // (not a linear sum of children)
+        // Measurement / layout / painting / theme
+        // Natural size = the grid size computed recursively from the dock tree (not a linear sum of children)
         float hintWidth() const override;
         float hintHeight() const override;
 
-        // Lays out every cell recursively + computes splitter rects (shared by
-        // painting and hit testing)
+        // Lays out every cell recursively and computes splitter rects; shared by painting and hit testing.
         void DoLayout() override;
 
         // Container skeleton + all splitters + the drop target highlight
@@ -280,32 +198,20 @@ namespace Kit {
         Cursor cursorAt(float x, float y) const override;
 
     private:
-        // -------------------------------------------------------------------
-        //  Internal part: one pane (title bar + content area)
-        // -------------------------------------------------------------------
-        //  Must be defined in the header (not only in the .cpp): AddPane is a
-        //  template whose body calls AddChild on DockPane, which needs the
-        //  complete type. A private nested class keeps it out of the public
-        //  surface (external code cannot name Kit::DockPanel::DockPane) without
-        //  hurting AddPane. Same technique as ToolBar's Strip / Spacer.
+        // Internal part: one pane (title bar + content area).
+        // Must be defined in the header: AddPane is a template whose body calls AddChild on DockPane, which needs the complete type.
+        // Private nested class keeps it out of the public surface without hurting AddPane.
         class DockPane : public Panel {
         public:
             explicit DockPane(std::string title);
 
-            // The outer container is the only legitimate pane-dismantler
-            // (tear-off needs title_ / content_). Nested classes can access the
-            // outer class's private members, but not the other way around
-            // (C2248 on MSVC/GCC), hence this explicit declaration.
+            // DockPanel is the only class allowed to dismantle a pane (tear-off needs title_ / content_).
+            // Nested classes can access the outer class's private members, but not vice versa (C2248), hence this declaration.
             friend class DockPanel;
 
-            // The container this pane belongs to (computed along the parent
-            // chain, no cached pointer). Returns nullptr when not found
-            // (transient moments while a pane is being removed). Why not a
-            // DockPanel& owner_ member: the container is a movable value
-            // (win.AddWidget(DockPanel()) relocates it) and the pane frame is a
-            // child that moves with the widget tree -- a cached reference would
-            // dangle at the pre-move address. One dynamic cast per mouse event
-            // is negligible next to "never wrong after moves".
+            // Returns the owning DockPanel by walking the parent chain; no cached pointer, so it stays valid after moves.
+            // Returns nullptr transiently while a pane is being removed.
+            // Call only from the UI thread; one dynamic cast per mouse event.
             DockPanel* ownerPane() const;
 
             void SetTitle(std::string title) { title_ = std::move(title);  RequestWindowRedraw();}
@@ -313,13 +219,9 @@ namespace Kit {
 
             // Content widget (filled back in by the container after AddPane)
             Widget* content() const { return content_; }
-            // Claims the content widget for this cell (it becomes the cell's only
-            // child). Also sets its main-axis flex to 1: DockPane is a vertical
-            // Panel and a Preferred child would only get its own hint height
-            // (e.g. 66px), leaving the rest as blank pane background instead of
-            // content filling the cell (verified by pixel-scanning screenshots
-            // on 2026-10-14). Cross-axis (width) is covered by Panel's
-            // alignItems = Stretch.
+            // Claims the content widget for this cell (it becomes the cell's only child) and sets its main-axis flex to 1.
+            // Without flex 1 a Preferred child gets only its hint height, leaving blank pane background instead of filling the cell.
+            // Cross-axis width is covered by Panel's alignItems = Stretch.
             void setContent(Widget& c) {
                 content_ = &c;
                 c.SetFlexGrow(1.0f);
@@ -374,9 +276,7 @@ namespace Kit {
             float     closeSize_ = 14.0f;
         };
 
-        // -------------------------------------------------------------------
-        //  Internal part: drop target highlight (overlay, not hit-testable)
-        // -------------------------------------------------------------------
+        // Internal part: drop target highlight (overlay, not hit-testable)
         class DropIndicator : public Widget {
         public:
             DropIndicator() = default;
@@ -393,10 +293,7 @@ namespace Kit {
             float   dropBorderWidth_ = 2.0f;
         };
 
-        // -------------------------------------------------------------------
-        //  Dock tree
-        // -------------------------------------------------------------------
-        // Tree node: either a cell (leaf = one pane) or a split
+        // Dock tree: each node is either a cell (leaf = one pane) or a split.
         struct Node {
             bool  leaf = true;
 
@@ -409,10 +306,8 @@ namespace Kit {
             int   first = -1;              // Child node index (-1 = none)
             int   second = -1;
 
-            // Pixels requested by code docking for this side (converted to a
-            // ratio at first layout). Not converted inside attachPane because
-            // the container is usually still 0x0 then (AddPane is typically
-            // called before Show()), which would yield NaN / 0 ratios.
+            // Pixels requested by code docking for this side, converted to a ratio at first layout.
+            // Not converted in attachPane because the container is usually still 0x0 then (AddPane is typically called before Show()), which would yield NaN / 0 ratios.
             float pendingPx = 0.0f;
             bool  pendingIsFirst = false;  // Does pendingPx refer to the first (Left/Top) side
             bool  pending = false;
@@ -421,12 +316,7 @@ namespace Kit {
             float hx = 0.0f, hy = 0.0f, hw = 0.0f, hh = 0.0f;
             // This cell's rect computed this frame (leaf; read by drop-target tests)
             float cx = 0.0f, cy = 0.0f, cw = 0.0f, ch = 0.0f;
-            // The rect assigned to this node itself (split nodes). Splitter drag
-            // ratio math must use it as the denominator, NOT the whole
-            // DockPanel's width(): with nested splits this node's main-axis
-            // length is only a segment assigned by the outer level, and using
-            // the whole panel makes the splitter lag behind the pointer
-            // (a 1px drag moves only k px).
+            // Rect assigned to this node itself (split nodes). Splitter drag ratio math must use it as the denominator, not the whole DockPanel's width(): with nested splits this node's main-axis length is only a segment assigned by the outer level, and using the whole panel makes the splitter lag behind the pointer.
             float aw = 0.0f, ah = 0.0f;
         };
 
@@ -447,12 +337,11 @@ namespace Kit {
         // Which splitter is hit
         int hitSplitter(float px, float py, float* rx = nullptr, float* ry = nullptr,
                         float* rw = nullptr, float* rh = nullptr) const;
-        // Updates this splitter's ratio while dragging (relative to the drag
-        // start, avoiding error accumulation)
+        // Updates this splitter's ratio while dragging, relative to the drag start to avoid error accumulation.
         void applySplitterDrag(float px, float py);
 
-        // Re-attaches a subtree: docks `dragged` to a side of `target` (shared by
-        // dragging and Dock). Both must already be in the tree and distinct.
+        // Re-attaches a subtree: docks `dragged` to a side of `target` (shared by dragging and Dock).
+        // Both must already be in the tree and distinct.
         bool restructure(DockPane* dragged, DockPane* target, DockSide side);
 
         // ---- Pane dragging (forwarded by DockPane) ----
@@ -469,24 +358,22 @@ namespace Kit {
         void requestPaneClose(DockPane& pane);
 
         // ---- Floating (tear-off) ----
-        // Is the pointer outside the host window (with a forgiving margin)
+        // Returns true if the pointer is outside the host window, allowing the given margin.
         bool outsideHostWindow(float px, float py, float margin) const;
-        // Tear-off: moves the content into a new borderless floating window (the
-        // pane frame stays for now, destroyed on release)
+        // Tear-off: moves the content into a new borderless floating window; the pane frame stays until release.
         void tryTearOut(float px, float py);
-        // Removes a pane frame (out of the tree and the ledger; does NOT destroy
-        // the widget -- the tear-off path needs it)
+        // Removes a pane frame from the tree and the ledger; does NOT destroy the widget, the tear-off path needs it.
         void detachPaneFrame(DockPane* pane);
-        // Host-side adoption: re-docks content moved back from the float window
-        // using the drop semantics
+        // Host-side adoption: re-docks content moved back from the float window using the drop semantics.
         bool adoptTornPane(const std::string& title, std::unique_ptr<Widget> content,
                            float px, float py);
-        // Drop preview for external drags (float title dragged back into the host)
+        // Drop preview for external drags (float title dragged back into the host).
+        // Call previewExternalDrop during the drag, then clearExternalPreview when it ends.
         void previewExternalDrop(float px, float py);
         void clearExternalPreview();
         // Follows the pointer after tear-off (host client coordinates)
         void floatFollowTo(float px, float py);
-        // Float side: title drag = move the window + send a preview to the host
+        // Float side: title drag moves the window and sends a preview to the host.
         void floatTitleDragMove(float px, float py);
         // Float side: title drag finish (pointer inside the host = re-dock, else stay floating)
         void finishFloatDrag();
@@ -514,8 +401,8 @@ namespace Kit {
         float handleThickness_ = 0.0f;     // Grip thickness (0 = auto)
         bool  handleAlwaysVisible_ = false;// Whether splitters are drawn at rest
 
-        // ---- "Explicitly set by the user" flags (theme injection keeps user
-        // intent, same rule as markStyled library-wide) ----
+        // Flags marking values explicitly set by the user;
+        // theme injection preserves user intent, same rule as markStyled library-wide.
         bool  titleBarSet_ = false;
         bool  splitterWSet_ = false;
         bool  minPaneSet_ = false;
@@ -548,17 +435,14 @@ namespace Kit {
         DockPanel* floatDock_ = nullptr;  // Host side: the root dock inside the float window (borrowed)
         DockPane*  tornPane_ = nullptr;   // Host side: the emptied old pane frame (destroyed on release)
 
-        // Tear-off follow (host side: pointer capture is on the host window, so
-        // coordinates are always host client coordinates)
+        // Tear-off follow: pointer capture is on the host window, so coordinates are always host client coordinates.
         bool  tornFollow_ = false;
         float followDx_ = 0.0f, followDy_ = 0.0f;   // Grab offset relative to the float window's origin
         float lastHostX_ = 0.0f, lastHostY_ = 0.0f; // Last pointer position (host client coordinates)
 
         // Float title drag / external preview / resize (each side uses what it needs).
-        // Pointer positions are always converted to SCREEN coordinates before
-        // window geometry math: client coordinates move inversely with the
-        // window itself, and using them to decide where the window should go is
-        // a positive feedback loop (observed as violent vibration).
+        // Convert pointer positions to SCREEN coordinates before window geometry math;
+        // using client coordinates creates a positive feedback loop (violent vibration).
         bool  floatDrag_ = false;
         float dragGrabX_ = 0.0f, dragGrabY_ = 0.0f;  // Press point offset from the float window's client origin
         float floatLastScreenX_ = 0.0f, floatLastScreenY_ = 0.0f; // Last pointer position (screen coordinates)

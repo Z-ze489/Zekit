@@ -1,31 +1,8 @@
 #pragma once
-/**
- * @file ZeD3D12UIRenderer.h
- * @brief D3D12 UI renderer for Zekit -- counterpart of `Vk::VkUIRenderer` / `Kit::UIRenderer`
- *
- * @details
- * The third of the three backends. Division of labor is identical to the other two: consumes a `Kit::FrameCollector` (pure display list),
- * pushes vertices/indices to the GPU and draws. Widget layer, `FrameCollector`, layout, input need **not a single character changed**.
- *
- * Comparison of the three (how the same thing is expressed in three APIs):
- *
- * |            | GL `UIRenderer`      | Vk `VkUIRenderer`              | D3D12 `D3D12UIRenderer`              |
- * |------------|----------------------|--------------------------------|--------------------------------------|
- * | Frame      | none (draw in one go) | acquire->draw->present         | driven by `D3D12Context::drawFrame`  |
- * | Projection matrix | `glUniformMatrix4fv` | push constant           | **root constants** (32-bit constants) |
- * | Vertex data | `glBufferSubData`   | per-frame slot mapped VBO/IBO   | per-frame slot upload-heap ring buffer |
- * | Texture    | `glBindTexture`      | one descriptor set per texture  | one **SRV** per texture (shader-visible heap) |
- * | Sampler    | parameters on texture | separate `VkSampler`           | separate **sampler descriptor**      |
- * | Destruction | `glDelete*` freely  | cannot delete in-flight frames  | same as Vk: only non-in-flight frames can be deleted |
- *
- * This class is **both** of the following:
- *  1. An implementation of `Kit::ITextureSink` -- textures for the font atlas and image cache go through here;
- *  2. The in-frame painter -- called by the `D3D12Context` frame callback between `ClearRenderTargetView`
- *     and `EndRenderPass`.
- *
- * @note This class does **not own** `D3D12Context`, only borrows its device/queue/allocator.
- *       Lifetime: `Init(ctx)` after `ctx` is ready, `Shutdown()` before `ctx.cleanup()`.
- */
+/// @file ZeD3D12UIRenderer.h
+/// @brief D3D12 UI renderer for Zekit, counterpart of `Vk::VkUIRenderer` / `Kit::UIRenderer`.
+/// Implements `Kit::ITextureSink` and paints in the `D3D12Context` frame callback between `ClearRenderTargetView` and `EndRenderPass`.
+/// Does not own `D3D12Context`: call `Init(ctx)` after ctx is ready and `Shutdown()` before `ctx.cleanup()`.
 
 #include "ZeTextureSink.h"
 #include "ZeD3D12Context.h"
@@ -56,14 +33,12 @@ namespace Dx {
         bool isReady() const { return m_pipeline != nullptr; }
 
         /// @brief Paints one UI frame. Called by the D3D12Context frame callback, must be inside a render pass.
-        /// @param fc    display list of this frame (widgets already filled during frame collection)
+        /// @param fc display list of this frame (widgets already filled during frame collection)
         /// @param frame current frame info (command list / frame slot / size / target format)
         /// @return number of draw calls actually submitted (0 = nothing to draw this frame)
         int Draw(const Kit::FrameCollector& fc, const D3D12Context::FrameInfo& frame);
 
-        // ---------------------------------------------------------------
-        //  Kit::ITextureSink -- textures for the font atlas / image cache go through here
-        // ---------------------------------------------------------------
+        // Kit::ITextureSink: font atlas and image cache textures are created through these overrides.
         uint32_t CreateGray(int w, int h, const uint8_t* pixels, int pitch) override;
         uint32_t CreateRGBA(int w, int h, const uint8_t* pixels, int pitch, bool bgra) override;
         void     Destroy(uint32_t tex) override;
@@ -72,17 +47,11 @@ namespace Dx {
         size_t textureCount() const { return m_textures.size(); }
 
     private:
-        // ===============================================================
-        //  Resources
-        // ===============================================================
+        // Resources
 
         /// @brief One uploaded texture and its SRV / sampler descriptor slots
-        ///
-        /// Why "one SRV slot per texture": in D3D12 a texture must be handed to the shader via a descriptor,
-        /// and `SetGraphicsRootDescriptorTable` is **per draw call**.
-        /// The batch loop binds once each time it encounters a new texture -- one-to-one with GL's `glBindTexture`
-        /// and Vk's `vkCmdBindDescriptorSets`.
-        /// Texture content does not change after creation, the SRV **is written once and stays valid forever**, reusable across frames.
+        /// SRV is written once at creation and stays valid across frames;
+        /// the batch loop rebinds the descriptor table per draw call when the texture changes.
         struct Texture {
             Microsoft::WRL::ComPtr<ID3D12Resource>     resource;
             D3D12_CPU_DESCRIPTOR_HANDLE                srvCpu{};   /// < read-only view does not need a CPU handle, kept for reference
@@ -90,14 +59,9 @@ namespace Dx {
             bool                                       occupied = false; /// < false = destroyed, reusable
         };
 
-        /// @brief **Upload buffer** of one frame slot (upload heap, CPU can write directly)
-        ///
-        /// Why one slot per frame: while the GPU is still reading frame N's vertices, the CPU is already preparing frame N+1.
-        /// Sharing one buffer would overwrite data being read (tearing/flicker).
-        ///
-        /// Difference from Vk: Vulkan uses HOST_VISIBLE|HOST_COHERENT memory + `memcpy`;
-        /// D3D12 uses a `D3D12_HEAP_TYPE_UPLOAD` resource, **Map once to get a long-lived pointer**,
-        /// then each frame just `memcpy` to the corresponding offset (do not Map/Unmap every frame).
+        /// @brief Upload buffer of one frame slot (upload heap, CPU can write directly)
+        /// Map once to get a long-lived pointer; each frame memcpy to the offset, do not Map/Unmap every frame.
+        /// One slot per frame so the CPU preparing frame N+1 does not overwrite vertices the GPU is still reading.
         struct FrameBuffers {
             Microsoft::WRL::ComPtr<ID3D12Resource> vbo;
             uint8_t*       vboMapped = nullptr;
@@ -110,9 +74,7 @@ namespace Dx {
             UINT64         iboCap = 0;
         };
 
-        // ===============================================================
-        //  Creation/Destruction
-        // ===============================================================
+        // Creation/Destruction
         bool createRootSignature();
         bool createPipeline(DXGI_FORMAT rtvFormat);
         bool createSampler();
@@ -120,10 +82,9 @@ namespace Dx {
         void createFrameBuffers();
         void destroyFrameBuffers(FrameBuffers& fb);
 
-        /// @brief Uploads one texture (shared implementation: grayscale / RGBA differ only in format and repacking)
-        /// @param srcFormat  DXGI_FORMAT_R8_UNORM or DXGI_FORMAT_R8G8B8A8_UNORM
+        /// @brief Uploads one texture (grayscale / RGBA differ only in format and repacking)
+        /// @param srcFormat DXGI_FORMAT_R8_UNORM or DXGI_FORMAT_R8G8B8A8_UNORM
         /// @param bytesPerPixel 1 or 4
-        /// @param swapRedBlue  true = source is BGRA, swap to RGBA on upload
         /// @return texture handle (0 = failure)
         uint32_t uploadTexture(int w, int h, const uint8_t* pixels, int pitch,
                                DXGI_FORMAT srcFormat, int bytesPerPixel, bool swapRedBlue);
@@ -134,9 +95,6 @@ namespace Dx {
         uint32_t allocSlot();
         void     releaseSlot(uint32_t handle);
 
-        // ===============================================================
-        //  Utilities
-        // ===============================================================
         // @brief Executes a command segment immediately on the command queue and waits for it to complete (used for texture upload)
         void runOneShot(const std::function<void(ID3D12GraphicsCommandList*)>& fn);
 
@@ -158,10 +116,8 @@ namespace Dx {
         DXGI_FORMAT m_pipelineFormat  = DXGI_FORMAT_UNKNOWN;
         UINT        m_pipelineSamples = 1;
 
-        // ---- Descriptor heaps (SRV + sampler) ----
-        // One heap holding both SRV and sampler: D3D12 allows it (as long as allocation advances by each one's size),
-        // but the clearer approach is two heaps. Here **two heaps** are used: SRV heap (shader-visible) +
-        // sampler heap, each occupying one table in the root signature.
+        // Two descriptor heaps: a shader-visible SRV heap and a sampler heap, each bound as one root signature table.
+        // D3D12 permits a single combined heap, but separate heaps are used here for clarity.
         Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> m_srvHeap;
         UINT m_srvDescriptorSize = 0;
         UINT m_srvNextSlot = 0;          /// < next free SRV slot (simple linear allocation)

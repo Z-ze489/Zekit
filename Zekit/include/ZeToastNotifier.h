@@ -105,18 +105,9 @@ namespace Kit {
     class Window;
     struct ToastEngineImpl;   /// < Win32 native notification engine (implementation hidden in ZeToastNotifier.cpp)
 
-    /**
-     * @brief Which position on the screen the notification window is anchored to
-     *
-     * @details
-     * Not the same thing as `Kit::Toast`'s `ToastPlace`, do not confuse them:
-     *  - `ToastPlace` is "where the stack of toasts is placed within the host client area" (for the floating layer inside the host);
-     *  - This enum is "where the notification window is placed within the screen work area".
-     *
-     * The notification window is screen-anchored: it does not move with the host window and can land outside
-     * the host rectangle (even when the host is minimized it stays in the screen corner). To pin it to an
-     * absolute position, use `Custom` with `SetPosition()` (screen coordinates, pixels).
-     */
+    /// @brief Where the notification window is anchored on the screen work area, not the host client area.
+    /// The window is screen-anchored and does not move with the host;
+    /// use Custom with SetPosition() for absolute placement.
     enum class NotifyAnchor {
         TopLeft,       /// < Top-left corner of the screen work area
         TopCenter,     /// < Top-center of the screen work area (the notification stance of Linux / GNOME)
@@ -125,26 +116,15 @@ namespace Kit {
         BottomRight,   /// < Bottom-right corner of the screen work area (the Windows notification habit)
         Custom         /// < Custom absolute position (screen coordinates, see `SetPosition`)
     };
-    /// @note The default when unspecified is platform-dependent (see the constructor):
-    ///        - Windows -- `BottomRight` (bottom-right corner, where the action center is);
-    ///        - Other desktops (X11/Wayland) -- `TopCenter` (top-center of the screen,
-    ///          the same stance as GNOME/KDE system notification bars).
-    ///       To fix a corner, call `SetAnchor` explicitly; do not rely on the default.
+    /// @note Default anchor is platform-dependent: Windows uses `BottomRight`, X11/Wayland uses `TopCenter`.
+    /// Call `SetAnchor` explicitly to fix a corner; do not rely on the default.
 
-    /**
-     * @brief Notification center in an independent window: one notification window hosts a stack of toasts
-     */
+    /// @brief Notification center in an independent window: one notification window hosts a stack of toasts
     class ToastNotifier {
     public:
-        /**
-         * @brief Attaches to a host window
-         * @param host Host window. Must outlive this object (the notification window is its owned window)
-         * @note Construction does not create a window: the notification window is created lazily on the first
-         *       `Show` -- because creating a child window also builds the host's render backend, and doing so
-         *       while "the host has not yet decided which renderer to use (`UseRenderer`)" would lock in the
-         *       backend. By the time the first toast pops, the host has usually already called `Show()`, so the
-         *       timing is naturally correct.
-         */
+        /// @brief Attaches to a host window
+        /// @param host Host window. Must outlive this object (the notification window is its owned window)
+        /// The notification window is created lazily on the first `Show`, so call `UseRenderer` before the first toast.
         explicit ToastNotifier(Window& host);
         ~ToastNotifier();
 
@@ -154,9 +134,7 @@ namespace Kit {
         ToastNotifier(ToastNotifier&&) = delete;
         ToastNotifier& operator=(ToastNotifier&&) = delete;
 
-        // ===================================================================
-        //  Pop messages (one-to-one with Kit::Toast -- a control that changes carrier should not change usage)
-        // ===================================================================
+        // Pops one toast (`durationMs <= 0` = persistent)
         // @brief Pops one toast (`durationMs <= 0` = persistent)
         void Show(std::string text, ToastLevel level = ToastLevel::Info, int durationMs = 2200);
         void ShowInfo(std::string text, int durationMs = 2200);
@@ -171,25 +149,20 @@ namespace Kit {
         /// @brief Whether currently showing
         bool isShowing() const;
 
-        // ===================================================================
-        //  Position / appearance (forwarded to the internal stack of toasts)
-        // ===================================================================
-        // @brief Which corner of the screen the notification window is anchored to (default `BottomRight`)
-        // @note It is screen-anchored (inset `margin` from the screen work area), not the host client area --
-        //       so the notification window can land outside the host window and does not move with the host.
-        // @note Platforms that cannot obtain the screen work area (default implementation returns false) degrade
-        //       automatically to the equivalent corner relative to the host client area; functionality is unaffected.
+        // @brief Corner of the screen the notification window is anchored to (default `BottomRight`).
+        // Screen-anchored (inset `margin` from the screen work area), not the host client area, so it can land outside the host window.
+        // Platforms without a screen work area fall back to the equivalent corner of the host client area.
         void SetAnchor(NotifyAnchor a);
         NotifyAnchor anchor() const { return anchor_; }
 
         /// @brief Pins to an absolute screen position (pixels, screen coordinates; top-left aligned)
-        /// @note Calling this is equivalent to `SetAnchor(NotifyAnchor::Custom)`.
+        /// Calling this is equivalent to `SetAnchor(NotifyAnchor::Custom)`.
         void SetPosition(float x, float y);
         float positionX() const { return customX_; }
         float positionY() const { return customY_; }
 
         /// @brief Margin from the screen work area edge (default 24)
-        /// @note Under the `Custom` anchor this value does not participate in the computation (the position is absolute).
+        /// @note Ignored under the `Custom` anchor, where the position is absolute.
         void SetMargin(float m);
         float margin() const { return margin_; }
 
@@ -208,13 +181,11 @@ namespace Kit {
         /// @brief Toast text font size (pixels)
         void SetFontSize(unsigned int pixelSize);
 
-        // ===================================================================
-        //  Notification sound / hover pause (same semantics as Kit::Toast)
-        // ===================================================================
         // @brief Notification sound mode (default System: MessageBeep mapped by level, follows the system sound scheme)
         void SetSound(ToastSound mode);
         ToastSound sound() const { return sound_; }
-        /// @brief wav path for Custom mode (takes precedence over the customSound function; played asynchronously, non-blocking)
+        /// @brief wav path for Custom mode;
+        /// takes precedence over the customSound function and is played asynchronously, non-blocking
         void SetSoundFile(const std::string& path);
         /// @brief Custom notification sound function for Custom mode (called when there is no wav file)
         void SetCustomSound(std::function<void()> fn);
@@ -222,15 +193,10 @@ namespace Kit {
         void SetPauseOnHover(bool on);
         bool pausesOnHover() const { return pauseOnHover_; }
 
-        // ===================================================================
-        //  Window behavior
-        // ===================================================================
-        // @brief Mouse click-through (default on): clicking a notification is like clicking air, falls through to the host
-        // @note Turning it off makes notifications clickable -- but then "whatever the notification covers also cannot be clicked",
-        //       and this class does not provide "click to dismiss"; wire it up yourself (see the notes on `window()`).
-        // @brief Mouse click-through (default off: the X close button and click-blank-to-close both need the mouse)
-        // @note With click-through on, notifications do not receive the mouse at all (`WS_EX_TRANSPARENT` is window-wide;
-        //       there is no semi-transparent form that only passes through the card's blank area) -- so the X cannot be clicked either.
+        // Mouse click-through (default on): clicks pass through to the host window.
+        // Turning it off makes notifications clickable, but then whatever they cover cannot be clicked;
+        // no click-to-dismiss is provided.
+        // With click-through on, notifications receive no mouse input at all (WS_EX_TRANSPARENT is window-wide), so the X cannot be clicked.
         void SetClickThrough(bool on);
         bool isClickThrough() const { return clickThrough_; }
 
@@ -239,19 +205,14 @@ namespace Kit {
         bool isTopmost() const { return topmost_; }
 
         /// @brief Whole-window opacity (0~1, default 1). Use for "fade in the whole stack together"
-        /// @note This is different from `Kit::Toast`'s per-toast fade in/out: that is each toast's own alpha,
-        ///       this is the composite opacity of the whole window.
+        /// @note This is the composite opacity of the whole window, not each toast's own alpha.
         void SetOpacity(float alpha);
 
         /// @brief Makes the notification window follow the given theme (applies to both the window canvas and the stack of toasts)
-        /// @note When the child window is created it inherits the host's theme at that moment; later host re-theming
-        ///       (`Window::SetTheme` / light-dark switching) does not automatically reach the notification window --
-        ///       call this interface when needed (typically `notify.ApplyTheme(win.theme())`).
+        /// @note The child window inherits the host's theme only at creation;
+        /// later host re-theming does not reach it, so call this when needed.
         void ApplyTheme(const Theme& t);
 
-        // ===================================================================
-        //  Window lifecycle / state
-        // ===================================================================
         // @brief Whether the notification window is created right now (false if no message has been popped)
         bool hasWindow() const { return win_ != nullptr || eng_ != nullptr; }
         /// @brief Whether the notification is showing right now
@@ -260,28 +221,21 @@ namespace Kit {
         /// @note Always true on Windows: either the native layered window engine or a popup window.
         bool usesOwnWindow() const { return win_ != nullptr || eng_ != nullptr; }
         /// @brief The notification window itself (nullptr if not created)
-        /// @note It is also an ordinary `Kit::Window` -- adding widgets, setting a title, measuring text all work.
-        ///       WARNING: but do not call `exec()` on it (child windows are driven by the host), and do not destroy
-        ///       this object inside its own callbacks.
-        /// @note The Windows native engine form returns nullptr (the notification window is a native layered window
-        ///       that does not go through `Kit::Window`) -- in this form there is no widget surface to operate on.
+        /// @note Do not call `exec()` on it (child windows are driven by the host), and do not destroy this object inside its own callbacks.
+        /// @note Returns nullptr in the Windows native engine form, which has no widget surface.
         Window* window() const { return win_; }
 
-        /// @brief Collapses the notification window immediately (clears messages + hides the window; does not destroy the object)
+        /// @brief Collapses the notification window immediately (clears messages + hides the window;
+        /// does not destroy the object)
         void Close();
 
         /// @brief Host window
         Window& host() const { return host_; }
 
     private:
-        // -------------------------------------------------------------------
-        //  Internal: the host carrier of the stack of toasts (a Toast that syncs window geometry after painting)
-        // -------------------------------------------------------------------
-        //  Why derive instead of "polling the size elsewhere": `Toast`'s whole-stack size is only real on the frame
-        //  after it has painted (expired items are removed in `Paint`). Deriving a subclass and syncing the window
-        //  after `Paint` is the only place that neither computes an extra time nor lags a frame.
-        //  Made a private nested class: it should not be part of the delivery surface, but needs access to
-        //  `ToastNotifier`'s private members.
+        // Internal: host carrier of the toast stack; a Toast that syncs window geometry after painting.
+        // Stack size is only valid after Paint (expired items removed there), so sync must follow Paint.
+        // Private nested class: not part of the delivery surface, but needs access to ToastNotifier's private members.
         class NotifierToast : public Toast {
         public:
             explicit NotifierToast(ToastNotifier& owner) : owner_(owner) {}
@@ -292,12 +246,12 @@ namespace Kit {
             ToastNotifier& owner_;
         };
 
-        /// @brief Creates the carrier (called on the first `Show`): an independent window, or degrades to a host floating layer when the platform does not support it
+        /// @brief Creates the carrier on the first `Show`: an independent window, or a host floating layer when unsupported
         /// @return false = even the degradation is impossible (theoretically cannot happen)
         bool ensureAttached();
 
         /// @brief Syncs the notification window to the current whole-stack size (size / position / visibility); idempotent
-        /// @note Called by `NotifierToast::Paint` and all public interfaces -- "geometry is computed in exactly one place"
+        /// Called by `NotifierToast::Paint` and all public interfaces; geometry is computed in exactly one place.
         void syncWindow();
 
         /// @brief Measures + sets size + places; returns "is there anything left in the stack"
@@ -307,12 +261,8 @@ namespace Kit {
         void pushOptions();
 
         /// @brief Tears down immediately when the host closes (called internally by the library, see `NotifyToastHostClosing`)
-        /// @details
-        /// The only difference from `Close()`: it does not fade out. The host is closing, the message pump will
-        /// likely exit on the next tick, and the fade-out animation's timer cannot finish -- those card windows
-        /// would freeze on a semi-transparent frame, which looks much worse than "disappearing directly".
-        /// Also it does not assume the host is still alive: after `win_->IsClosed()` everything goes through
-        /// idempotent no-ops.
+        /// @details Unlike `Close()`, it does not fade out, since the host's message pump may exit before the fade timer finishes.
+        /// Safe to call after the host is closed; all steps are idempotent no-ops.
         void shutdownWithHost();
 
         /// @brief Library internal: looks up by host and tears down when the host closes (defined in ZeToastNotifier.cpp)
@@ -329,7 +279,7 @@ namespace Kit {
 
         int     lastX_ = -1, lastY_ = -1;    /// < Last placement (screen coordinates; -1 = not placed yet)
 
-        // ---- Appearance options (recorded here before the carrier is created, pushed to the stack of toasts once after creation) ----
+        // Appearance options recorded here before the carrier is created; pushed to the toast stack once after creation.
         NotifyAnchor anchor_ = NotifyAnchor::BottomRight;
         float customX_ = 0.0f;               /// < Absolute X under the `Custom` anchor (screen coordinates)
         float customY_ = 0.0f;
@@ -350,15 +300,15 @@ namespace Kit {
         bool  opacitySet_ = false;
         float opacity_ = 1.0f;
 
-        // ---- Notification sound / hover pause (both carriers honor these) ----
+        // Notification sound and hover pause; both carriers honor these.
         ToastSound sound_ = ToastSound::System;
         std::string soundFile_;               /// < Custom mode: wav path
         std::function<void()> customSound_;   /// < Custom mode: function (used when there is no wav)
         bool  pauseOnHover_ = true;
 
-        // ---- Win32 native notification engine (created lazily on the first Show; implementation hidden in .cpp) ----
-        //   The independent window form on desktop Windows is taken over by it: per-pixel alpha layered window +
-        //   GDI+ self-drawing. It is a friend -- the engine reads the settings above directly.
+        // Win32 native notification engine, created lazily on the first Show; implementation hidden in .cpp.
+        // On desktop Windows it takes over the independent window form: per-pixel alpha layered window + GDI+ self-drawing.
+        // It is a friend and reads the settings above directly.
         ToastEngineImpl* eng_ = nullptr;
         friend struct ToastEngineImpl;
     };

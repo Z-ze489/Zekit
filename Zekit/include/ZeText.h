@@ -1,40 +1,7 @@
-/**
- * @file ZeText.h
- * @brief UI strings and date formats -- follows the system language; the library ships with Chinese / English / Korean / German / Russian
- *
- * @details
- * ## Why the library ships these tables instead of "letting the app translate"
- *
- * Zekit is a widget library, and some text on screen is drawn by the library itself: the "Today / Cancel / OK" of the date popup, the "Hour / Min / Sec / Now" of the time picker, the "Drop files here" of the drop zone, the bottom hint of the image preview.
- * That text is not written by the app; the app has no handle to it and cannot replace it -- it would only see English with a few Chinese words mixed in.
- *
- * So the library must ship a default set of strings. But it does not introduce a translator:
- *  - no file format (not `.qm`, not `.mo`);
- *  - no runtime loading;
- *  - no plural rule engine (Russian 1 файл / 2 файла / 5 файлов is covered by the generic `%d файл(ов)` form, which is sufficient and cannot be mistranslated);
- *  - just a few `const char*` tables, about 4 KB in total.
- *
- * ## How the language is determined
- *
- * The default is `UiLanguage::Auto` -- call nothing and it follows the system language: Windows reads `GetUserDefaultUILanguage`; Linux / Android / HarmonyOS read the first two letters of `LC_ALL` -> `LC_MESSAGES` -> `LANG`.
- * Only five are recognized: Chinese / English / Korean / German / Russian; everything else falls back to English (including a failed detection).
- * That is, a developer on an English system gets English straight away, with no sudden Chinese.
- *
- * The app can override it with one line of `SetUiLanguage()` (for example "the UI language follows my own settings"), and later hand it back to the system with `SetUiLanguage(UiLanguage::Auto)`.
- *
- * @par Why no Japanese
- * Japanese is a deliberate gap, not an omission: it is the library author's choice. To add it, the cost is one more 12-entry `const char*` table in `Zekit/ZeText.cpp` + one `LangPack` entry + one more `UiLanguage` enum value -- ten minutes of work, whoever needs it adds it.
- *
- * ## Second thing: date and time formats
- *
- * Translating only the buttons and not the format produces "the buttons say Cancel / OK but the title still says 2026 年 11 月".
- * That looks more like a half-finished product than not translating at all. So this header also provides:
- *  - `CurrentDateFormat()` -- weekday names / month names / year-month pattern / AM-PM / whether 24-hour;
- *  - `FormatYearMonth()` -- assembles "2026 年 11 月" / "November 2026" using the current language's pattern.
- *
- * @note This header is included by every .cpp that uses strings, but there is no global construction/destruction (the language is determined lazily on first access), so there is no static initialization order problem.
- * @note Not thread-safe: read and write on the UI thread only (consistent with all other state in the library). Call `SetUiLanguage()` once, uniformly, before or after creating windows; do not change it during painting.
- */
+/// @file ZeText.h
+/// @brief UI strings and date formats;
+/// follows the system language, ships Chinese/English/Korean/German/Russian tables.
+/// @note Not thread-safe: call SetUiLanguage() once on the UI thread before or after creating windows, never during painting.
 
 #pragma once
 
@@ -72,19 +39,20 @@ namespace Kit {
     };
 
     /// @brief The UI language actually in effect (an `Auto` setting is resolved to a concrete language before returning)
-    /// @note Never returns `Auto` -- the caller gets the language currently being displayed and can compare it directly with `UiLanguage::Chinese` etc. to set menu check states. To see whether the user set follow-system, use `UiLanguageSetting()`.
+    /// Never returns `Auto`;
+    /// compare directly with `UiLanguage::Chinese` etc. to set menu check states. Use `UiLanguageSetting()` to see if the user chose follow-system.
     UiLanguage CurrentUiLanguage();
 
     /// @brief The language set by the app (may be `Auto`)
-    /// @note The only difference from `CurrentUiLanguage()`: this returns the value you set, unchanged.
+    /// @note Unlike `CurrentUiLanguage()`, returns the value you set, unchanged.
     UiLanguage UiLanguageSetting();
 
     /// @brief Overrides the UI language; passing `Auto` hands it back to system detection
-    /// @note Only affects strings fetched afterwards; strings already painted (for example the result of a Label's `SetText`) are not recomputed automatically -- those are app strings.
+    /// @note Only affects strings fetched afterwards; already painted strings are not recomputed automatically.
     void SetUiLanguage(UiLanguage lang);
 
     /// @brief Returns a string (plain text)
-    /// @note The name is `UiText`, not `Text`: `TextWidget` has a `Text()` member (returns the widget's own text), and a function named `Text` would be shadowed by that member function in every widget subclass -- writing `Text(TextId::Ok)` would report "function does not take 1 argument", with the error pointing at the call site and no hint that an inherited member is in the way. That kind of trap is not worth leaving for users.
+    /// @note Named `UiText` because `TextWidget::Text()` would shadow a free function named `Text` in every widget subclass.
     std::string UiText(TextId id);
 
     /// @brief Returns a string with a count (`%d` is substituted)
@@ -94,12 +62,8 @@ namespace Kit {
     /// @brief Returns a string with a string argument (`%s` is substituted)
     std::string UiText(TextId id, std::string_view arg);
 
-    /**
-     * @brief Date and time format for one language
-     *
-     * @details
-     * These are formats, not strings: the same "2026 年 11 月" is written "November 2026" in English, "2026年11月" in Chinese, "2026년 11월" in Korean. The common industry approach is an internationalization layer with a locale database; this library deliberately stays light: one plain POD plus one formatting function -- sufficient, and dependent on no locale data.
-     */
+    /// @brief Date and time format for one language
+    /// Plain POD consumed by the formatting function; no locale data is used.
     struct DateFormat {
         /// @brief Short weekday names, 7 entries, index 0 = Sunday (same order as `tm_wday` / `DateTime::weekday`)
         const char* const* weekdays = nullptr;
@@ -118,13 +82,9 @@ namespace Kit {
     /// @brief Date format of the current language
     const DateFormat& CurrentDateFormat();
 
-    /**
-     * @brief Assembles "year month" using the current language's pattern
-     * @param year  Four-digit year (2026)
-     * @param month 1~12
-     * @return For example `2026年11月` / `November 2026` / `2026년 11월`
-     * @note Out-of-range months are clamped to 1~12 (better to show January than to produce `2026年13月`).
-     */
+    /// @brief Assembles "year month" using the current language's pattern
+    /// @param month 1~12; out-of-range values are clamped to 1~12
+    /// @return For example `2026年11月` / `November 2026` / `2026년 11월`
     std::string FormatYearMonth(int year, int month);
 
 } // namespace Kit

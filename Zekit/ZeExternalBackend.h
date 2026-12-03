@@ -1,44 +1,8 @@
 #pragma once
-/**
- * @file ZeExternalBackend.h
- * @brief `Rhi::ExternalBackend` -- wraps a **developer-provided renderer** into a standard backend
- *
- * @details
- * ## Where it sits in the pipeline
- *
- * ```
- *   Kit::Window::Impl
- *        └─ Rhi::IBackend ─┬─ GLBackend      (in-library)
- *                          ├─ VulkanBackend  (in-library)
- *                          ├─ D3D12Backend   (in-library)
- *                          └─ ExternalBackend <- **this file**: forwards to Kit::ICanvasRenderer
- * ```
- *
- * Once this backend is installed, Kit's **entire pipeline runs unchanged**:
- * theme injection -> layout -> fragment cache -> frame collection (including `ZeFontRenderer` glyph layout,
- * `ZeImageStore` image decoding, CPU-side clipping and batching) -> this backend -> your renderer.
- *
- * In other words, "the features a widget should have" are not supplied by this file; they work **because it is
- * a real `Kit::Window`** -- this file only handles the last step, "who receives the triangles".
- *
- * ## Why textures go through `ITextureSink`
- *
- * In the GL backend, glyph and image handles are `GLuint`; in the Vulkan backend they are indices --
- * here it is **the same**: `Attach` installs a forwarding sink, and `CreateGray` / `CreateRGBA`
- * land directly on your `ICanvasRenderer::CreateGray` / `CreateRGBA`.
- * `ZeFontRenderer` / `ZeImageStore` / `ZeFreeTypeWrapper` have no idea
- * that a different graphics stack sits behind them (this is the same mechanism used by the Vulkan / D3D12 backends).
- *
- * ## Difference from `SetRenderEnabled(false)` (easy to confuse)
- *
- * | Usage | Does Kit paint | Can the canvas hold widgets |
- * |---|---|---|
- * | `SetRenderEnabled(false)` | **No** (not even a backend is created), the whole HWND is yours | ✗ |
- * | `UseExternalRenderer(r)` | **Paints as usual**, only the last step is handed to you | ✓ |
- *
- * @note This file is an **internal header**: `Kit::ICanvasRenderer` is public (`include/ZeCanvasRenderer.h`),
- *       but "how to wire it into the backend" is a library implementation detail.
- */
+/// @file ZeExternalBackend.h
+/// @brief `Rhi::ExternalBackend` wraps a developer-provided renderer into a standard backend.
+/// Forwards the final draw step to `Kit::ICanvasRenderer`;
+/// textures route through `ITextureSink` via `Attach`, which must be called before `CreateGray`/`CreateRGBA`.
 
 #include "ZeRhiBackend.h"          // Rhi::IBackend (in-library interface)
 #include "ZeTextureSink.h"         // Kit::ITextureSink (texture redirection)
@@ -49,27 +13,13 @@
 
 namespace Rhi {
 
-    /**
-     * @brief Treats `Kit::ICanvasRenderer` as a render backend (forwarding layer, zero policy)
-     *
-     * @details
-     * Lifecycle mapping:
-     *
-     * | `IBackend`      | `ICanvasRenderer` |
-     * |---|---|
-     * | `Init(hwnd,w,h)` | `Attach(hwnd,w,h)` |
-     * | `Resize(w,h)`    | `Resize(w,h)` |
-     * | `DrawFrame(fc)`  | `DrawFrame(CanvasFrame)` |
-     * | `Shutdown()`     | `Detach()` |
-     * | `AttachTextureSinks` | installs a sink that forwards the three operations to the renderer |
-     *
-     * @note No fallback is performed ("switch to GL if the renderer breaks" is meaningless here -- the
-     *       context on that HWND is **yours**). If `Init` fails, nothing is painted this frame and it retries next frame.
-     * @note `api()` is always `Api::External`; `deviceInfo()` is always invalid (the library does not know which GPU you run on).
-     */
+    /// @brief Treats `Kit::ICanvasRenderer` as a render backend (forwarding layer, zero policy)
+    /// Init maps to Attach, Shutdown to Detach;
+    /// AttachTextureSinks installs a sink forwarding the three operations to the renderer.
+    /// No fallback: if Init fails nothing is painted this frame and it retries next frame. api() is always Api::External;
     class ExternalBackend final : public IBackend {
     public:
-        /// @brief Binds the renderer (`renderer` must not be null; ownership stays outside this backend)
+        /// @brief Binds the renderer; `renderer` must not be null and ownership stays outside this backend.
         explicit ExternalBackend(std::shared_ptr<Kit::ICanvasRenderer> renderer);
         ~ExternalBackend() override;
 
@@ -99,8 +49,7 @@ namespace Rhi {
 
     private:
         /// @brief Forwards the three entry points of `Kit::ITextureSink` to the renderer
-        /// @note Made a member rather than a temporary object: `FontRenderer` / `ImageStore` store **raw pointers**,
-        ///       so its lifetime must extend past `DetachTextureSinks`.
+        /// Must outlive `DetachTextureSinks`: `FontRenderer` / `ImageStore` store raw pointers to it.
         class Sink final : public Kit::ITextureSink {
         public:
             explicit Sink(Kit::ICanvasRenderer* r) : m_r(r) {}
@@ -121,11 +70,11 @@ namespace Rhi {
         bool  m_attaching = false;
 
         /// @brief Client-area size last reported to the renderer (used to turn "size changed" into `Resize`)
-        /// @note 0 means "must notify once on the next frame" (deliberately cleared on rebuild failure to force a retry).
+        /// @note 0 means "must notify once on the next frame"; cleared on rebuild failure to force a retry.
         int   m_lastW = 0;
         int   m_lastH = 0;
 
-        /// @brief Reusable buffer for batch conversion (only a few push_back per frame, no allocation in steady state)
+        /// @brief Reusable buffer for batch conversion; only a few push_back per frame, no allocation in steady state.
         std::vector<Kit::CanvasBatch> m_batches;
     };
 

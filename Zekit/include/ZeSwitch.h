@@ -1,42 +1,7 @@
-/**
- * @file ZeSwitch.h
- * @brief Switch: a pill-shaped track plus a sliding thumb (optionally animated)
- *
- * @details
- * `Switch : BoxWidget` -- a click-to-toggle widget, same family as `Checkbox` (press inside -> do not
- * leave -> toggle on release), but with two extra things:
- *
- *  1. The thumb movement is animated (ease-out cubic, on by default) -- the switch's "on / off" is a
- *     spatial displacement, and a hard cut looks jarring. The animation contract follows the
- *     `ProgressBar` scheme (`wantsAnimationFrame()` + a starting `RequestRedraw()` + per-frame
- *     `RequestFrameWake`);
- *  2. An optional line of label text on the right (`SetText`). Is the label "part of the widget" or
- *     "an external caption"? The former is chosen here -- because a switch is often used together
- *     with a phrase like "enable notifications", and splitting them into two widgets to align
- *     baselines is more annoying (`Checkbox`'s label follows the same judgment).
- *
- * @par Interaction
- * | Operation | Behavior |
- * |---|---|
- * | Left click on track | Toggle (press inside -> do not leave -> toggle on release) |
- * | `Space` / `Enter` | Toggle (when focused) |
- *
- * @par WARNING: the class name is `Switch`, but the theme field is called `toggleSwitch`
- * `switch` is a C++ keyword -- the class name is fine (different case), but a **member name cannot
- * be used**, so that section in `Theme` is called `toggleSwitch`.
- *
- * @code
- * Kit::Switch s(true);
- * s.SetText("Enable notifications");
- * s.SetOnToggled([](Kit::Widget& self, bool on) {
- *     auto& sw = Kit::As<Kit::Switch>(self);
- *     std::printf("%s -> %s\n", sw.Text().c_str(), on ? "on" : "off");
- * });
- * @endcode
- *
- * @see ZeCheckbox.h also click-to-toggle, but without displacement animation
- * @see ZeTheme.h    `SwitchStyle`
- */
+/// @file ZeSwitch.h
+/// @brief Switch: a pill-shaped track plus a sliding thumb (optionally animated)
+/// Toggle on release after press inside;
+/// thumb animates via wantsAnimationFrame() plus a starting RequestRedraw() and per-frame RequestFrameWake.
 
 #pragma once
 #include "ZeBoxWidget.h"
@@ -48,9 +13,7 @@
 
 namespace Kit {
 
-    /**
-     * @brief Switch widget
-     */
+    /// @brief Switch widget
     class Switch : public BoxWidget {
     public:
         // Which Theme section `Kit::style<Switch>` patches. Declared by the widget
@@ -60,11 +23,9 @@ namespace Kit {
         /// @param on Initial state (off by default)
         explicit Switch(bool on = false);
 
-        // -------------------------------------------------------------------
-        //  State (persistent data, not a transient state like pressed_)
-        // -------------------------------------------------------------------
+        // State (persistent data, not a transient state like pressed_)
 
-        /// @brief Sets the switch state (**programmatic path: does not fire callbacks**; animates smoothly if animation is on)
+        /// @brief Sets the switch state; does not fire callbacks, animates smoothly if animation is on.
         void SetChecked(bool on);
         bool isChecked() const { return checked_; }
 
@@ -74,9 +35,7 @@ namespace Kit {
         /// @brief Override: clears the pressed state and hover preview when disabled
         void SetEnabled(bool enabled) override;
 
-        // -------------------------------------------------------------------
-        //  Label text
-        // -------------------------------------------------------------------
+        // Label text
 
         /// @brief Right-side label (empty string = takes no space)
         void SetText(std::string text);
@@ -87,9 +46,7 @@ namespace Kit {
         TextStyle& textStyle() { return textStyle_; }
         const TextStyle& textStyle() const { return textStyle_; }
 
-        // -------------------------------------------------------------------
-        //  Appearance (value interface)
-        // -------------------------------------------------------------------
+        // Appearance (value interface)
 
         /// @brief Track size (pixels); a side <= 0 follows the theme
         void SetTrackSize(float w, float h);
@@ -99,55 +56,47 @@ namespace Kit {
         /// @brief Sets the three key colors at once (on / off / thumb)
         void SetColors(const Color4f& onColor, const Color4f& offColor, const Color4f& knobColor);
 
-        // -------------------------------------------------------------------
-        //  Animation
-        // -------------------------------------------------------------------
-        //  On by default: the switch thumb displacement is a "spatial change", and a hard cut is jarring.
-        //  Programmatic SetChecked also animates; to land directly at initialization, use FinishAnimation().
+        // Animation
+        // On by default: the thumb displacement is a spatial change, and a hard cut is jarring.
+        // Programmatic SetChecked also animates; to land directly at initialization, use FinishAnimation().
 
         void SetAnimated(bool on);
         bool animated() const { return animated_; }
 
-        /// @brief Immediately converges to the target position (skips animation; use after setting an initial value to land directly)
+        /// @brief Immediately converges to the target position, skipping animation;
+        /// call after setting an initial value to land directly.
         void FinishAnimation();
 
         /// @brief Whether animation is in progress (also the basis for `wantsAnimationFrame`)
         bool animating() const { return animating_; }
 
-        /// @brief Current thumb position (0 = off, 1 = on) -- an intermediate value during animation
-        /// @note Same semantics as `ProgressBar::value()`: to query state programmatically use `isChecked()`
-        ///       (this is the **display value**).
+        /// @brief Current thumb position (0 = off, 1 = on); intermediate during animation.
+        /// @note Display value only; use `isChecked()` to query state programmatically.
         float knobProgress() const { return knob_; }
 
         /// @brief Animation duration (milliseconds)
         void SetAnimationDuration(int ms);
         int animationDuration() const { return animMs_; }
 
-        /// @brief Overrides `Widget::wantsAnimationFrame()` -- under OnDemand driving, this keeps frames coming
+        /// @brief Overrides `Widget::wantsAnimationFrame()`; under OnDemand driving, this keeps frames coming.
         bool wantsAnimationFrame() const override { return animating_; }
 
-        // -------------------------------------------------------------------
-        //  Callbacks (fired only on the user path)
-        // -------------------------------------------------------------------
+        // Callbacks (fired only on the user path)
 
         /// @brief "Toggled" callback (with the new state)
         void SetOnToggled(SelfAction1<bool> handler);
         /// @brief "Toggled" callback (sender only)
         void SetOnToggled(SelfAction handler);
 
-        // -------------------------------------------------------------------
-        //  Measurement protocol
-        // -------------------------------------------------------------------
+        // Measurement protocol
         float hintWidth() const override;
         float hintHeight() const override;
 
-        // -------------------------------------------------------------------
-        //  Theme
-        // -------------------------------------------------------------------
+        // Theme
         void ApplyTheme(const Theme& t) override;
 
         // -------------------------------------------------------------------
-        //  Interaction events
+        // Interaction events
         // -------------------------------------------------------------------
         bool OnMousePress(MouseEvent& e) override;
         bool OnMouseRelease(MouseEvent& e) override;

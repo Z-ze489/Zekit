@@ -1,45 +1,6 @@
-/**
- * @file ZeFileDialog.h
- * @brief File dialogs: system-native open / save / pick folder
- *
- * @details
- * Two things live in this one header because they are one unit:
- *
- *  1. `FileDialogDesc` -- a **pure data** request description. It is used by both
- *     `Kit::FileDialog` (application side) and `Plat::IWindow::ShowFileDialog` (platform side).
- *     It lives in a public header and both sides share one definition for exactly the same reason as
- *     `ZeCapability.h`: two definitions inevitably drift apart, and they drift **silently** (the
- *     platform reads one field less, and nothing on screen reports an error).
- *  2. `FileDialog` -- a value-semantics chainable wrapper. Applications only deal with it.
- *
- * @par Why not a library-drawn file browser
- * Most of a file browser's value is system integration: quick access, network locations, search,
- * recent files, an IME-friendly path box, context menus, drag and drop. Redrawing one only makes it
- * worse, and "whether to switch to another browsing style" is a product decision that a widget
- * library should not force. So this only wraps the system-native implementation; if the platform
- * has none, it honestly returns false (`Capability::NativeFileDialog` is false).
- *
- * @par Usage
- * @code
- * Kit::FileDialog dlg;
- * dlg.SetTitle("Open market data")
- *    .AddFilter("CSV files", "*.csv")
- *    .AddFilter("All tables", "*.csv;*.tsv;*.xlsx")
- *    .SetInitialDirectory("D:/data")
- *    .AllowMultiple(true);
- *
- * if (dlg.ShowOpen(win)) {
- *     for (const std::string& path : dlg.files()) load(path);
- * }
- * @endcode
- *
- * @note `Show*` is **synchronous** (modal): when it returns, the user has already made a choice.
- *       Blocking the UI thread is exactly what a modal dialog should do -- the host is disabled by
- *       the system during this time and cannot be clicked.
- * @note Paths are always **UTF-8**, consistent with other strings in the library.
- *
- * @see ZeFileDropZone.h drag and drop (the other path for "getting files in")
- */
+/// @file ZeFileDialog.h
+/// @brief File dialogs: system-native open / save / pick folder
+/// Show* is synchronous (modal); paths are always UTF-8.
 
 #pragma once
 
@@ -50,21 +11,11 @@ namespace Kit {
 
     class Window;
 
-    // ===================================================================
-    //  Request description (pure data, shared by Kit and Plat)
-    // ===================================================================
+    // Request description (pure data, shared by Kit and Plat)
 
-    /**
-     * @brief **Request description** for a system-native file dialog
-     *
-     * @details
-     * Expresses only "what the user wants to say", with no platform types -- each platform
-     * translates it into `IFileOpenDialog` / portal / whatever itself.
-     *
-     * Filters are deliberately **two parallel arrays** (`filterLabels` / `filterPatterns` paired by
-     * index) rather than `std::vector<std::pair<...>>`: this is a shape every platform can express
-     * consistently, and it is more direct for callers to write ("label + wildcard").
-     */
+    /// @brief Request description for a system-native file dialog, with no platform types.
+    /// Filters are two parallel arrays (filterLabels/filterPatterns paired by index), not pairs.
+    /// @param filterLabels/filterPatterns must have equal length and be index-aligned.
     struct FileDialogDesc {
         /// @brief Dialog kind (determines title bar semantics and button text)
         enum class Mode : int {
@@ -86,23 +37,12 @@ namespace Kit {
         bool overwritePrompt = true;/// < Whether to show an overwrite confirmation when the file already exists on Save
     };
 
-    // ===================================================================
-    //  Chainable wrapper
-    // ===================================================================
+    // Chainable wrapper
 
-    /**
-     * @brief File dialog (value semantics, chainable configuration)
-     *
-     * @details
-     * One `FileDialog` object = one "request". After configuring it, call `ShowOpen` / `ShowSave` /
-     * `ShowPickFolder` to pop it up; the result stays in the object (`files()` / `file()` / `ok()`).
-     *
-     * The same object **can be reused** (each `Show*` first clears the previous result), so
-     * experiences like "remember the last directory" need only one member variable.
-     *
-     * @note This class **owns** no platform resources and does not need the window to be alive -- it
-     *       only borrows `owner` as the modal parent window during `Show*`.
-     */
+    /// @brief File dialog (value semantics, chainable configuration)
+    /// Configure, then call ShowOpen/ShowSave/ShowPickFolder;
+    /// each Show* clears the previous result, so the object is reusable.
+    /// Owns no platform resources; owner is only borrowed as the modal parent during Show*.
     class FileDialog {
     public:
         FileDialog() = default;
@@ -111,7 +51,8 @@ namespace Kit {
 
         /// @brief Dialog title (empty = platform default)
         FileDialog& SetTitle(std::string title);
-        /// @brief Initial directory (UTF-8 absolute path; the platform falls back to the default location if it does not exist)
+        /// @brief Initial directory (UTF-8 absolute path;
+        /// the platform falls back to the default location if it does not exist)
         FileDialog& SetInitialDirectory(std::string dir);
         /// @brief Default file name for save mode (including extension)
         FileDialog& SetDefaultName(std::string name);
@@ -119,11 +60,8 @@ namespace Kit {
         FileDialog& SetDefaultExt(std::string ext);
 
         /// @brief Appends a filter
-        /// @param label Display name ("Images")
         /// @param patterns Wildcards, semicolon-separated ("*.png;*.jpg")
-        /// @note As soon as any filter is given, the platform implementation **automatically appends**
-        ///       "All files (*.*)" -- the user always has a way out (otherwise files whose extension is not
-        ///       in the whitelist cannot be selected at all).
+        /// @note Once any filter is added, "All files (*.*)" is automatically appended by the platform implementation.
         FileDialog& AddFilter(std::string label, std::string patterns);
         /// @brief Clears all filters (back to "no filtering")
         FileDialog& ClearFilters();
@@ -138,7 +76,8 @@ namespace Kit {
         // ---- Execution (synchronous / modal) ----
 
         /// @brief Pops up the "Open" dialog
-        /// @param owner Modal parent window (must already be created; a child window is fine, the top-level is taken internally)
+        /// @param owner Modal parent window (must already be created;
+        /// a child window is fine, the top-level is taken internally)
         /// @return true = the user confirmed (result in `files()`); false = cancelled / not supported by the platform
         bool ShowOpen(Window& owner);
         /// @brief Pops up the "Save" dialog
@@ -154,17 +93,16 @@ namespace Kit {
         bool ok() const { return ok_; }
         /// @brief All result paths (in user selection order for multi-select; empty if not confirmed)
         const std::vector<std::string>& files() const { return files_; }
-        /// @brief First result path (empty string if not confirmed) -- convenience for single-select cases
+        /// @brief First result path (empty string if not confirmed); convenience for single-select cases
         const std::string& file() const { return first_; }
-        /// @brief Clears the previous result (no need to call manually when reusing an object, `Show*` clears it)
+        /// @brief Clears the previous result; no need to call manually when reusing an object, `Show*` clears it
         void Clear();
 
         // ---- Capability query ----
 
-        /// @brief Whether the platform of the given window supports **system-native** file dialogs
-        /// @note When unsupported, `Show*` always returns false and prints one line to stderr
-        ///       ("clicked and nothing happened" is the hardest failure to diagnose, so it is better to be
-        ///       noisy). The real switch on the platform side is `Capability::NativeFileDialog`.
+        /// @brief Whether the platform of the given window supports system-native file dialogs
+        /// @note When unsupported, `Show*` always returns false and prints one line to stderr.
+        /// The real switch on the platform side is `Capability::NativeFileDialog`.
         static bool IsSupported(const Window& owner);
 
     private:

@@ -1,36 +1,15 @@
 #pragma once
-// =====================================================================
-//  ZeCapability.h - platform capability bits (public contract)
-// =====================================================================
-//
-//  Why a separate header under public `include/`:
-//   - Used in two places: public `Kit::Window::Supports()` and internal
-//     `Plat::IWindow::Capabilities()`. One definition, one alias, so the
-//     two tables cannot drift apart.
-//   - No dependencies beyond the standard library, so keeping it public
-//     does not leak internal implementation (same approach as `Rhi::Api`
-//     in `ZeRenderBackend.h`).
-//
-//  Namespace is `Kit`, not `Plat`: apps write `Kit::Capability::...`, and
-//  the internal Plat layer aliases it (see `ZePlatformWindow.h`).
-//
-//  When to add a capability bit:
-//  only for something one platform has and another does not. Bits every
-//  platform must have (e.g. `RequestRedraw`) do not belong here - this is
-//  a difference list, not a feature switch list. Ask first: which
-//  different code would a caller write? No answer, no bit.
-// =====================================================================
+// Platform capability bits shared by Kit::Window::Supports() and Plat::IWindow::Capabilities().
+// Namespace is Kit; the internal Plat layer aliases it.
+// Add a bit only for a platform difference, not for features every platform has.
 
 #include <cstdint>
 
 namespace Kit {
 
 	// Platform capability bits (combinable with `|`).
-	// Bit set: the capability is really delivered on this platform (calling
-	// it has an effect). Bit clear: the interface is a degraded no-op (safe
-	// to call, nothing happens, one note goes to stderr).
-	// Query it, do not use `#ifdef`:
-	//   if (win.Supports(Kit::Capability::WindowPosition)) win.SetPosition(...);
+	// Bit set: capability is delivered on this platform. Bit clear: interface is a safe no-op that logs one note to stderr.
+	// Query with Supports() instead of `#ifdef`.
 	enum class Capability : uint64_t {
 		None = 0,
 
@@ -77,53 +56,35 @@ namespace Kit {
 		SafeArea       = 1ull << 27,  // Has notch/rounded corners/gesture bar; needs insets
 
 		// ---- Window structure ----
-		// Native child window inside the parent's client area (desktop only).
-		// This bit drives the automatic per-platform implementation of
-		// `Kit::Window(parent, x, y, w, h, kind)`: a real OS window when set
-		// (Win32/X11), a library-internal renderer surrogate when clear
-		// (Android/Harmony). Both are the same interface, so business code
-		// should not branch on it; only library dispatch and real functional
-		// differences (e.g. dragging out of the main window) need it.
+		// Set: Kit::Window(parent,...) creates a real OS child window (Win32/X11);
+		// clear: a library-internal renderer surrogate (Android/Harmony).
+		// Same interface either way;
 		ChildWindow    = 1ull << 28,
 
-		// Borderless dependent window (popups: modal dialogs, drawers, message
-		// boxes). Two levels: `ChildWindow` = dependent window with system
-		// decoration, `PopupWindow` = dependent window without it, positioned
-		// relative to the host and drawn by the library (mask, corners, shadow).
-		// Win32 delivers it (`WS_POPUP` + `WS_EX_TOOLWINDOW` + `WS_EX_NOACTIVATE`);
-		// X11 does not claim it yet (no-activate and notification type unwired);
-		// mobile degrades to an in-canvas overlay, same path as `ChildWindow`.
+		// Borderless dependent window (popups: modal dialogs, drawers, message boxes).
+		// `ChildWindow` = dependent window with system decoration, `PopupWindow` = without it, positioned relative to the host and drawn by the library.
+		// Win32 delivers it (`WS_POPUP` + `WS_EX_TOOLWINDOW` + `WS_EX_NOACTIVATE`); X11 does not claim it yet;
+		// mobile degrades to an in-canvas overlay.
 		PopupWindow    = 1ull << 29,
 
-		// Mouse click-through for the whole window: clicks land on the window
-		// below, which one-way hints (toasts, corner badges) need. Widget-level
-		// `HitTest` cannot do this, because a native window still captures the
-		// mouse inside its rect. Win32: `WS_EX_TRANSPARENT` with `WS_EX_LAYERED`.
-		// Only Win32 claims it (X11 would need `XShape` input shapes).
+		// Mouse click-through for the whole window: clicks land on the window below, for one-way hints (toasts, corner badges).
+		// Widget-level `HitTest` cannot do this, because a native window still captures the mouse inside its rect.
+		// Win32 only: `WS_EX_TRANSPARENT` with `WS_EX_LAYERED` (X11 would need `XShape` input shapes).
 		ClickThrough   = 1ull << 30,
 
-		// Accepting files dragged in from outside the window (drop target).
-		// In-window drags are pure library coordinate math; file drops must be
-		// delivered by the OS (Win32 `IDropTarget`/`WM_DROPFILES`, X11 XDND,
-		// mobile share/drop entry points). Two levels, both promised: full
-		// (Enter/Over/Leave/Drop) and degraded (Drop only). Win32 gives full,
-		// or degraded when OLE is unavailable; X11 does not claim it yet.
+		// Accepting files dragged in from outside the window (drop target); in-window drags are pure library math.
+		// File drops must be delivered by the OS (Win32 IDropTarget/WM_DROPFILES, X11 XDND, mobile share/drop entry points).
+		// Two levels, both promised: full (Enter/Over/Leave/Drop) and degraded (Drop only). X11 does not claim it yet.
 		FileDrop       = 1ull << 31,
 
-		// Native system file open/save/directory dialogs. Without it,
-		// `Kit::FileDialog::Show*()` returns false and logs one line to stderr
-		// instead of failing silently, since "nothing happened" is the hardest
-		// thing to debug. Not reimplemented in-library: most of the value is
-		// OS integration, and that is the app's product choice.
+		// Native system file open/save/directory dialogs. Without it, `Kit::FileDialog::Show*()` returns false and logs one line to stderr
+		// instead of failing silently. Not reimplemented in-library: most of the value is OS integration, and that is the app's product choice.
 		NativeFileDialog = 1ull << 32,
 
-		// Per-pixel transparency (only drawn pixels are visible). This is the
-		// dividing line for using native popup windows for tooltips, dropdowns,
-		// drawers, menus and toasts; without it they fall back to painting on
-		// the host, clipped by the window bounds and unable to cover others.
-		// Windows: `WS_EX_NOREDIRECTIONBITMAP` + composition swap chain (D3D12
-		// only). X11: 32-bit ARGB visual plus a running compositor - a window
-		// without one paints black, so the bit must be 0 there.
+		// Per-pixel transparency (only drawn pixels are visible);
+		// required for native popup windows for tooltips, dropdowns, drawers, menus and toasts.
+		// Windows: `WS_EX_NOREDIRECTIONBITMAP` + composition swap chain (D3D12 only). X11: 32-bit ARGB visual plus a running compositor.
+		// On X11 without a compositor the window paints black, so this bit must be 0 there.
 		PerPixelTransparent = 1ull << 33,
 	};
 
@@ -150,18 +111,15 @@ namespace Kit {
 	}
 
 	// Clear the given bits: `Cleared(caps, Capability::SafeArea)`.
-	// Named because `enum class` cannot be negated directly (`caps & ~Cap::X`
-	// does not compile). Platform adapters use it to strip bits they cannot
-	// deliver from a baseline set.
+	// Named because `enum class` cannot be negated directly (`caps & ~Cap::X` does not compile).
+	// Platform adapters use it to strip bits they cannot deliver from a baseline set.
 	inline constexpr Capability Cleared(Capability v, Capability bits) {
 		return static_cast<Capability>(
 			static_cast<uint64_t>(v) & ~static_cast<uint64_t>(bits));
 	}
 
-	// Full capability set for desktop platforms with real movable windows
-	// (Win32 / X11 directly), including native child windows - mobile has no
-	// such concept. One constant so both backends need no copy; a platform
-	// with real exceptions clears bits in its own `Capabilities()`.
+	// Full capability set for desktop platforms with real movable windows (Win32 / X11), including native child windows.
+	// One constant shared by both backends; a platform with real exceptions clears bits in its own `Capabilities()`.
 	inline constexpr Capability kDesktopCapabilities =
 		Capability::WindowPosition | Capability::WindowResize | Capability::WindowCenter |
 		Capability::WindowMinimize | Capability::WindowMaximize |

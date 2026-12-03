@@ -1,38 +1,8 @@
 #pragma once
-/**
- * @file ZeVkUIRenderer.h
- * @brief Vulkan UI renderer for Zekit -- counterpart of `Kit::UIRenderer` (GL version)
- *
- * @details
- * The division of labor is identical to the GL version: consume a `Kit::FrameCollector` (pure display list),
- * push vertices/indices to the GPU and draw. The widget layer, `FrameCollector`, layout, input
- * **need not change a single character** -- this is the seam that the "de facto RHI"
- * `FrameCollector` already left open.
- *
- * But the two have a fundamental difference, which is also why this class exists:
- *
- * |            | GL version `UIRenderer`               | Vk version `VkUIRenderer`          |
- * |------------|---------------------------------------|------------------------------------|
- * | Frame      | Does not exist (`Draw` finishes in one call) | **Must explicitly split frames**: acquire->draw->present |
- * | Vertex data | `glBufferSubData` writes freely      | Must avoid the frame "the GPU is reading" (rings) |
- * | Texture    | `glBindTexture` binds freely         | One descriptor set per texture     |
- * | Sampler    | Parameters carried by the texture    | Separate `VkSampler`               |
- * | Projection matrix | `glUniformMatrix4fv`          | push constant                      |
- * | Destruction | `glDelete*` deletes freely          | Cannot delete resources used by in-flight frames |
- *
- * So this class is **both** of two things:
- *  1. An implementation of `Kit::ITextureSink` -- textures for the font atlas and image cache go through here;
- *  2. The in-frame painter -- called by the `VulkanContext` frame callback between `vkCmdBeginRenderPass`
- *     and `vkCmdEndRenderPass`.
- *
- * @note This class does **not own** VulkanContext; it only borrows its device/queue/commandPool.
- *       Lifetime: `Init(ctx)` must come after `ctx` is ready, `Shutdown()` must come
- *       before `ctx.cleanup()`.
- * @note The **only coupling point** with Context is `VulkanContext::renderPass()` --
- *       the graphics pipeline must bind to the render pass at the frame boundary (fetched once in `Init`).
- *       Because it depends only on the render pass, and the render pass depends only on the swapchain **format**,
- *       this class does **not** need to rebuild the pipeline when the swapchain is recreated due to size changes.
- */
+/// @brief Vulkan UI renderer for Zekit, counterpart of the GL `Kit::UIRenderer`.
+/// Implements `Kit::ITextureSink` and paints in-frame between `vkCmdBeginRenderPass` and `vkCmdEndRenderPass`.
+/// Lifetime: `Init(ctx)` after ctx is ready, `Shutdown()` before `ctx.cleanup()`;
+/// pipeline binds to `VulkanContext::renderPass()`.
 
 #include "ZeTextureSink.h"
 #include "ZeVulkanContext.h"
@@ -63,14 +33,12 @@ namespace Vk {
         bool isReady() const { return m_pipeline != VK_NULL_HANDLE; }
 
         /// @brief Draws one frame of UI. Called by the VulkanContext frame callback; must be inside a render pass.
-        /// @param fc    Display list for this frame (widgets already filled in during frame collection)
+        /// @param fc Display list for this frame (widgets already filled in during frame collection)
         /// @param frame Current frame info (command buffer / frame slot / size)
         /// @return Number of draw calls actually submitted (0 = nothing to draw this frame)
         int Draw(const Kit::FrameCollector& fc, const VulkanContext::FrameInfo& frame);
 
-        // ---------------------------------------------------------------
-        //  Kit::ITextureSink -- textures for the font atlas / image cache go through here
-        // ---------------------------------------------------------------
+        // Kit::ITextureSink: font atlas and image cache textures are created through these overrides.
         uint32_t CreateGray(int w, int h, const uint8_t* pixels, int pitch) override;
         uint32_t CreateRGBA(int w, int h, const uint8_t* pixels, int pitch, bool bgra) override;
         void     Destroy(uint32_t tex) override;
@@ -79,17 +47,11 @@ namespace Vk {
         size_t textureCount() const { return m_textures.size(); }
 
     private:
-        // ===============================================================
-        //  Resources
-        // ===============================================================
+        // Resources
 
         /// @brief An uploaded texture and its descriptor
-        ///
-        /// Why "one descriptor set per texture":
-        ///   In GL, `glBindTexture` is global state, swapped freely; in Vulkan, textures must be handed to the shader
-        ///   via descriptors, and `vkCmdBindDescriptorSets` is **per draw call**.
-        ///   The batch loop binds once each time it encounters a new texture -- this corresponds one-to-one with GL's `glBindTexture`.
-        ///   Because texture contents do not change after creation, the descriptor **is written once and stays valid forever**, reusable across frames.
+        /// The descriptor is written once at creation and stays valid across frames;
+        /// the batch loop binds it per draw call when the texture changes.
         struct Texture {
             VkImage         image = VK_NULL_HANDLE;
             VkDeviceMemory  memory = VK_NULL_HANDLE;
@@ -99,10 +61,8 @@ namespace Vk {
         };
 
         /// @brief Vertex/index buffers for one frame slot
-        ///
-        /// Why slot per frame: while the GPU is still reading frame N's vertices, the CPU is already preparing frame N+1.
-        /// Sharing one buffer would overwrite data being read (tearing/flicker).
-        /// In GL the driver covers this for you (or you never noticed), Vulkan does not.
+        /// Each frame slot has its own buffers so the CPU can prepare frame N+1 while the GPU still reads frame N.
+        /// Sharing one buffer would overwrite data being read, causing tearing or flicker.
         struct FrameBuffers {
             VkBuffer       vbo = VK_NULL_HANDLE;
             VkDeviceMemory vboMem = VK_NULL_HANDLE;
@@ -115,9 +75,7 @@ namespace Vk {
             VkDeviceSize   iboCap = 0;
         };
 
-        // ===============================================================
-        //  Create/Destroy
-        // ===============================================================
+        // Create/Destroy
         bool createDescriptorSetLayout();
         bool createDescriptorPool();
         bool createPipelineLayout();
@@ -125,10 +83,9 @@ namespace Vk {
         bool createSampler();
         void destroyFrameBuffers(FrameBuffers& fb);
 
-        /// @brief Uploads one texture (shared implementation: grayscale / RGBA differ only in format and repacking)
-        /// @param format        VK_FORMAT_R8_UNORM or VK_FORMAT_R8G8B8A8_UNORM
+        /// @brief Uploads one texture (grayscale / RGBA differ only in format and repacking)
+        /// @param format VK_FORMAT_R8_UNORM or VK_FORMAT_R8G8B8A8_UNORM
         /// @param bytesPerPixel 1 or 4
-        /// @param swapRedBlue   true = source is BGRA, swap to RGBA on upload
         /// @return Texture handle (0 = failure)
         uint32_t uploadTexture(int w, int h, const uint8_t* pixels, int pitch,
                                VkFormat format, int bytesPerPixel, bool swapRedBlue);
@@ -140,9 +97,7 @@ namespace Vk {
         uint32_t allocSlot();
         void     releaseSlot(uint32_t handle);
 
-        // ===============================================================
-        //  Utilities
-        // ===============================================================
+        // Utilities
         uint32_t findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags props) const;
 
         /// @brief Executes a command segment immediately on the graphics queue and waits for it to finish (used for texture upload)
@@ -172,7 +127,7 @@ namespace Vk {
         uint32_t              m_dummyTex = 0;   /// < 1x1 white image: solid-color batches must also have a valid descriptor
         bool                  m_overflowWarned = false;
 
-        /// @brief Descriptor pool limit (see the note in .cpp: a fixed large pool replaces dynamic growth)
+        /// @brief Descriptor pool limit; a fixed large pool replaces dynamic growth.
         static constexpr uint32_t kMaxTextures = 8192;
     };
 

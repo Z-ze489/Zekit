@@ -1,18 +1,5 @@
 // Toast: transient floating notification strip with auto dismiss and fade.
-// Add it to a window with AddWidget and call Show() from anywhere; messages then
-// stack inward from the dock edge while they live.
-//
-// Three mechanisms, all already provided by the library:
-//  - Overlay: paintsOnTop() returns true while messages exist, so drawing is
-//    deferred to the second pass and stays above ordinary widgets. HitTest() is
-//    always false (events pass through) unless SetInteractive() is enabled.
-//    paintContent() calls ResetClip() to escape ancestor clipping.
-//  - Fade: per-item alpha derives from elapsed lifetime (linear over fadeMs);
-//    wantsAnimationFrame() reports it, the same contract as ProgressBar.
-//  - Timed dismissal: RequestFrameWake is renewed per frame and stops once the
-//    stack is empty, so an idle toast drops back to zero CPU.
-//
-// Pure overlay: hint size is always 0, so use win.AddWidget(toast).
+// Add to a window with AddWidget and call Show(); messages stack inward from the dock edge.
 // durationMs <= 0 means persistent; such a strip only animates while fading in.
 
 #pragma once
@@ -62,21 +49,18 @@ namespace Kit {
     // Toast: one widget manages a stack of messages that fade out on their own.
     class Toast : public BoxWidget {
     public:
-        // Which Theme section `Kit::style<Toast>` patches. Declared by the widget
-        // itself: a type must never be handed a section it does not read.
+        // Theme section that `Kit::style<Toast>` patches;
+        // declared by the widget so a type is never given a section it does not read.
         static ToastStyle& StyleSlot(Theme& t) { return t.toast; }
         // Destructor lives in the .cpp: unique_ptr<OverlayWindow> needs a complete type.
         ~Toast() override;
 
-        // Value semantics: moved by AddWidget. The explicit destructor suppresses
-        // the implicit move, so it has to be restored here.
+        // Value semantics: moved by AddWidget. The explicit destructor suppresses the implicit move, so it has to be restored here.
         Toast(Toast&&) noexcept;
 
         Toast();
 
-        // -------------------------------------------------------------------
-        //  Pushing messages
-        // -------------------------------------------------------------------
+        // Pushing messages
 
         // Push a message. text may contain '\n' for line breaks; level selects the
         // accent bar color; durationMs <= 0 means persistent (no auto dismiss).
@@ -99,9 +83,7 @@ namespace Kit {
         // Whether anything is showing.
         bool isShowing() const { return !items_.empty(); }
 
-        // -------------------------------------------------------------------
-        //  Appearance and behavior
-        // -------------------------------------------------------------------
+        // Appearance and behavior.
 
         // Dock position (default bottom right).
         void SetPlace(ToastPlace p);
@@ -127,10 +109,7 @@ namespace Kit {
         // Strip text size in pixels.
         void SetFontSize(unsigned int pixelSize);
 
-        // -------------------------------------------------------------------
-        //  Interaction (only for the standalone window form; the host overlay
-        //  stays click-through)
-        // -------------------------------------------------------------------
+        // Interaction (standalone window form only; the host overlay stays click-through).
         // Enable interaction: draw a close button and allow click to close (default off).
         // ToastNotifier turns this on automatically after creating its carrier.
         void SetInteractive(bool on);
@@ -138,9 +117,8 @@ namespace Kit {
         // Whether a click on empty card area also closes it (default true; interactive only).
         void SetClickToClose(bool on);
 
-        // -------------------------------------------------------------------
-        //  Sound (System = MessageBeep mapped by level; Custom = wav file or function)
-        // -------------------------------------------------------------------
+        // Sound: System uses MessageBeep mapped by level; Custom uses a wav file or function.
+        // Call SetSound before showing the toast; the mode applies to subsequent toasts.
         void SetSound(ToastSound mode);
         ToastSound sound() const { return sound_; }
         // Custom mode wav path; takes precedence over customSound, played asynchronously.
@@ -148,52 +126,30 @@ namespace Kit {
         // Custom mode callback, used when no wav file is set.
         void SetCustomSound(std::function<void()> fn);
 
-        // -------------------------------------------------------------------
-        //  Measurement protocol (a pure overlay occupies no layout space)
-        // -------------------------------------------------------------------
+        // Measurement protocol (a pure overlay occupies no layout space).
         // Returns the explicit SetSize value if set, otherwise 0.
         float hintWidth() const override;
         // Same as hintWidth.
         float hintHeight() const override;
 
-        // Measure the natural size of the whole stack, excluding dock margins.
+        // Measures the natural size of the whole stack, excluding dock margins;
         // width and height receive the outer size in pixels.
         // Returns false when the stack holds no messages (both outputs are then 0).
-        //
-        // hintWidth() / hintHeight() answer how much layout space the overlay takes,
-        // which is always 0 for a pure overlay. This function answers a different
-        // question: how large the stack actually is. That is the only input
-        // ToastNotifier needs, because its window must match the stack exactly or
-        // the strips become one large block of background covering the UI.
-        //
-        // The width rule matches computeStack (including the SetMaxWidth clamp) minus
-        // the final clamp to the window width, whose input is this function's own
-        // output: feeding that back would shrink the window on every call.
-        // Measure only after the window is on screen; text width comes from
-        // Window::MeasureText and font faces load on Show(), so before that the size
-        // is estimated from the font size and ToastNotifier re-measures to correct it.
+        // Measure only after the window is on screen;
         bool measureStack(float& width, float& height) const;
 
-        // -------------------------------------------------------------------
-        //  Animation contract (three rules, same as ProgressBar)
-        // -------------------------------------------------------------------
-        // True while any message is fading in, fading out, or still counting down.
-        // The host keeps scheduling frames on that basis and drops to zero CPU once
-        // everything is still. This answers only for itself; recursion is the host's job.
+        // True while any message is fading in, fading out, or still counting down;
+        // the host keeps scheduling frames on that basis.
+        // Answers only for itself; recursion is the host's job.
         bool wantsAnimationFrame() const override;
 
-        // -------------------------------------------------------------------
-        //  Overlay (never blocks input)
-        // -------------------------------------------------------------------
         // True while messages exist, so Window defers painting to the top overlay pass.
+        // Overlay never blocks input.
         bool paintsOnTop() const override;
         // Always false: strips never take part in hit testing, so events pass through.
         bool HitTest(float x, float y) const override;
 
-        // -------------------------------------------------------------------
-        //  Theme injection
-        // -------------------------------------------------------------------
-        // Re-inject box, text, the four semantic colors, and the accent bar width.
+        // Theme injection: re-inject box, text, the four semantic colors, and the accent bar width.
         void ApplyTheme(const Theme& t) override;
 
     protected:
@@ -207,19 +163,16 @@ namespace Kit {
         // Draw the stack; with local = true the origin is the stack's top-left (native carrier).
         void paintStack(FrameCollector& fc, bool local) const;
 
-        // -------------------------------------------------------------------
-        //  Native overlay carrier (OverlayWindow path; empty while interactive or
-        //  on fallback platforms)
-        // -------------------------------------------------------------------
+        // Native overlay carrier (OverlayWindow path; empty while interactive or on fallback platforms).
 
         // Whether the overlay is currently hosted by a native popup window.
         bool nativePopup() const;
-        // Sync the carrier with the current messages and dock position; hide when empty,
-        // repaint only when the geometry is unchanged.
+        // Sync the carrier with the current messages and dock position;
+        // hide when empty, repaint only when geometry is unchanged.
         void syncOverlay() const;
 
-        // ---- Interaction (only while interactive_; the host overlay stays click-through) ----
-        //  HitTest is declared publicly; see its comment for the region active in interactive mode.
+        // Interaction handlers run only while interactive_; the host overlay stays click-through.
+        // HitTest is public; see its comment for the region active in interactive mode.
         bool OnMousePress(MouseEvent& e) override;
         bool OnMouseMove(MouseEvent& e) override;
         bool OnMouseRelease(MouseEvent& e) override;
@@ -237,10 +190,8 @@ namespace Kit {
         // Outer rect of one message.
         struct RowRect { float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f; };
 
-        // Native overlay carrier; non-null only when not interactive and the desktop
-        // supports popups. mutable because syncing happens in the const Paint path:
-        // the carrier is positioned right before drawing, which avoids having to call
-        // a sync from every message mutator.
+        // Native overlay carrier; non-null only when not interactive and the desktop supports popups.
+        // mutable because it is positioned in the const Paint path right before drawing, avoiding a sync call from every message mutator.
         mutable std::unique_ptr<OverlayWindow> overlay_;
         // Last stack geometry pushed to the carrier; equal geometry means repaint only.
         mutable float overlayX_ = 0.0f, overlayY_ = 0.0f;
@@ -292,9 +243,8 @@ namespace Kit {
         // ---- Messages (mutable: const rendering prunes expired entries, see stepAnimation) ----
         mutable std::vector<Item> items_;
 
-        // Text style of the strips. BoxWidget has no such member (that belongs to
-        // TextWidget); this widget needs only a text style, not single-line layout,
-        // so it carries one instead of changing the inheritance chain.
+        // Text style of the strips. BoxWidget has no such member (that belongs to TextWidget);
+        // this widget needs only a text style, not single-line layout, so it carries one instead of changing the inheritance chain.
         TextStyle textStyle_;
 
         // ---- Layout parameters ----
@@ -313,8 +263,8 @@ namespace Kit {
         Color4f accentError_{ 0, 0, 0, 0 };
 
         // ---- Level icon circle. The standalone window notification needs it: a plain
-        //      white rectangle reads as clearly worse than a system notification, and
-        //      the disc takes the level accent color. ----
+        // white rectangle reads as clearly worse than a system notification, and
+        // the disc takes the level accent color. ----
         float   iconSize_ = 22.0f;     // Icon circle diameter (0 = do not draw)
         float   iconGap_ = 10.0f;      // Gap between icon circle and text
         Color4f iconGlyph_{ 1, 1, 1, 1 };  // Icon glyph color

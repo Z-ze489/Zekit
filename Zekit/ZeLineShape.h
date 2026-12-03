@@ -17,8 +17,7 @@ public:
         }
         else {
             g.mode = DrawMode::Triangles;
-            // glm::vec2 has no .normalized() / .perpendicular() members,
-            // use the free function glm::normalize for normalization and perpendicular from Vec2.h for the perpendicular direction
+            // glm::vec2 has no .normalized()/.perpendicular() members; use glm::normalize and perpendicular from Vec2.h.
             Vec2 dir = glm::normalize(b_ - a_);
             Vec2 n = perpendicular(dir) * (thickness_ * 0.5f);
             uint32_t i0 = g.addVertex(a_ + n);

@@ -1,29 +1,7 @@
-/**
- * @file ZeWatermark.h
- * @brief Watermark: tiles a faint repeated text (or image) over a container
- *
- * @details
- * `Watermark : Panel` -- it is a container: add content to it (`AddContent`),
- * and the container itself tiles the watermark in `Paint`. Because "a container paints itself first, then its children" is the
- * fixed order of this library, the watermark naturally falls below the content -- exactly where a watermark belongs.
- *
- * @par WARNING: this library has no rotated text channel
- * `FrameCollector::AddText` only accepts "position + baseline", with no angle, so the common
- * "45-degree slanted watermark" cannot be produced. What is provided here is horizontal cell-by-cell tiling (`SetStagger(true)` makes odd rows offset
- * by half a cell, which looks closer to diagonal stripes, but it is not rotation).
- *
- * @par Usage
- * @code
- * Kit::Watermark wm("Internal");
- * wm.SetColor(Kit::Color4f::FromHex(0x64748B, 0.10f));   // alpha is the density
- * wm.SetGap(96.0f, 64.0f);
- * wm.SetStagger(true);
- * wm.AddContent(Kit::TableView());                       // content covers the watermark
- * win.AddWidget(wm);
- * @endcode
- *
- * @see ZeTheme.h `WatermarkStyle`
- */
+/// @file ZeWatermark.h
+/// @brief Watermark: tiles a faint repeated text (or image) over a container
+/// @details Watermark : Panel;
+/// add content via AddContent, and Paint tiles the watermark first so it falls below children. No rotated text channel exists;
 
 #pragma once
 #include "ZePanel.h"
@@ -35,21 +13,17 @@
 
 namespace Kit {
 
-    /**
-     * @brief Watermark container
-     */
+    /// @brief Watermark container
     class Watermark : public Panel {
     public:
-        // Which Theme section `Kit::style<Watermark>` patches. Declared by the widget
-        // itself: a type must never be handed a section it does not read.
+        // Theme section patched by Kit::style<Watermark>;
+        // declared by the widget so a type is never given a section it does not read.
         static WatermarkStyle& StyleSlot(Theme& t) { return t.watermark; }
         /// @brief Constructs
         /// @param text Watermark text (empty string = no text tiled; `SetImage` can tile an image later)
         explicit Watermark(std::string text = std::string());
 
-        // -------------------------------------------------------------------
-        //  Text watermark
-        // -------------------------------------------------------------------
+        // Text watermark
 
         /// @brief Sets the watermark text (empty string = no text tiled)
         void SetText(std::string text);
@@ -68,25 +42,23 @@ namespace Kit {
         float gapX() const { return gapX_; }
         float gapY() const { return gapY_; }
 
-        /// @brief Offset of the first cell (moves the whole grid to the position you want)
+        /// @brief Offset of the first cell; moves the whole grid to the desired position.
         void SetOffset(float offsetX, float offsetY);
         float offsetX() const { return offsetX_; }
         float offsetY() const { return offsetY_; }
 
-        /// @brief Offsets odd rows by half a cell (looks closer to diagonal stripes; not rotated text)
+        /// @brief Offsets odd rows by half a cell; call SetStagger to toggle.
         void SetStagger(bool on);
         bool stagger() const { return stagger_; }
 
-        /// @brief Watermark text style (font weight etc. can be changed; the color still follows `color()`)
+        /// @brief Watermark text style; font weight etc. can be changed, but the color still follows `color()`.
         TextStyle& textStyle() { return textStyle_; }
         const TextStyle& textStyle() const { return textStyle_; }
 
-        // -------------------------------------------------------------------
-        //  Image watermark
-        // -------------------------------------------------------------------
+        // Image watermark
 
         /// @brief Sets an image watermark (tiled at natural size; empty string = clears)
-        /// @note Only the path is stored; decoding / texture upload happen in the render layer (same as the icon of `Image` / `Button`).
+        /// @note Only the path is stored; decoding / texture upload happen in the render layer.
         void SetImage(std::string path);
         void ClearImage();
         const std::string& imagePath() const { return imagePath_; }
@@ -96,24 +68,23 @@ namespace Kit {
         void SetImageTint(const Color4f& c);
         const Color4f& imageTint() const { return imageTint_; }
 
-        // -------------------------------------------------------------------
-        //  Content
-        // -------------------------------------------------------------------
+        // Content
 
-        /// @brief Adds a child to the container (value semantics) -- equivalent to `AddChild`
-        /// @note The watermark is painted first, children after -> the watermark is below the content.
+        /// @brief Adds a child to the container (value semantics), equivalent to `AddChild`.
+        /// @note The watermark is painted first, children after, so the watermark is below the content.
         template<class T>
         T& AddContent(T&& child) { return this->AddChild(std::forward<T>(child)); }
 
         // -------------------------------------------------------------------
-        //  Measure / theme / paint
+        // Measure / theme / paint
         // -------------------------------------------------------------------
         float hintWidth() const override;
         float hintHeight() const override;
 
         void ApplyTheme(const Theme& t) override;
 
-        /// @brief Paints the container skeleton first (`Panel::Paint`), then tiles the watermark; children are painted recursively by the window
+        /// @brief Paints the container skeleton first (`Panel::Paint`), then tiles the watermark;
+        /// children are painted recursively by the window
         void Paint(FrameCollector& fc) const override;
 
     private:

@@ -1,14 +1,9 @@
 #pragma once
 
-// =====================================================================
 // Plat::Win32Window -- window implementation for the Windows platform
-// =====================================================================
-// Does only one thing: "a native window exists". Participates in the build only on Windows at compile time:
-// Non-Windows platforms do not compile this file at all (see the #if dispatch in ZeWindow.cpp).
-//
-// Internally holds HWND / HINSTANCE / HICON, all locked inside Impl in the .cpp --
-// this header contains no <windows.h> types; including it does not pollute the caller's macro environment.
-// =====================================================================
+// Holds HWND/HINSTANCE/HICON inside Impl in the .cpp;
+// this header has no <windows.h> types and does not pollute caller macros.
+// Compiled only on Windows (see the #if dispatch in ZeWindow.cpp).
 
 #include "ZePlatformWindow.h"
 #include <memory>
@@ -16,7 +11,7 @@
 namespace Plat {
 
  /// @brief The drop target this window registers with the system (defined in ZeWindowWin32.cpp)
- /// @note The forward declaration here exists only for the friend line below -- it needs access to `Impl` (a private nested type).
+ /// @note Forward-declared for the friend line below, which needs access to the private nested `Impl`.
 	class Win32DropTarget;
 
 	class Win32Window final : public IWindow {
@@ -31,15 +26,8 @@ namespace Plat {
 
   /// @brief Windows is a platform with "real movable windows" -> the full desktop capability set
   /// @note Uses the shared constant instead of copying the bit operations, so the two desktop backends do not each write their own and
-  ///       miss one when a capability bit is added later (the symptom of a miss is "the capability query says no, but it actually works",
-  ///       which is hard to diagnose).
-  /// @note On top of this baseline, Win32 **additionally** delivers four (see the style branches in `Create`):
-  ///       `PopupWindow` (`WS_POPUP` + `WS_EX_TOOLWINDOW` + `WS_EX_NOACTIVATE`),
-  ///       `ClickThrough` (`WS_EX_LAYERED | WS_EX_TRANSPARENT`),
-  ///       `FileDrop` (`IDropTarget`, with a fallback tier of `WM_DROPFILES` when OLE is unavailable),
-  ///       `NativeFileDialog` (`IFileOpenDialog` / `IFileSaveDialog`).
-  ///       All four are "real differences that can be queried": X11 has no corresponding implementation, so they cannot go into
-  ///       the baseline shared by the two desktop backends.
+  /// miss one when a capability bit is added later (the symptom of a miss is "the capability query says no, but it actually works",
+  /// which is hard to diagnose).
 		Cap Capabilities() const override {
 			return kDesktopCapabilities | Cap::PopupWindow | Cap::ClickThrough
 				| Cap::FileDrop | Cap::NativeFileDialog | Cap::PerPixelTransparent;
@@ -57,8 +45,7 @@ namespace Plat {
 		void SetClientSize(int w, int h) override;
 
   /// @brief The work area (excluding the taskbar) of the monitor this window is on
-  /// @note Takes the screen the **host** is on: a dependent window (notification popup) is still at (0,0) before placement,
-  ///       so using its HWND with `MonitorFromWindow` would get the primary screen instead of the host's screen.
+  /// @note Uses the host's screen: a dependent window is still at (0,0) before placement, so MonitorFromWindow on its HWND would return the primary screen.
 		bool GetScreenWorkArea(int& x, int& y, int& w, int& h) const override;
 		void ClientOriginToScreen(int& x, int& y) const override;
   /// @brief Non-client area thickness (outer frame - client area): needed when centering by the outer frame
@@ -67,7 +54,7 @@ namespace Plat {
 		void SetPosition(int x, int y) override;
 		void SetPositionRelativeToHost(int x, int y) override;
 		void CenterOnScreen() override;
-  /// @brief Removes the OS-level owner, promoting a dependent window to an independent top-level window (used when a child window inherits its host)
+  /// @brief Removes the OS-level owner, promoting a dependent window to an independent top-level window.
   /// @note `Owned` / `Free` can be removed; `Child` (WS_CHILD) and `Popup` return false.
 		bool ReleaseFromHost() override;
 
@@ -95,7 +82,7 @@ namespace Plat {
 		void SetIconFromHandle(void* hIcon) override;
 		void SetOpacity(float alpha) override;
   /// @brief Per-pixel transparency: removes the redirection surface (`WS_EX_NOREDIRECTIONBITMAP`)
-  /// @note Only allowed after the backend confirms it goes through the composition swap chain -- see the IWindow interface documentation.
+  /// @note Only allowed after the backend confirms it goes through the composition swap chain.
 		void SetPerPixelTransparent(bool on) override;
 		void SetClickThrough(bool on) override;
 		void SetDarkTitleBar(bool dark) override;
@@ -103,14 +90,14 @@ namespace Plat {
   /// @brief Enables / disables the window (Win32 = `EnableWindow`) -- the mechanism behind modal dialogs
 		void SetEnabled(bool on) override;
 
-  // ---- System clipboard (CF_UNICODETEXT; see the implementation notes in ZeWindowWin32.cpp) ----
+  // System clipboard (CF_UNICODETEXT; see implementation notes in ZeWindowWin32.cpp).
 		std::string GetClipboardText() override;
 		void        SetClipboardText(const std::string& utf8) override;
 
-  /// @brief Changes the mouse cursor ("what to show" is decided by the widget layer; this only does the SetCursor step)
+  /// @brief Changes the mouse cursor; the widget layer decides what to show, this only does the SetCursor step.
 		void SetMouseCursor(Kit::Cursor c) override;
 
-  // ---- File drag and drop / native file dialog (see the implementation notes in ZeWindowWin32.cpp) ----
+  // ---- File drag and drop / native file dialog (see implementation notes in ZeWindowWin32.cpp) ----
   // @brief Accepts external file drops (full tier `IDropTarget`, fallback `WM_DROPFILES` when OLE is unavailable)
 		void SetAcceptFileDrop(bool on) override;
   /// @brief System native file dialog (`IFileOpenDialog` / `IFileSaveDialog`)

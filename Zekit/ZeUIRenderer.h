@@ -1,27 +1,8 @@
 #pragma once
-/**
- * @file ZeUIRenderer.h
- * @brief GL version of the UI renderer (counterpart of `Vk::VkUIRenderer`)
- *
- * @details
- * Consumes a `Kit::FrameCollector` (pure display list), pushes vertices/indices to the GPU and draws.
- * The widget layer, layout and input need not change a single character -- the `FrameCollector`, the "de facto
- * RHI", already left the seam in place.
- *
- * ## Platform independence
- *
- * This class does not hold or know about the window system: it only requires that "when `Init()` / `Draw()` is called,
- * a current GL context already exists", and everything else is `gl*` calls.
- *
- * This is possible because the original `Init(GL::GLContext&)` borrowed only one thing from
- * `GLContext::createProgram()`, and that thing has been moved into the platform-independent
- * `ZeGLProgram.h`. Thus the same implementation is shared by two contexts:
- *
- * | Platform | Context | Who does MakeCurrent / SwapBuffers |
- * |---|---|---|
- * | Windows | `GL::GLContext` (WGL) | `ZeRenderBackendWin32.cpp` |
- * | Linux | `GL::EglContext` (EGL) | `ZeRenderBackendLinux.cpp` |
- */
+/// @file ZeUIRenderer.h
+/// @brief GL version of the UI renderer (counterpart of `Vk::VkUIRenderer`)
+/// Consumes a `Kit::FrameCollector` display list, uploads vertices/indices to the GPU and draws;
+/// requires a current GL context before `Init()`/`Draw()`.
 
 #include <cstdint>
 

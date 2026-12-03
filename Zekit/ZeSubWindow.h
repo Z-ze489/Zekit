@@ -1,42 +1,7 @@
-/**
- * @file ZeSubWindow.h
- * @brief **Library internal**: the "window-shaped rectangle" painted by the renderer -- a mobile-only stand-in for a child window
- *
- * @details
- * WARNING: **This is not public API, do not use it in applications.** The fact that it is not under `Zekit/include/` means exactly that --
- * only the library's own `Zekit.cpp` (`Impl::createEmulatedChild`) uses it.
- *
- * @par What it actually is
- * **Mobile** (Android / Harmony) has no concept of "multiple windows inside an app", so there is no native child window.
- * Therefore `Kit::Window child(parent, ...)` degrades on those platforms to "mounting a painted rectangle
- * in the host window's widget tree" -- **this class is that rectangle**.
- *
- * @par It must not feed back into desktop design (a pitfall already hit)
- * A desktop (Windows / Linux) child window **is just an ordinary window**: title bar, system menu (icon),
- * minimize / maximize, close button, drag the title bar to move, drag the border to resize -- all **provided by the OS**,
- * not a single line to write. The former approach was "both ends must behave identically", so the desktop end was also made self-painted,
- * and native window decorations were stripped to accommodate the stand-in -- that is **putting the cart before the horse**:
- * mobile is "degraded because it cannot do it", not the design standard.
- *
- * | | Desktop (the right way) | Mobile (this class) |
- * |---|---|---|
- * | Implementation | a real native window of `Kit::Window` | this class: a rectangle painted on the host canvas |
- * | Decoration | **all from the system** | self-painted title bar / close button / dragging |
- * | Who does modality | disable the host window (system level) | geometric claim (`HitTest` claims the whole window) |
- *
- * @par What it reuses (zero new library capability)
- *  - **Container**: inherits `Kit::Panel` -- arrangement / padding / child clipping all for free;
- *  - **Title bar position**: written as the container's **top padding** (the same trick as in "36 Tabs" and "37 Table");
- *  - **Three halves of the overlay**: `paintsOnTop()` defers to the second paint pass, `ResetClip()` escapes the ancestor clip region;
- *  - **No size set means no implicit fill**: `Window`'s "implicit fill" of a top-level `LayoutBase` respects the user size,
- *    and one `SetSize` in the constructor locks its own rectangle.
- *
- * @note The stand-in **has no independent render context** -- it is painted together with the host's canvas. This is the essence of the
- *       mobile platform, not a TODO item.
- *
- * @see Zekit.h   `ChildKind` and `Window(Window&, int, int, int, int, ChildKind)`
- * @see ZeMenuModal.h  another implementation of the same overlay mechanism (row menu, that one is public API)
- */
+/// @file ZeSubWindow.h
+/// @brief Library internal: the painted rectangle standing in for a child window on mobile;
+/// not public API, used only by Zekit.cpp.
+/// Painted with the host canvas, no independent render context; it claims the whole window in HitTest for modality.
 
 #pragma once
 #include "ZePanel.h"
@@ -59,16 +24,12 @@ namespace Kit {
         bool  movable = true;           /// < Whether the title bar can be dragged
     };
 
-    /**
-     * @brief In-app child window (floating panel)
-     */
+    /// @brief In-app child window (floating panel)
     class SubWindow : public Panel {
     public:
         explicit SubWindow(SubWindowDesc desc = SubWindowDesc());
 
-        // -------------------------------------------------------------------
-        //  Title / geometry
-        // -------------------------------------------------------------------
+        // Title / geometry
 
         /// @brief Sets the title bar text
         void SetTitle(std::string title);
@@ -86,9 +47,7 @@ namespace Kit {
         float windowX() const { return x(); }
         float windowY() const { return y(); }
 
-        // -------------------------------------------------------------------
-        //  Open / close
-        // -------------------------------------------------------------------
+        // Open / close
 
         /// @brief Shows it (and takes keyboard focus)
         virtual void Open();
@@ -102,15 +61,12 @@ namespace Kit {
         /// @brief Whether the title bar can be dragged
         void SetMovable(bool on) { movable_ = on;  RequestWindowRedraw();}
 
-        // -------------------------------------------------------------------
-        //  Callbacks (lifecycle notifications -- also emitted on programmatic paths)
-        // -------------------------------------------------------------------
-        // @brief Close notification (emitted on close button click / programmatic `Close()`; inside the callback it is already "hidden")
+        // Callbacks (lifecycle notifications, also emitted on programmatic paths)
+        // @brief Close notification (emitted on close button click / programmatic `Close()`;
+        // inside the callback it is already "hidden")
         void SetOnClosed(SelfAction cb) { onClosed_ = std::move(cb); }
 
-        // -------------------------------------------------------------------
-        //  Appearance
-        // -------------------------------------------------------------------
+        // Appearance
 
         /// @brief Title bar height (pixels); also resets the container's top padding
         void SetTitleBarHeight(float h);
@@ -123,25 +79,18 @@ namespace Kit {
         /// @brief Padding on all four sides of the content area (indented further below the title bar)
         void SetContentPadding(float all);
 
-        // -------------------------------------------------------------------
-        //  Overlay / hit test
-        // -------------------------------------------------------------------
-        // @brief Returns true when shown -- makes Window defer it (with its subtree) to the second paint pass
+        // Overlay / hit test
+        // @brief Returns true when shown; makes Window defer it (with its subtree) to the second paint pass
         bool paintsOnTop() const override;
-        /// @brief Claims only the **window rectangle** (clicks outside the window pass through to the widgets below)
+        /// @brief Claims only the window rectangle; clicks outside pass through to the widgets below.
         bool HitTest(float x, float y) const override;
 
-        // -------------------------------------------------------------------
-        //  Interaction
-        // -------------------------------------------------------------------
+        // Interaction
         bool OnMousePress(MouseEvent& e) override;
         bool OnMouseMove(MouseEvent& e) override;
         bool OnMouseRelease(MouseEvent& e) override;
         void OnMouseLeave() override;
 
-        // -------------------------------------------------------------------
-        //  Paint / theme
-        // -------------------------------------------------------------------
         // @brief Paints shadow + outer frame + background + title bar + title + close button (takes over entirely)
         void Paint(FrameCollector& fc) const override;
 
@@ -157,7 +106,7 @@ namespace Kit {
 
         /// @brief Title bar rectangle (= the widget's top edge strip, height `titleBarHeight_`)
         Rect titleBarRect() const;
-        /// @brief Close button square (attached to the right side of the title bar; returns a degenerate rectangle when not closable)
+        /// @brief Close button square attached to the right side of the title bar; degenerate rectangle when not closable
         Rect closeButtonRect() const;
 
         /// @brief Side length of the close button square

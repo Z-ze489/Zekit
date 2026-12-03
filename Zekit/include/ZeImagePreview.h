@@ -80,26 +80,23 @@ namespace Kit {
 
     class OverlayWindow;   /// < native overlay carrier (shared per layer, see ZeOverlayWindow.h)
 
-    /**
-     * @brief In-window overlay image viewer: zoom / pan / multi-image switching
-     */
+    /// @brief In-window overlay image viewer: zoom / pan / multi-image switching
     class ImagePreview : public BoxWidget {
     public:
-        // Which Theme section `Kit::style<ImagePreview>` patches. Declared by the widget
-        // itself: a type must never be handed a section it does not read.
+        // Theme section patched by Kit::style<ImagePreview>;
+        // declared by the widget so a type is never given a section it does not read.
         static ImagePreviewStyle& StyleSlot(Theme& t) { return t.imagePreview; }
         /// @brief Destructor (defined in .cpp -- `unique_ptr<OverlayWindow>` needs the complete type)
         ~ImagePreview() override;
 
-        /// @brief Value semantics: moved along with AddWidget (an explicit destructor suppresses the implicit move, so it must be restored)
+        /// @brief Value semantics: moved along with AddWidget;
+        /// the explicit destructor suppresses the implicit move, so it must be restored.
         ImagePreview(ImagePreview&&) noexcept;
 
-        /// @brief Constructs (default style takes the built-in light theme; injected again after mounting to a window)
+        /// @brief Constructs with the built-in light theme; inject the style again after mounting to a window.
         ImagePreview();
 
-        // -------------------------------------------------------------------
-        //  Open / close
-        // -------------------------------------------------------------------
+        // Open / close
 
         /// @brief Views one image (equivalent to `Show({path}, 0)`)
         /// @note An empty path is a silent no-op (does not open an empty preview)
@@ -116,9 +113,7 @@ namespace Kit {
         /// @brief Whether currently open
         bool isOpen() const { return open_; }
 
-        // -------------------------------------------------------------------
-        //  Data (calling while open takes effect immediately and resets the view)
-        // -------------------------------------------------------------------
+        // Data (calling while open takes effect immediately and resets the view)
 
         /// @brief Replaces the whole image list (`index` out of range is clamped; empty list = stay open but with no image)
         void SetSources(std::vector<std::string> paths, int index = 0);
@@ -154,12 +149,10 @@ namespace Kit {
         void SetLoop(bool on);
         bool loop() const { return loop_; }
 
-        // -------------------------------------------------------------------
-        //  Zoom / pan
-        // -------------------------------------------------------------------
-        //  Factor semantics: 1 = fit window (whole image visible), not "1 image pixel = 1 screen pixel".
-        //  1:1 actual pixels is converted by `ActualSize()` (it needs the original image size, so it may only be
-        //  exact after the first frame -- before any paint it approximates "fit = 1").
+        // Zoom / pan
+        // Factor semantics: 1 = fit window (whole image visible), not "1 image pixel = 1 screen pixel".
+        // 1:1 actual pixels is converted by ActualSize();
+        // exact only after the first frame, before any paint it approximates "fit = 1".
 
         /// @brief Sets the zoom factor (1 = fit window; clamped into [minZoom, maxZoom])
         void SetZoom(float zoom);
@@ -182,7 +175,7 @@ namespace Kit {
         void SetZoomStep(float step);
         float zoomStep() const { return zoomStep_; }
 
-        /// @brief Zoom range (relative to the page upper bound, default [0.1, 20])
+        /// @brief Zoom range relative to the page upper bound, default [0.1, 20].
         void SetZoomRange(float minZoom, float maxZoom);
         float minZoom() const { return minZoom_; }
         float maxZoom() const { return maxZoom_; }
@@ -190,9 +183,7 @@ namespace Kit {
         /// @brief Resets the image position to centered (does not change the factor)
         void CenterImage();
 
-        // -------------------------------------------------------------------
-        //  Appearance / behavior
-        // -------------------------------------------------------------------
+        // Appearance / behavior
 
         /// @brief Background mask color (default near-black translucent; alpha determines how much it dims)
         void SetScrimColor(const Color4f& c);
@@ -210,7 +201,7 @@ namespace Kit {
         void SetShowCloseButton(bool on);
         bool showsCloseButton() const { return showCloseButton_; }
 
-        /// @brief Whether to show the left/right paging arrows (shown by default; actually painted only with multiple images)
+        /// @brief Whether to show the left/right paging arrows (shown by default; painted only with multiple images)
         void SetShowNavArrows(bool on);
         bool showsNavArrows() const { return showNavArrows_; }
 
@@ -231,33 +222,23 @@ namespace Kit {
         /// @brief Sets the image-change callback (sender is this viewer; the argument is the new index)
         void SetOnIndexChanged(IndexAction handler);
 
-        // -------------------------------------------------------------------
-        //  Measurement protocol (pure overlay takes no layout)
-        // -------------------------------------------------------------------
         // @brief Returns the explicit SetSize if set, otherwise 0 (pure overlay takes no layout)
         float hintWidth() const override;
         /// @brief Same as hintWidth
         float hintHeight() const override;
 
-        // -------------------------------------------------------------------
-        //  Overlay / modal hit / animation
-        // -------------------------------------------------------------------
-        // @brief Returns true when open (or fading in) -- makes Window defer painting to the "top overlay phase"
+        // Overlay / modal hit / animation
+        // @brief Returns true when open (or fading in); makes Window defer painting to the "top overlay phase"
         bool paintsOnTop() const override;
         /// @brief When open, the whole client area counts as its own hittable region (modal capture)
         bool HitTest(float x, float y) const override;
         /// @brief Fade-in not finished -> needs another frame
         bool wantsAnimationFrame() const override;
 
-        // -------------------------------------------------------------------
-        //  Theme injection
-        // -------------------------------------------------------------------
         // @brief Re-injects mask / info bars / title / caption / widget glyph colors from the theme
         void ApplyTheme(const Theme& t) override;
 
-        // -------------------------------------------------------------------
-        //  Interaction events
-        // -------------------------------------------------------------------
+        // Interaction events
         bool OnMousePress(MouseEvent& e) override;
         bool OnMouseRelease(MouseEvent& e) override;
         bool OnMouseMove(MouseEvent& e) override;
@@ -294,9 +275,7 @@ namespace Kit {
         /// @brief Computes geometry (pure query, writes no state; relies on the cached original image size)
         Geom computeGeom() const;
 
-        // -------------------------------------------------------------------
-        //  Native overlay carrier (OverlayWindow path; always empty on fallback platforms)
-        // -------------------------------------------------------------------
+        // Native overlay carrier (OverlayWindow path; always empty on fallback platforms)
 
         /// @brief Whether the overlay is currently carried by the native carrier (a whole-window-covering Popup window)
         bool nativePopup() const;
@@ -312,7 +291,7 @@ namespace Kit {
         /// @brief Clamps the current factor / offset back into the valid range (called after zooming)
         void clampView();
 
-        /// @brief Applies one zoom (anchored at (anchorX, anchorY); negative anchor = viewport center)
+        /// @brief Applies one zoom anchored at (anchorX, anchorY); a negative anchor means viewport center.
         void applyZoom(float newScale, float anchorX, float anchorY);
 
         /// @brief Zooms by a factor (common body of `ZoomIn` / `ZoomOut`; viewport center as anchor)
@@ -340,8 +319,8 @@ namespace Kit {
         long long openAtMs_ = 0;          /// < open time (fade-in start; steady_clock milliseconds)
 
         // ---- View (factor / offset) ----
-        //  scale_ = screen pixels / image pixels (absolute value, convenient for cursor-anchored conversion)
-        //  zoom  = scale_ / fitScale()          (external semantics: 1 = fit window)
+        // scale_ = screen pixels / image pixels (absolute value, convenient for cursor-anchored conversion)
+        // zoom = scale_ / fitScale() (external semantics: 1 = fit window)
         mutable float scale_ = 0.0f;      /// < absolute zoom (0 = not yet computed, filled by fit on the next frame)
         mutable float fitScaleCache_ = 0.0f;  /// < last computed fit factor (used to convert zoom externally)
         float panX_ = 0.0f;               /// < offset of the image center relative to the viewport center (screen pixels)
@@ -353,18 +332,15 @@ namespace Kit {
         ///       otherwise it would be silently dropped and the user would see "clicked, nothing happened".
         mutable bool wantActual_ = false;
 
-        /// @brief "apply this factor once the original image size is available" (set when `SetZoom` / `ZoomIn` / `ZoomOut`
-        ///        are called before the first frame; 0 = no pending intent)
-        /// @details Same kind as `wantActual_`: when the size is not yet available `fitScale()` returns 0,
-        ///          so the "factor relative to fit window" cannot be converted to an absolute zoom -- so the intent is recorded
-        ///          and applied on the first paint. `Show(...)` immediately followed by `SetZoom(2.0f)` is
-        ///          the most common usage and must work.
+        /// @brief Pending zoom factor to apply once the original image size is known; 0 = no pending intent.
+        /// @details Set when SetZoom/ZoomIn/ZoomOut run before the first frame, since fitScale() returns 0 until then.
+        /// Applied on the first paint, so Show(...) followed immediately by SetZoom(2.0f) works.
         mutable float wantZoom_ = 0.0f;
         float zoomStep_ = 1.15f;
         float minZoom_ = 0.1f;
         float maxZoom_ = 20.0f;
 
-        /// @brief Original image pixel size (mutable: `paintContent` is const but must cache it for hit/wheel use)
+        /// @brief Original image pixel size; mutable because paintContent is const but must cache it for hit/wheel use.
         mutable float imgPxW_ = 0.0f;
         mutable float imgPxH_ = 0.0f;
 
@@ -385,8 +361,7 @@ namespace Kit {
         bool    showBottomBar_ = true;
         bool    showCloseButton_ = true;
         bool    showNavArrows_ = true;
-        /// @brief Mask color (= preview background): alpha 0 = fully transparent (image only) /
-        ///        0<alpha<1 = translucent / 1 = solid. Translucent by default.
+        /// @brief Mask color (= preview background): alpha 0 = fully transparent (image only) / 0<alpha<1 = translucent / 1 = solid. Translucent by default.
         Color4f scrim_{ 0.0f, 0.0f, 0.0f, 0.55f };
 
         /// @brief Native overlay carrier (whole-window covering; non-null only on platforms with desktop Popup capability)

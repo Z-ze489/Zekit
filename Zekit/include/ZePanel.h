@@ -64,38 +64,23 @@
 
 namespace Kit {
 
-    /**
-     * @brief Recommended base class for composite widgets (panels): a visible container that stacks vertically by default, with an optional skeleton background
-     *
-     * @details
-     * Inherits from Kit::VBoxLayout, so:
-     *   - Children are laid out by the layout (just add them with AddChild / AddWidget);
-     *   - SetDirection(FlexDirection::Row) switches to horizontal at any time;
-     *   - Top-level auto-fill and clipChildrenRect clipping of children -- consistent with other layout containers.
-     *
-     * What this class adds is the skeleton appearance (background color / corner radius / border), expressed through value interfaces,
-     * with drawing done inside the library -- users never need to know FrameCollector exists.
-     */
+    /// @brief Recommended base class for composite widgets (panels): a visible container that stacks vertically by default, with an optional skeleton background
+    /// Inherits Kit::VBoxLayout: children are laid out by the layout (AddChild / AddWidget);
+    /// SetDirection(FlexDirection::Row) switches to horizontal at any time.
+    /// Adds the skeleton appearance (background color / corner radius / border) via value interfaces;
     class Panel : public VBoxLayout {
     public:
         /// @brief Default vertical panel (equivalent to the VBoxLayout arrangement direction)
         Panel() = default;
 
-        /**
-         * @brief Panel with the specified main-axis direction
-         * @param direction FlexDirection::Column (vertical, same as default) or Row (horizontal)
-         * @note To change it later, use the inherited SetDirection(); no need to rebuild the panel.
-         */
+        /// @brief Panel with the specified main-axis direction
+        /// @param direction FlexDirection::Column (vertical, same as default) or Row (horizontal)
+        /// Use inherited SetDirection() to change it later; no need to rebuild the panel.
         explicit Panel(FlexDirection direction) { SetDirection(direction); }
 
-        // -------------------------------------------------------------------
-        //  Skeleton appearance (value interface -- exposes no drawing / primitive types)
-        // -------------------------------------------------------------------
-        //  These setters all call markStyled(): the semantics are "the user manually set a style".
-        //  Currently Panel does not receive theme injection (ApplyTheme is an empty implementation), so this step has no
-        //  visible effect; but it is the correct marking -- if Panel later gets theme defaults,
-        //  the pattern of "configure the style first, then hand it over" will automatically not be wiped, with no need to revisit.
-        // -------------------------------------------------------------------
+        // Skeleton appearance setters (value interface, no drawing/primitive types exposed).
+        // Each setter calls markStyled() to record that the user manually set a style; call before handing the panel over.
+        // ApplyTheme is currently empty, so this marking has no visible effect yet.
 
         /// @brief Sets the panel background color (default fully transparent = no background painted)
         /// @param c Fill color; when alpha is 0 no primitive is produced
@@ -104,24 +89,18 @@ namespace Kit {
         /// @brief Current background color
         const Color4f& backgroundColor() const { return background_; }
 
-        /**
-         * @brief Sets the corner radius of the four corners (pixels)
-         * @param radius Radius; pass 0 or a negative value for square corners
-         * @note Automatically clamped to no more than half the short side (consistent with the library-wide corner rule; no need to compute it yourself).
-         * @note The corner radius applies to both the background and the border.
-         */
+        /// @brief Sets the corner radius of the four corners (pixels)
+        /// @param radius Radius; pass 0 or a negative value for square corners
+        /// Clamped to no more than half the short side; applies to both background and border.
         void SetRadius(float radius);
 
         /// @brief Current corner radius (0 = square corners)
         float radius() const { return radius_; }
 
-        /**
-         * @brief Sets the border in one call: line width + color
-         * @param width Line width (pixels); <= 0 means no border
-         * @param color Border color; also not painted when alpha is 0
-         * @note The border is painted on the inside of the panel rectangle (the background shrinks accordingly), so it never exceeds its own
-         *       geometry and never affects child positions -- consistent with the border semantics of BoxStyle.
-         */
+        /// @brief Sets the border in one call: line width + color
+        /// @param width Line width (pixels); <= 0 means no border
+        /// @param color Border color; also not painted when alpha is 0
+        /// @note Painted inside the panel rectangle (background shrinks accordingly); never affects child positions.
         void SetBorder(float width, const Color4f& color);
 
         /// @brief Sets only the border line width (<= 0 = remove the border)
@@ -136,41 +115,17 @@ namespace Kit {
         /// @brief Current border color
         const Color4f& borderColor() const { return borderColor_; }
 
-        // -------------------------------------------------------------------
-        //  Layout: dispatched by the current main-axis direction (the only substantive difference between Panel and VBoxLayout)
-        // -------------------------------------------------------------------
-        /**
-         * @brief Dispatches to linear stacking by direction(): Column -> vertical, Row -> horizontal
-         *
-         * @details
-         * Why override: VBoxLayout::DoLayout() hardcodes layoutLinear(true)
-         * -- correct for VBoxLayout (it is a vertical container), but Panel advertises
-         * "can be switched to horizontal"; copying that would make it fake: the direction field changes but the layout does not.
-         *
-         * This also explains an easily misunderstood point: LayoutBase::SetDirection on
-         * VBoxLayout / HBoxLayout is only self-description ("I am a vertical/horizontal container")
-         * and does not drive layout -- the direction of those two classes is a fact fixed at construction. Panel is
-         * the first layout class to use direction as a switch, so it must dispatch itself.
-         *
-         * @note The implementation calls layoutLinear(vertical), which carries RestorePref +
-         *       measureWidthDependentHeights and follows the same algorithm as VBoxLayout / HBoxLayout -- so behavior is identical; there is no "Panel lays out differently from the others".
-         */
+        // Layout: dispatched by the current main-axis direction (the only substantive difference between Panel and VBoxLayout)
+        /// @brief Dispatches to linear stacking by direction(): Column -> vertical, Row -> horizontal.
+        /// Calls layoutLinear(vertical), which carries RestorePref + measureWidthDependentHeights;
+        /// behavior matches VBoxLayout/HBoxLayout.
         void DoLayout() override;
 
-        // -------------------------------------------------------------------
-        //  Paint: draws only "what it looks like itself"; children are painted recursively by Window (consistent with all layout containers)
-        // -------------------------------------------------------------------
-        /**
-         * @brief Describes the panel skeleton (border + background) into this frame
-         * @param fc In-frame collector
-         *
-         * @details
-         * The drawing follows the library-wide two rounded rectangles of "border underneath + background inset" (the same
-         * strategy as BoxWidget::paintBox), so the line width is a true inner line.
-         *
-         * @note The container's own description happens before its children (container below, children above),
-         *       so the background is always beneath the children; no extra layering is needed.
-         */
+        // Paint: draws only the panel's own appearance;
+        // children are painted recursively by Window, as with all layout containers.
+        /// @brief Describes the panel skeleton (border + background) into this frame
+        /// @param fc In-frame collector
+        /// Must be called before children are painted so the background stays beneath them.
         void Paint(FrameCollector& fc) const override;
 
     private:

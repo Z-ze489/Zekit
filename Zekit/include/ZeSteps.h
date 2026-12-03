@@ -1,39 +1,7 @@
-/**
- * @file ZeSteps.h
- * @brief Steps: `①──②──③` a progress flow indicator
- *
- * @details
- * `Steps : ItemStripBase` -- item model, hover / click / keyboard navigation,
- * "paint and hit test share one geometry" are all inherited from the base class. This class only adds the four things specific to a steps bar:
- *
- *  1. Circle: one circle per step, with the index inside; completed steps paint a check mark (`✓`);
- *  2. Connector line: a horizontal line between steps, completed segments use the primary color, incomplete segments use the separator color
- *     -- so "how far along" is visible at a glance, without looking only at the highlighted circle;
- *  3. State: `completed (index < current)` / `in progress (== current)` / `pending (> current)`;
- *  4. Equal width: each step occupies the same width (`available width / step count`), so connector lengths are uniform and the whole is aligned
- *     -- unlike breadcrumbs / pagination which size by content width, this is an inherent layout requirement of the steps bar.
- *
- * @par Usage
- * @code
- * Kit::Steps steps;
- * steps.AddStep("Fill in info");
- * steps.AddStep("Confirm order");
- * steps.AddStep("Complete payment");
- * steps.SetCurrentStep(1);                       // step 2 in progress
- * steps.SetOnStepChanged([](Kit::Widget& self, int i) {
- *     std::printf("switched to step %d\n", i);    // 0-based
- * });
- * win.AddWidget(steps);
- * @endcode
- *
- * @note "User clicks / arrow keys switch steps" and "programmatic `SetCurrentStep`" are two paths:
- *       only the former triggers the callback -- same rule as `TabView` / `ComboBox` / `Pagination`.
- * @note Clicking a completed step is allowed (going back is a common need); to forbid going back, ignore it
- *       yourself in the callback -- the library does not decide flow policy for the business.
- *
- * @see ZeItemStripBase.h  common base class in the library (geometry / state / input)
- * @see ZePagination.h     another "row of discrete items" widget in the same family
- */
+/// @file ZeSteps.h
+/// @brief Steps: `①──②──③` a progress flow indicator
+/// @details Inherits item model, hover/click/keyboard navigation and shared paint/hit-test geometry from ItemStripBase;
+/// adds circles with index or check mark, connector lines, completed/in-progress/pending state, and equal-width layout.
 
 #pragma once
 #include "../ZeItemStripBase.h"
@@ -44,20 +12,14 @@
 
 namespace Kit {
 
-    /**
-     * @brief Steps bar
-     *
-     * @details
-     * Theme uses the `itemStrip` section: `itemActiveColor` is the "completed / in-progress circle fill",
-     * `itemActive` controls the current step text, `item` controls the remaining text, `separatorColor` controls the incomplete connector lines.
-     */
+    /// @brief Steps bar
+    /// Theme uses the `itemStrip` section: `itemActiveColor` fills completed/in-progress circles, `itemActive` styles current step text,
+    /// `item` styles remaining text, `separatorColor` styles incomplete connector lines.
     class Steps : public ItemStripBase {
     public:
         Steps();
 
-        // -------------------------------------------------------------------
-        //  Steps (data)
-        // -------------------------------------------------------------------
+        // Steps (data)
 
         /// @brief Appends a step
         /// @param title Name of this step
@@ -75,11 +37,10 @@ namespace Kit {
         /// @brief Step count
         std::size_t stepCount() const { return itemCount(); }
 
-        // -------------------------------------------------------------------
-        //  Current step (still 0-based externally -- a steps bar is naturally 0-based, unlike pagination which has a "page number")
-        // -------------------------------------------------------------------
+        // Current step, 0-based externally (a steps bar is naturally 0-based, unlike pagination's page number).
 
-        /// @brief Sets the current step programmatically (does not trigger the callback; out of range is silently ignored)
+        /// @brief Sets the current step programmatically;
+        /// does not trigger the callback, out-of-range values are silently ignored.
         void SetCurrentStep(int index) { SetCurrentIndex(index);  RequestWindowRedraw();}
         /// @brief Current step index (-1 when there are no steps)
         int currentStep() const { return currentIndex(); }
@@ -89,9 +50,7 @@ namespace Kit {
             return index >= 0 && index < currentIndex();
         }
 
-        // -------------------------------------------------------------------
-        //  Appearance
-        // -------------------------------------------------------------------
+        // Appearance
 
         /// @brief Circle diameter (pixels; 0 = follow theme `itemStrip.itemHeight`)
         void SetCircleSize(float diameter);
@@ -103,9 +62,7 @@ namespace Kit {
         /// @brief Current spacing
         float titleGap() const { return titleGap_; }
 
-        // -------------------------------------------------------------------
-        //  Callbacks (triggered only on the user path)
-        // -------------------------------------------------------------------
+        // Callbacks (triggered only on the user path)
 
         /// @brief Sets the "user switched step" callback (with sender + new step index)
         void SetOnStepChanged(SelfAction1<int> cb) { onStepChanged_ = std::move(cb); }
@@ -113,14 +70,13 @@ namespace Kit {
         void SetOnStepChanged(SelfAction cb) { onStepChangedSelf_ = std::move(cb); }
 
     protected:
-        // -------------------------------------------------------------------
-        //  Base class hooks
-        // -------------------------------------------------------------------
+        // Base class hooks
 
-        /// @brief Equal width: each step occupies `available width / step count` (with a lower bound, so it never squeezes to 0 when too narrow)
+        /// @brief Equal width: each step occupies `available width / step count`, with a lower bound so it never squeezes to 0 when too narrow
         float measureStripItem(int index) const override;
 
-        /// @brief Connector line width (= circle radius; the line is drawn through the circle center, and the circle covers both ends)
+        /// @brief Connector line width (= circle radius;
+        /// the line is drawn through the circle center, and the circle covers both ends)
         float separatorWidth() const override;
         /// @brief Paints the connector lines (completed segments primary color / incomplete segments separator color)
         void paintStripSeparator(FrameCollector& fc, const ItemRect& r) const override;

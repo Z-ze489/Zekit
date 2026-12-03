@@ -1,45 +1,6 @@
-/**
- * @file ZeTimePicker.h
- * @brief Time picker: handles only the time within a single day (hour / minute / second), with a popup panel
- *
- * @details
- * `TimePicker : TextWidget` -- when collapsed it looks like an input box (one line of time text + arrow on the right),
- * when expanded it pops up a column-style popup panel below (one column each for hour / minute / second, optionally an AM/PM column),
- * clicking a number in a column commits that field.
- *
- * @par Division of labor with `DateTimePicker`
- * That one handles "year-month-day + hour-minute" (calendar popup panel), this class handles only "hour-minute-second" (column-style popup panel) --
- * everything the two share is below, not written twice:
- *  - value type and formatting -- `FormatTime` / `NowLocal` in `ZeDateTime.h`;
- *  - the three-half overlay convention -- `paintsOnTop()` / `HitTest()` / `ResetClip()`
- *    (same path as `ComboBox` / time popup panel, see each header's notes);
- *  - drawing primitives -- `ZeDrawUtil.h`.
- *
- * @par Interaction
- * | Operation | Behavior |
- * |---|---|
- * | Left click on the face | Expand <-> collapse |
- * | Left click on a number in a column | Commits that field (takes effect immediately) |
- * | Wheel while expanded | Scrolls within the column under the pointer |
- * | `Up` / `Down` while expanded | Value of the current column +/-1 |
- * | `Left` / `Right` while expanded | Switches the current column |
- * | `Esc` / `Enter` while expanded | Collapse |
- * | Loses focus | Collapse |
- *
- * @code
- * Kit::TimePicker tp;
- * tp.SetWithSeconds(true);
- * tp.SetUse24Hour(false);
- * tp.SetTime(9, 30, 0);
- * tp.SetOnTimeChanged([](Kit::Widget& self) {
- *     auto& t = Kit::As<Kit::TimePicker>(self);
- *     std::printf("%02d:%02d\n", t.hour(), t.minute());
- * });
- * @endcode
- *
- * @see ZeDateTimePicker.h date + time picker (calendar popup panel)
- * @see ZeTheme.h `TimePickerStyle`
- */
+/// @file ZeTimePicker.h
+/// @brief Time picker for a single day (hour/minute/second) with a column-style popup panel.
+/// Collapsed it shows one line of time text; clicking a column number commits that field immediately.
 
 #pragma once
 #include "ZeTextWidget.h"
@@ -55,15 +16,13 @@ namespace Kit {
 
     class OverlayWindow;   /// < native popup panel carrier (shared per layer, see ZeOverlayWindow.h)
 
-    /**
-     * @brief Time picker (time only)
-     */
+    /// @brief Time picker (time only)
     class TimePicker : public PopupHostWidget {
     public:
-        // Which Theme section `Kit::style<TimePicker>` patches. Declared by the widget
-        // itself: a type must never be handed a section it does not read.
+        // Theme section patched by `Kit::style<TimePicker>`;
+        // declared by the widget so a type is never given a section it does not read.
         static TimePickerStyle& StyleSlot(Theme& t) { return t.timePicker; }
-        /// @brief Destructor (defined in .cpp -- `unique_ptr<OverlayWindow>` needs the complete type)
+        /// @brief Destructor; defined in .cpp because unique_ptr<OverlayWindow> needs the complete type.
         ~TimePicker() override;
 
         /// @brief Value semantics: moves with AddWidget (explicit destructor suppresses implicit move, must be restored)
@@ -72,9 +31,7 @@ namespace Kit {
         /// @brief Constructs (default 0:00, 24-hour clock, no seconds)
         TimePicker();
 
-        // -------------------------------------------------------------------
-        //  Values (data, not style -- changing theme does not reset)
-        // -------------------------------------------------------------------
+        // Values (data, not style; changing theme does not reset)
 
         /// @brief Sets the time directly (out-of-range values are clamped to the legal range), does not trigger callbacks
         void SetTime(int hour, int minute, int second = 0);
@@ -103,9 +60,7 @@ namespace Kit {
         void SetSecondStep(int step);
         int secondStep() const { return secondStep_; }
 
-        // -------------------------------------------------------------------
-        //  Expanded state
-        // -------------------------------------------------------------------
+        // Expanded state
 
         bool isOpen() const { return open_; }
         void Open();
@@ -113,10 +68,8 @@ namespace Kit {
         void Toggle();
         bool SetOpen(bool open);
 
-        // -------------------------------------------------------------------
-        //  Callbacks (triggered only on the user path)
-        // -------------------------------------------------------------------
-        //  Consistent with the whole library: programmatic `SetTime` does not trigger -- callback semantics are "the user changed it".
+        // Callbacks (triggered only on the user path)
+        // Programmatic `SetTime` does not trigger; callback semantics are "the user changed it".
 
         /// @brief "Time changed" callback (carries only the sender; read values via `hour()/minute()/second()`)
         void SetOnTimeChanged(SelfAction handler);
@@ -124,9 +77,7 @@ namespace Kit {
         /// @brief "Time changed" callback (carries a payload of "seconds since midnight")
         void SetOnTimeChanged(SelfAction1<int> handler);
 
-        // -------------------------------------------------------------------
-        //  Appearance
-        // -------------------------------------------------------------------
+        // Appearance
 
         /// @brief Maximum rows shown per column (overflow scrolls via wheel); <= 0 = unlimited
         void SetMaxVisibleItems(int n);
@@ -138,25 +89,19 @@ namespace Kit {
         /// @brief Color of the right arrow
         void SetArrowColor(const Color4f& c);
 
-        // -------------------------------------------------------------------
-        //  Measurement protocol
-        // -------------------------------------------------------------------
+        // Measurement protocol
         float hintWidth() const override;
         float hintHeight() const override;
 
-        // -------------------------------------------------------------------
-        //  Overlay (library-level convention)
-        // -------------------------------------------------------------------
+        // Overlay (library-level convention)
         bool paintsOnTop() const override;
         bool HitTest(float x, float y) const override;
 
-        // -------------------------------------------------------------------
-        //  Theme
-        // -------------------------------------------------------------------
+        // Theme
         void ApplyTheme(const Theme& t) override;
 
         // -------------------------------------------------------------------
-        //  Interaction events
+        // Interaction events
         // -------------------------------------------------------------------
         bool OnMousePress(MouseEvent& e) override;
         bool OnMouseRelease(MouseEvent& e) override;
@@ -179,7 +124,7 @@ namespace Kit {
         /// @brief One column in the popup panel
         enum class Col { Hour = 0, Minute = 1, Second = 2, Meridiem = 3 };
 
-        /// @brief Popup panel geometry (shared by painting and hit test -- avoids "looks like row 3, clicks row 2")
+        /// @brief Popup panel geometry shared by painting and hit test, so both use the same layout.
         struct PopupGeom {
             float x = 0, y = 0, w = 0, h = 0;
             float innerX = 0, innerY = 0;
@@ -217,18 +162,16 @@ namespace Kit {
         /// @brief Current column (for keyboard operation)
         Col activeCol() const { return activeCol_; }
 
-        // -------------------------------------------------------------------
-        //  Native popup panel carrier (OverlayWindow path; always empty on fallback platforms)
-        // -------------------------------------------------------------------
+        // Native popup panel carrier (OverlayWindow path; always empty on fallback platforms)
 
-        /// @brief The popup panel "logically exists and the anchor is visible" (criterion shared by the carrier / host paths)
+        /// @brief True when the popup logically exists and the anchor is visible; shared by carrier and host paths.
         bool popupActive() const;
         /// @brief Popup panel rectangle (base class uses it to place the carrier; returns false = should not pop right now)
         bool popupRect(float& x, float& y, float& w, float& h) const override;
         /// @brief Should collapse (taken over by the same layer / clicked elsewhere on the host)
         void dismissPopup() override;
 
-        /// @brief Paints only the popup panel (when `localPopup=true` the origin is the popup panel's top-left corner)
+        /// @brief Paints only the popup panel; when `localPopup=true` the origin is the popup panel's top-left corner.
         void paintPopupInto(FrameCollector& fc, bool localPopup) const override;
 
         /// @brief Mouse in the carrier (coordinates are already in host space)
@@ -239,11 +182,11 @@ namespace Kit {
         void onPopupLeave() override;
 
         /// @brief Clamps the scroll of column @p col (visible column index, 0 = first column) back to the legal range.
-        ///        The whole library uses "column index" as the subscript of scroll_ -- do not index with Col enum values,
-        ///        in 12-hour clock without a seconds column (columns = hour/minute/AM-PM) the two are misaligned.
+        /// Index scroll_ by visible column index, not by Col enum values;
+        /// in 12-hour clock without a seconds column they are misaligned.
         void clampScroll(int col);
-        /// @brief Fills the visible column list (in display order) according to the current withSeconds_ / use24Hour_,
-        ///        returns the column count. Every place that "iterates columns" must go through it -- column index = array subscript.
+        /// @brief Fills the visible column list (in display order) according to withSeconds_ / use24Hour_ and returns the column count.
+        /// @return Column index equals array subscript; every place that iterates columns must go through it.
         int  fillCols(Col cols[4]) const;
         void requestRepaint();
         void notifyTimeChanged();
@@ -259,7 +202,7 @@ namespace Kit {
         int  secondStep_ = 1;
 
         // ---- Popup panel state ----
-        //  NOTE: `open_` and the carrier `popupOverlay_` have moved up to PopupHostWidget
+        // open_ and popupOverlay_ are owned by PopupHostWidget; do not access them here.
         int  scroll_[4] = { 0, 0, 0, 0 };   /// < first visible row of each column
         int  hoverCol_ = -1;
         int  hoverRow_ = -1;

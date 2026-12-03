@@ -66,32 +66,24 @@
 
 namespace Kit {
 
-    /**
-     * @brief Collapse panel (accordion)
-     *
-     * @details
-     * Theme section `collapse`: `panel` controls the overall frame, `head` / `headActive` /
-     * `headDisabled` control the three-state text of the header bar, `headColor` / `headHoverColor` /
-     * `headActiveColor` control the three-state background of the header bar, `indicatorColor` controls the expand arrow.
-     */
+    /// @brief Collapse panel (accordion)
+    /// Theme section `collapse`: `panel` sets the frame; `head`/`headActive`/`headDisabled` set header text states;
+    /// `headColor`/`headHoverColor`/`headActiveColor` set header background states; `indicatorColor` sets the arrow.
     class Collapse : public Panel {
     public:
-        // Which Theme section `Kit::style<Collapse>` patches. Declared by the widget
-        // itself: a type must never be handed a section it does not read.
+        // Theme section patched by Kit::style<Collapse>;
+        // declared by the widget so a type is never given a section it does not read.
         static CollapseStyle& StyleSlot(Theme& t) { return t.collapse; }
         Collapse();
 
         // -------------------------------------------------------------------
-        //  Items (data)
+        // Items (data)
         // -------------------------------------------------------------------
 
-        /**
-         * @brief Appends a collapse item
-         * @param title Header text
-         * @return Address of the content area container (stable; call `AddChild` on it to add content)
-         * @note The returned `Panel*` points to the entity in the tree (the heap object pointed to by `unique_ptr`),
-         *       and does not become invalid when this widget is moved.
-         */
+        /// @brief Appends a collapse item
+        /// @param title Header text
+        /// @return Address of the content area container; call `AddChild` on it to add content
+        /// @note The returned `Panel*` points to the tree entity and stays valid when this widget is moved.
         Panel* AddItem(std::string title);
 
         /// @brief Number of items
@@ -108,9 +100,7 @@ namespace Kit {
         /// @brief Removes all items (content areas are destroyed as well)
         void ClearItems();
 
-        // -------------------------------------------------------------------
-        //  Expanded state
-        // -------------------------------------------------------------------
+        // Expanded state
 
         /// @brief Sets whether an item is expanded from code (does not trigger the callback; silently ignored if out of range)
         void SetItemExpanded(int index, bool expanded);
@@ -118,7 +108,7 @@ namespace Kit {
         /// @brief Whether an item is expanded (returns false if out of range)
         bool isItemExpanded(int index) const;
 
-        /// @brief Toggles the expanded state of an item (program path: does not trigger the callback)
+        /// @brief Toggles the expanded state of an item; does not trigger the callback.
         void ToggleItem(int index) { SetItemExpanded(index, !isItemExpanded(index)); }
 
         /// @brief List of indices of currently expanded items (ascending by index)
@@ -129,18 +119,14 @@ namespace Kit {
         /// @brief Whether an item is interactive (returns false if out of range)
         bool isItemEnabled(int index) const;
 
-        // -------------------------------------------------------------------
-        //  Accordion mode
-        // -------------------------------------------------------------------
+        // Accordion mode: only one item may be expanded at a time.
 
         /// @brief Accordion mode: only one item may be expanded at a time (expanding one collapses the others)
         void SetAccordion(bool on);
         /// @brief Whether accordion mode is currently on
         bool isAccordion() const { return accordion_; }
 
-        // -------------------------------------------------------------------
-        //  Appearance
-        // -------------------------------------------------------------------
+        // Appearance
 
         /// @brief Header bar height (pixels; 0 = follow theme `collapse.headHeight`)
         void SetHeadHeight(float h);
@@ -150,9 +136,7 @@ namespace Kit {
         /// @brief Size and line width of the expand arrow
         void SetIndicator(float size, float thickness);
 
-        // -------------------------------------------------------------------
-        //  Callbacks (triggered only on the user path)
-        // -------------------------------------------------------------------
+        // Callbacks (triggered only on the user path)
 
         /// @brief Sets the "user expanded / collapsed an item" callback (with sender + index + new state)
         void SetOnItemToggled(SelfAction2<int, bool> cb) { onToggled_ = std::move(cb); }
@@ -161,21 +145,14 @@ namespace Kit {
         /// @brief Sets the "user expanded / collapsed an item" callback (sender only)
         void SetOnItemToggled(SelfAction cb) { onToggledSelf_ = std::move(cb); }
 
-        // -------------------------------------------------------------------
-        //  Measurement protocol
-        // -------------------------------------------------------------------
+        // Measurement protocol
         float hintWidth() const override;
         float hintHeight() const override;
 
-        // -------------------------------------------------------------------
-        //  Theme
-        // -------------------------------------------------------------------
         // @brief Re-injects from theme section `collapse` (panel box + three header states + arrow)
         void ApplyTheme(const Theme& t) override;
 
-        // -------------------------------------------------------------------
-        //  Layout / paint / events
-        // -------------------------------------------------------------------
+        // Layout / paint / events
 
         /// @brief Hand-written layout: walks down item by item "header bar -> content area" (see class comment)
         void DoLayout() override;
@@ -226,16 +203,14 @@ namespace Kit {
         void requestRepaint();
 
         /// @brief Returns the content area height by index (0 when collapsed)
-        /// @note Reads the measured result of the previous layout pass (`contentHeights_`).
-        ///       Why not have `headRect` measure it again: paint and hit test must use the same geometry
-        ///       (same discipline as `ComboBox::computePopup`) -- computing it separately will eventually misalign.
+        /// @note Reads the measured result of the previous layout pass (`contentHeights_`);
+        /// paint and hit test must use the same geometry.
         float contentHeight(int index) const;
 
         // ---- Data ----
         std::vector<Item> items_;
         /// @brief Measured height of each content area (written by `DoLayout`, read by `headRect` / `Paint` / `hintHeight`)
-        /// @note Storing it is deliberate: geometry must have a single source, otherwise header bar position (hit test)
-        ///       and content area position (layout) are computed separately and misalign.
+        /// @note Single source of geometry; computing header bar and content area positions separately causes misalignment.
         std::vector<float> contentHeights_;
         int hover_ = -1;         /// < Index of the hovered header bar
         int pressed_ = -1;       /// < Index of the pressed header bar

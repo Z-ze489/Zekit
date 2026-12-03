@@ -1,55 +1,7 @@
-/**
- * @file ZeSplitter.h
- * @brief Kit::Splitter -- two panels plus a draggable splitter bar in between
- *
- * @details
- * Inherits `Kit::Panel`: arrangement, padding, gap and background all come for free. This class only does two
- * more things -- fixes the size relationship between the two panels, and turns the gap between them into a draggable splitter bar.
- *
- * @par How it reuses what exists (no new mechanism added)
- *  - Arrangement: the two children go to `LayoutBase::layoutLinear`, and the container's `gap` reserves
- *    the splitter bar's position -- so the splitter bar "naturally has a place in the layout" and no coordinates need to be computed;
- *  - Dragging: after `Window::dispatchMousePress` hits, subsequent Move / Release are
- *    always routed back to the pressed widget (pointer capture), so this class only has to handle "whether the press point is on
- *    the splitter bar" and does not need `SetCapture`;
- *  - Sizing: the first panel has a fixed main-axis size (`pref`, changed by dragging), the second has `flexGrow = 1`
- *    and takes the rest -- so "drag the left bigger, the right shrinks naturally" is computed by the layout itself, with no manual sync.
- *
- * @par Usage
- * @code
- * Kit::Splitter sp;                       // default left-right split
- * auto& left  = sp.SetFirst(Kit::Panel());
- * auto& right = sp.SetSecond(Kit::Panel());
- * sp.SetFirstSize(220.0f);                // left column 220px (defaults to 40% of the container main axis)
- * sp.SetMinFirst(120.0f);                 // left column minimum 120px (clamped while dragging)
- * win.AddWidget(sp);
- * @endcode
- *
- * @par How the splitter bar is painted (redone 2026-11-10)
- * The `gap` slot has no child widget covering it, so a mouse press hits the Splitter itself (not a child
- * panel) -- this class catches the drag on that basis.
- *
- * Painting has two states, and is not "fill the whole bar with color":
- * - Normal: a 1px thin line centered (`splitter.handleColor`). It reads as a divider line,
- *   the same weight as a card border, so it does not stand out in any UI;
- * - Hover / drag: becomes a capsule grip `handleThickness` (default 3px) thick,
- *   using `splitter.handleActiveColor` (primary color), inset `handleInset` (default 8px) at both ends --
- *   "a short grabable segment" looks more draggable than "a pillar from end to end".
- *
- * Previously the whole gap was filled with the normal color, which in a 6~8px gap is a highly saturated vertical bar,
- * and every divider in the UI was a colored bar -- it looked like a missing layer, and readers first took it for "misaligned blocks".
- *
- * @note The feel is unchanged: the hit area is still the `handleWidth` gap (default 6px), only painted thinner.
- *
- * @note Any number of panels (2 and up): `AddPane` appends, and every gap between two neighbours becomes
- *       its own draggable bar. `SetFirst` / `SetSecond` are just `AddPane` pinned to slot 0 / 1, so the
- *       two-panel usage below still reads the same.
- * @note `Panel` does not receive theme injection (`Panel::ApplyTheme` is empty), so this class only takes
- *       the two colors from the `splitter` section and does not touch the base class.
- *
- * @see ZePanel.h   base class (source of arrangement / background / padding)
- * @see ZeSlider.h  another implementation of the "user drags" interaction line (continuous update + pointer capture)
- */
+/// @file ZeSplitter.h
+/// @brief Kit::Splitter -- two panels plus a draggable splitter bar in between
+/// @details Inherits Kit::Panel;
+/// fixes the size relationship between the two panels and turns the gap between them into a draggable splitter bar.
 
 #pragma once
 #include "ZePanel.h"
@@ -61,30 +13,20 @@
 
 namespace Kit {
 
-    /**
-     * @brief Split panel: two panels plus a draggable splitter bar
-     */
+    /// @brief Split panel: two panels plus a draggable splitter bar
     class Splitter : public Panel {
     public:
-        // Which Theme section `Kit::style<Splitter>` patches. Declared by the widget
-        // itself: a type must never be handed a section it does not read.
+        // Theme section patched by `Kit::style<Splitter>`; declared here so a type is never given a section it does not read.
         static SplitterStyle& StyleSlot(Theme& t) { return t.splitter; }
-        /**
-         * @brief Constructs the split panel
-         * @param horizontal true = left-right split (splitter bar vertical, first panel on the left);
-         *                   false = top-bottom split (splitter bar horizontal, first panel on top)
-         */
+        /// @brief Constructs the split panel
+        /// @param horizontal true = left-right split (bar vertical, first panel left);
+        /// false = top-bottom split (bar horizontal, first panel top)
         explicit Splitter(bool horizontal = true);
 
-        // -------------------------------------------------------------------
-        //  Children
-        // -------------------------------------------------------------------
-        /**
-         * @brief Sets the first panel (left / top)
-         * @param w widget value (an lvalue is moved internally -- same semantics as Panel::AddChild)
-         * @return reference to the copy in the tree (reference is stable)
-         * @note The first panel is the one with a fixed main-axis size; dragging changes its size.
-         */
+        // Children
+        /// @brief Sets the first panel (left / top).
+        /// @param w an lvalue is moved internally, same semantics as Panel::AddChild.
+        /// @return reference to the copy in the tree (reference is stable).
         template<class T>
         T& SetFirst(T&& w) { return setPaneAt(0, std::forward<T>(w)); }
 
@@ -105,9 +47,7 @@ namespace Kit {
         /// @brief Panel at index i (returns nullptr when out of range or the slot was never filled)
         Widget* pane(int i) const { return paneAt(i); }
 
-        // -------------------------------------------------------------------
-        //  Per-panel size (panels other than the last)
-        // -------------------------------------------------------------------
+        // Per-panel size (panels other than the last).
         // The last panel always takes the remainder, so it has no size of its own.
         // Panels keep a ratio rather than pixels, for the reason spelled out on firstRatio().
 
@@ -128,30 +68,21 @@ namespace Kit {
         /// @brief Index of the bar currently under the pointer or being dragged (-1 = none)
         int activeHandle() const { return dragging_ ? dragHandle_ : hoverHandle_; }
 
-        // -------------------------------------------------------------------
-        //  Size
-        // -------------------------------------------------------------------
+        // Size
 
         /// @brief Sets the first panel's main-axis size (pixels; clamped by the minimum size and the container size)
-        /// @note This pixel value is converted to a ratio on the spot and stored: afterwards, on window resize / maximize restore,
-        ///       the first panel is reallocated by the same ratio (see the note on `firstRatio()`).
+        /// @note The pixel value is converted to a ratio and stored;
+        /// on window resize / maximize restore the first panel is reallocated by that ratio.
         void SetFirstSize(float px);
         /// @brief The first panel's current main-axis size (pixels)
-        /// @note Stores the target value we last wrote to it (already clamped by the minimum size / container,
-        ///       and already including the first panel's own min/max clamping). In extreme cases layout may squeeze it further
-        ///       (the container really does not fit), and this value is still the "intended value" -- precisely because of that,
-        ///       the ratio can be restored exactly when the window is pulled back to its original size.
+        /// @note Returns the last value written, already clamped by the minimum size and the first panel's own min/max;
+        /// layout may squeeze it further.
+        /// This is the intended value, so the ratio can be restored exactly when the window returns to its original size.
         float firstSize() const { return paneSize(0); }
 
         /// @brief The first panel's share of the available main-axis length (0~1)
-        ///
-        /// @details The split panel stores a ratio, not pixels -- this is a pitfall we hit:
-        ///  when storing pixels, after the window switches from normal size to maximized (or back), the first panel keeps that pixel value,
-        ///  so the "ratio" drifts with the window size: a 6:4 dragged under maximized becomes 9:1 when restored to a small window.
-        ///  The user put it precisely: "the split size should be allocated according to the current window size".
-        ///
-        ///  So: dragging / `SetFirstSize` change the ratio; when the container main-axis length changes (resize / maximize /
-        ///  restore), pixels are recomputed from this ratio. `firstSize()` and it are always consistent with each other.
+        /// Dragging and SetFirstSize change the ratio;
+        /// on resize/maximize/restore pixels are recomputed from it, so firstSize() stays consistent.
         /// @note 0 = not yet determined (the next layout starts at 40%).
         float firstRatio() const { return paneRatio(0); }
 
@@ -165,9 +96,7 @@ namespace Kit {
         float minFirst() const { return minPane(0); }
         float minSecond() const { return minPane(1); }
 
-        // -------------------------------------------------------------------
-        //  Splitter bar appearance
-        // -------------------------------------------------------------------
+        // Splitter bar appearance.
 
         /// @brief Thickness reserved for the splitter bar (also the gap between the two panels; default 6)
         void SetHandleWidth(float px);
@@ -177,55 +106,51 @@ namespace Kit {
         void SetHandleColor(const Color4f& c);
         /// @brief Hover / dragging color of the splitter bar
         void SetHandleActiveColor(const Color4f& c);
-        /// @brief Corner radius of the splitter bar (pixels; applies only to the grip, not the normal thin line; 0 = square corners)
+        /// @brief Corner radius of the splitter bar in pixels; applies only to the grip, not the thin line;
+        /// 0 = square corners.
         void SetHandleRadius(float r);
 
-        /// @brief Thickness of the grip while hovering / dragging (pixels, default 3; pass 0 = change color only, no thickening)
-        /// @note The normal state is always a 1px thin line -- the splitter bar should not be a colored pillar.
+        /// @brief Thickness of the grip while hovering / dragging (pixels, default 3;
+        /// pass 0 = change color only, no thickening)
+        /// The normal state is always a 1px thin line.
         void SetHandleThickness(float px);
         float handleThickness() const { return handleThickness_; }
 
-        /// @brief Inset at both ends of the grip (pixels, default 8) -- makes it look like a "grip" rather than "a whole bar"
+        /// @brief Inset at both ends of the grip in pixels (default 8), making it look like a grip rather than a whole bar.
         void SetHandleInset(float px);
         float handleInset() const { return handleInset_; }
 
         /// @brief Whether a drag is in progress right now
         bool isDragging() const { return dragging_; }
 
-        // -------------------------------------------------------------------
-        //  Orientation
-        // -------------------------------------------------------------------
+        // Orientation
 
         /// @brief Switches the split orientation (true = left-right, false = top-bottom)
-        /// @note After switching, the first panel size keeps the value from the previous orientation; `Invalidate()` triggers relayout.
+        /// @note After switching, the first panel size keeps the value from the previous orientation;
+        /// call `Invalidate()` to relayout.
         void SetHorizontal(bool on);
         /// @brief Whether the split is currently left-right
         bool isHorizontal() const { return horizontal_; }
 
-        // -------------------------------------------------------------------
-        //  Interaction
-        // -------------------------------------------------------------------
+        // Interaction
         bool OnMousePress(MouseEvent& e) override;
         bool OnMouseMove(MouseEvent& e) override;
         bool OnMouseRelease(MouseEvent& e) override;
         void OnMouseLeave() override;
 
         /// @brief Shows the double arrow only over the splitter bar gap (with 2px tolerance)
-        /// @note Uses `Widget::cursorAt` (with coordinates) -- the static `SetCursor` cannot express
-        ///       "only when moved here". Left-right split gives `SizeWE`, top-bottom gives `SizeNS`;
-        ///       during a drag it is always the double arrow (the pointer may already have left that 10px).
+        /// @note Uses `Widget::cursorAt` (with coordinates); the static `SetCursor` cannot express "only when moved here".
+        /// Left-right split gives `SizeWE`, top-bottom gives `SizeNS`; during a drag it is always the double arrow.
         Cursor cursorAt(float x, float y) const override;
 
-        // -------------------------------------------------------------------
-        //  Layout / paint / theme
-        // -------------------------------------------------------------------
         // @brief First falls back on the first panel size (starts at 40% of the container main axis if never set), then runs Panel's linear arrangement
         void DoLayout() override;
 
         /// @brief Paints the background (base class) + the splitter bar
         void Paint(FrameCollector& fc) const override;
 
-        /// @brief Takes the two splitter colors + corner radius from the theme (Panel does not receive the theme, so the base class is not called)
+        /// @brief Takes the two splitter colors + corner radius from the theme;
+        /// the base class is not called since Panel does not receive the theme.
         void ApplyTheme(const Theme& t) override;
 
     protected:

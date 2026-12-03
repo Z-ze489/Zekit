@@ -1,36 +1,16 @@
-/**
- * @file ZeFlexStyle.h
- * @brief Flex layout style -- the rules for how a container arranges its child widgets
- *
- * @details
- * All layout containers (VBox / HBox / Grid / ScrollContent) share this file.
- *
- * Boundaries (important, earlier versions got this wrong):
- *  - This file holds only container properties -- it describes how the parent container arranges child widgets;
- *  - It does not hold child item properties -- alignSelf / flexGrow describe how this child widget wants to be arranged,
- *    they belong to Widget itself, not to the style module, and certainly not here;
- *  - It does not hold display / visibility / overflow -- those are the Widget's
- *    layout switches and render pipeline capabilities, not style fields.
- *
- * One-sentence criterion:
- *  "Does this field describe the container as a whole, or one particular child widget?"
- *   Whole -> goes into FlexStyle; single -> goes into Widget.
- *
- * @see ZeBoxStyle.h box style
- * @see ZeTextStyle.h text style
- */
+/// @file ZeFlexStyle.h
+/// @brief Flex layout style: rules for how a container arranges its child widgets.
+/// Holds only container properties;
+/// child item properties (alignSelf/flexGrow) and display/visibility/overflow belong to Widget.
 
 #pragma once
 
 namespace Kit {
 
-    // ===================================================================
-    //  Enums: pick one from a few fixed options
-    // ===================================================================
+    // Enums: pick one from a few fixed options
 
     /// @brief Main axis direction
-    /// @note One direction only. Reverse ordering is expressed by "changing the order in which child items are added" -- reverse flow semantics are convoluted
-    ///       and almost never used in UIs; the previously reserved Reverse value was never implemented and has been removed.
+    /// @note One direction only; reverse ordering is expressed by the order in which child items are added.
     enum class FlexDirection {
         Row,            /// < Horizontal: left to right
         Column          /// < Vertical: top to bottom
@@ -55,26 +35,11 @@ namespace Kit {
         Baseline    /// < Align by text baseline
     };
 
-    // ===================================================================
-    //  Main structure: container flex layout style
-    // ===================================================================
+    // Main structure: container flex layout style
 
-    /**
-     * @brief Flex layout style
-     *
-     * @details
-     * A layout container composes this structure to gain full one-dimensional flex layout capability.
-     * All fields are container-level -- all child items in the same container share the same set of rules;
-     * if an individual child item wants to override, use the child item properties on Widget (not in this file).
-     *
-     * Default construction = horizontal arrangement, start alignment, no spacing.
-     *
-     * @note About "wrapping" and "multi-line alignment": this structure deliberately has no such fields.
-     *       Wrapping is inherent behavior of a specific container (FlowLayout / ScrollView bidirectional), not
-     *       a tunable switch -- for single-line horizontal arrangement use HBoxLayout directly, no need to add a switch to the flow layout
-     *       (one thing has only one expression in the whole library). Alignment between multiple lines is not yet implemented;
-     *       add fields when there is a real need, do not leave fake fields that "do nothing when set".
-     */
+    /// @brief Flex layout style
+    /// Container-level rules shared by all child items; per-child overrides use Widget child properties.
+    /// Default construction is horizontal arrangement, start alignment, no spacing.
     struct FlexStyle {
         // ---- Main axis ----
         FlexDirection direction = FlexDirection::Row;

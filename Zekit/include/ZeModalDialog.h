@@ -1,36 +1,7 @@
 // Modal dialog: a real Win32 window, called like an ordinary widget.
-//
-// It is a genuine OS window (ChildKind::Owned: system title bar, close box, drag,
-// border), owned by the host, destroyed with it, absent from the taskbar, and
-// sharing the host's render context so the font atlas is not duplicated in VRAM.
-//
-// Three design points:
-//  1. Lifetime: Show() calls host.CreateChildWindow(...), so the object joins the
-//     host's managed table -- the same promise as win.AddWidget(btn). It survives
-//     the enclosing scope, so `Kit::ModalDialog::Show(win);` alone is complete
-//     usage. ModalDialog is a movable lightweight handle, not the immovable Window.
-//  2. Modality: opening calls host.SetEnabled(false) (Win32 EnableWindow(host,
-//     FALSE)), so the OS greys out the host and blocks its input while the owned
-//     dialog stays interactive. True modality without intercepting events.
-//  3. Scrim: a separate window cannot cover the host, so the scrim is a
-//     top-painted overlay widget on the host. It is purely visual; input blocking
-//     is item 2, so SetScrimEnabled(false) only skips the darkening.
-//
-// Sound: SoundProfile is semantic -- the library does not define which wav to
-// play. The default maps to the platform sound (Win32 MessageBeep); override it
-// with SetOnSoundRequest / SetOnSoundFile or disable it with SetSoundEnabled.
-//
-// Mobile has no native window, so Window degrades to an in-host stand-in and this
-// class needs no #if branches. Desktop never uses an overlay: an overlay must
-// intercept events itself and cannot get the title bar, drag or DWM shadow.
-//
-// Clicking the empty area cannot close the dialog -- with a disabled host those
-// events never arrive -- so that semantic is intentionally absent.
-//
-// Esc requests a close (OnRequestClose); Enter hits the default button
-// (SetDefaultButtonName). The dialog is centered on the host client area on open.
-//
-// See Docs/42 (modal dialog) and Zekit.h's ChildKind / CreateChildWindow.
+// Show() registers the dialog in the host's managed table, so it outlives the enclosing scope;
+// opening disables the host (true modality).
+// The scrim is a visual-only overlay on the host; input blocking comes from the disabled host.
 
 #pragma once
 #include "Zekit.h"            // Window (real window) / Panel (content root); no cycle: Zekit.h does not know this header
@@ -58,16 +29,10 @@ namespace Kit {
     };
 
     namespace detail {
-        // Shared state of a dialog (created by Show; referenced by the handle and
-        // by the window-close callback).
-        //
-        // The handle is a value that can be dropped, while the window is owned by
-        // the library; this shared_ptr connects the two -- Window::SetOnClosed
-        // finds the state through a weak_ptr and fires the user's onClosed. If the
-        // handle is gone the lock fails and nothing is sent.
-        //
-        // Restoring the host and unmounting the scrim do not depend on the handle
-        // still being alive.
+        // Shared state of a dialog (created by Show; referenced by the handle and by the window-close callback).
+        // Window::SetOnClosed finds it through a weak_ptr and fires onClosed;
+        // if the handle is gone the lock fails and nothing is sent.
+        // Restoring the host and unmounting the scrim do not depend on the handle still being alive.
         struct ModalState {
             Window* host = nullptr;        // Host window (not owned)
             Window* win  = nullptr;        // The dialog window itself (owned by host, not owned here)
@@ -99,11 +64,9 @@ namespace Kit {
         };
     } // namespace detail
 
-    // Modal dialog: a lightweight handle to a real window.
-    //
-    // This is not a Widget -- it wraps a Kit::Window. It is a movable value:
-    // Show() returns it by value, so it can be captured for configuration or
-    // discarded; the real object is owned by the host either way.
+    // Modal dialog: a lightweight handle to a real window, not a Widget; it wraps a Kit::Window.
+    // Show() returns it by value, so it can be captured for configuration or discarded;
+    // the host owns the real object either way.
     class ModalDialog {
     public:
         // Open options (value semantics; the defaults describe a regular dialog).
@@ -118,24 +81,12 @@ namespace Kit {
         };
 
         // ===================================================================
-        //  Creation
+        // Creation
         // ===================================================================
 
         // Recommended entry point: open a modal dialog on the host, return its handle.
-        //
-        // host must outlive the dialog (the dialog is owned by it). The return value
-        // may be ignored -- the object lives in the host's managed table and stays
-        // alive as long as the host does (the CreateChildWindow promise).
-        //
-        // Order: create the native window, set title and size, center it, disable the
-        // host, mount the scrim, play the cue. Any failure (platform without native
-        // windows) leaves a closed handle whose every call is a safe no-op.
-        //
-        // Why two overloads instead of `Options opt = Options()`: GCC rejects a
-        // default member initializer of a nested class used as a default argument
-        // before the end of its enclosing class. MSVC accepts it, so the entry point
-        // is split into "one argument = all defaults" and "two arguments = explicit",
-        // leaving call sites unchanged.
+        // host must outlive the dialog. The handle may be ignored; the dialog lives in the host's managed table.
+        // On failure (no native windows) returns a closed handle whose every call is a safe no-op.
         static ModalDialog Show(Window& host);
         static ModalDialog Show(Window& host, Options opt);
 
@@ -149,17 +100,14 @@ namespace Kit {
         ModalDialog(const ModalDialog&) = delete;
         ModalDialog& operator=(const ModalDialog&) = delete;
 
-        // Destructor does not close the dialog -- the library-owned window stays.
-        // Intentional: `Show(win);` must work, and closing here would make that
-        // one-liner flash and vanish.
+        // Destructor does not close the dialog; the library-owned window stays open.
+        // Intentional: `Show(win);` must work, and closing here would make that one-liner flash and vanish.
         ~ModalDialog() = default;
 
-        // ===================================================================
-        //  Content
-        // ===================================================================
+        // Content
 
         // Add content to the dialog (takes ownership; laid out in the inner Panel).
-        // Same shape as win.AddWidget(btn) -- that is what "call it like a widget" means.
+        // Same shape as win.AddWidget(btn).
         template<class T>
         T& AddWidget(T&& w) {
             return m_state->content->AddWidget(std::forward<T>(w));
@@ -168,9 +116,7 @@ namespace Kit {
         // Content root panel (padding and gap preset; SetPadding / SetGap still apply)
         Panel& content() const { return *m_state->content; }
 
-        // ===================================================================
-        //  Title / geometry
-        // ===================================================================
+        // Title / geometry
 
         void SetTitle(std::string title);
         const std::string& title() const;
@@ -188,17 +134,13 @@ namespace Kit {
         // Whether the border can be dragged to resize
         void SetResizable(bool on);
 
-        // ===================================================================
-        //  State / closing
-        // ===================================================================
+        // State / closing
 
         // Whether the dialog is still open (false when the handle is invalid)
         bool isOpen() const;
 
-        // Close the dialog (idempotent). Restores the host, unmounts the scrim and
-        // fires OnClosed.
-        // Closing is not destroying: the object stays in the host's managed table
-        // (reclaim it with Window::DestroyClosedChildWindows()).
+        // Close the dialog (idempotent). Restores the host, unmounts the scrim and fires OnClosed.
+        // Closing is not destroying: the object stays in the host's managed table (reclaim it with Window::DestroyClosedChildWindows()).
         void Close();
 
         // Confirm: fire OnAccepted then Close()
@@ -212,12 +154,9 @@ namespace Kit {
         // Whether the system close box is currently enabled
         bool isClosable() const;
 
-        // ===================================================================
-        //  Scrim (the darkening layer on the host)
-        // ===================================================================
+        // Scrim: the darkening layer on the host.
 
-        // Whether the scrim is painted (on by default)
-        // Visual only: modality comes from disabling the host, not from the scrim.
+        // Whether the scrim is painted (on by default). Visual only: modality comes from disabling the host, not from the scrim.
         void SetScrimEnabled(bool on);
         // Whether the scrim is currently painted
         bool scrimEnabled() const;
@@ -225,9 +164,7 @@ namespace Kit {
         // Scrim color (alpha 0 = follow the theme's modalDialog.scrimColor)
         void SetScrimColor(const Color4f& c);
 
-        // ===================================================================
-        //  Sound
-        // ===================================================================
+        // Sound
 
         // Whether a sound cue is wanted (on by default)
         void SetSoundEnabled(bool on);
@@ -242,15 +179,13 @@ namespace Kit {
         // Play the cue manually (Show() does it automatically; apps may call it later)
         void PlaySound();
 
-        // Replace the default cue with your own (return false = not handled, use default)
+        // Replace the default cue with your own; return false to fall back to the default.
         void SetOnSoundRequest(std::function<bool(SoundProfile)> cb);
 
         // Convenience: use an audio file as the cue (best effort per platform)
         void SetOnSoundFile(std::string path);
 
-        // ===================================================================
-        //  Buttons
-        // ===================================================================
+        // Buttons
 
         // Set the objectName of the default button (triggered by Enter); ignored if not found
         void SetDefaultButtonName(std::string name);
@@ -258,11 +193,9 @@ namespace Kit {
         // goes straight to the close-request hook)
         void SetCancelButtonName(std::string name);
 
-        // ===================================================================
-        //  Callbacks
-        // ===================================================================
+        // Callbacks
 
-        // After closing, for any reason (close box / Esc / Accept / programmatic Close)
+        // After closing for any reason (close box / Esc / Accept / programmatic Close).
         // Inside the callback isOpen() is already false and the host is restored.
         void SetOnClosed(SelfAction cb);
 
@@ -270,20 +203,11 @@ namespace Kit {
         void SetOnAccepted(SelfAction cb);
 
         // User requested a close (close box / Esc): asked before closing, you decide.
-        //
-        // cb returns true = allow the close, false = block it (window stays open).
-        // This is where "confirm before discarding unsaved changes" belongs.
-        //
-        // Do not call Close() from the callback to "allow" it -- that re-enters the
-        // same hook (recursion). Return true instead. To show a second confirmation
-        // dialog first, call Close() from that dialog's callback, where you are no
-        // longer on this stack.
-        // An empty callback allows every close.
+        // cb returns true = allow the close, false = block it (window stays open). Empty callback allows every close.
+        // Do not call Close() from the callback to allow it (re-enters this hook); return true instead.
         void SetOnRequestClose(std::function<bool(Widget&)> cb);
 
-        // ===================================================================
-        //  Low-level escape hatch
-        // ===================================================================
+        // Low-level escape hatch.
 
         // The underlying native window (nullptr when the handle is invalid)
         Window* nativeWindow() const;

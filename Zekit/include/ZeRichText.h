@@ -1,15 +1,7 @@
-// ZeRichText.h: rich text widget - inline multi-style text runs (bold / italic /
-// inline code / links / strikethrough / underline) inside one control.
-//
-// Why it derives Panel instead of TextWidget: (1) height that depends on width
-// only participates in measurement through LayoutBase (leaf widgets are skipped
-// by measureWidthDependentHeights, so a TextWidget-derived version would render
-// only its first line); (2) per-run fonts need fc.AddText, an internal primitive.
-// Size protocol: heightDependsOnWidth() == true, hintHeightFor(availWidth) does a
-// trial wrap, hintWidth()/hintHeight() answer the unwrapped natural size - the
-// same mechanism as FlowLayout, and all three are required.
-// Value semantics: declare no destructor/copy/assign/move, or AddChild's
-// make_unique<T>(std::move(x)) would fail to compile.
+// ZeRichText.h: rich text widget with inline multi-style runs (bold/italic/code/links/strikethrough/underline) in one control.
+// Derives Panel so width-dependent height is measured and per-run fonts can use fc.AddText;
+// implement heightDependsOnWidth, hintHeightFor, hintWidth, hintHeight.
+// Declare no destructor/copy/assign/move, or AddChild's make_unique<T>(std::move(x)) fails to compile.
 
 #pragma once
 #include "ZePanel.h"
@@ -23,17 +15,11 @@
 
 namespace Kit {
 
-    // ===================================================================
-    //  Inline style flags
-    // ===================================================================
+    // Inline style flags
 
     // Style bits for one run, freely combinable.
-    //  Bits rather than an enum because styles stack (bold code is both). The
-    //  bits are per-run overrides of font shape and decoration only; color is
-    //  decided by the widget (see ApplyTheme) so theming keeps one source of
-    //  truth. Written as constexpr unsigned constants rather than enum so
-    //  RichFlag::Bold | RichFlag::Italic hits the built-in bitwise OR: defining
-    //  operator| for built-in types is MSVC C2803.
+    // Per-run overrides of font shape and decoration only; color is set by the widget (see ApplyTheme).
+    // constexpr unsigned, not enum, so Bold | Italic uses built-in OR (MSVC C2803).
     namespace RichFlag {
         constexpr unsigned None      = 0u;        // No style (body text).
         constexpr unsigned Bold      = 1u << 0;   // Bold (weight raised to Bold).
@@ -48,39 +34,29 @@ namespace Kit {
     inline bool HasRichFlag(unsigned flags, unsigned bit) { return (flags & bit) != 0u; }
 
     // A span of inline text plus its style bits.
-    //  A run is the smallest layout unit: wrapping does not treat a run as
-    //  unbreakable (long paragraphs would have nowhere to break); breaks are
-    //  found inside a run per character/word - see RichText::buildLines.
+    // A run is the smallest layout unit; wrapping may break inside a run per character/word, see RichText::buildLines.
     struct RichRun {
         std::string text;              // Text (UTF-8).
         unsigned    flags = RichFlag::None;   // Style bits (RichFlag::* combination).
         std::string href;              // Link target (only meaningful with RichFlag::Link).
     };
 
-    // ===================================================================
-    //  Rich text widget
-    // ===================================================================
+    // Rich text widget.
 
     // Rich text widget: multi-run inline mixing + word wrap + link interaction.
-    //  Inheritance: Widget -> LayoutBase -> VBoxLayout -> Panel -> RichText.
-    //  No child widgets are used (DoLayout is not needed); all layout happens
-    //  inside Paint - LayoutBase is derived purely for the measurement protocol
-    //  identity plus the value-style background API.
+    // No child widgets;
+    // all layout happens inside Paint. LayoutBase is derived only for the measurement protocol and value-style background API.
     class RichText : public Panel {
     public:
         // Constructs an empty paragraph.
-        //  ApplyTheme(Themes::Light()) is called here, like Label: ApplyTheme
-        //  picks the theme section via virtuals, which resolve to the base
-        //  version during base construction, so the derived constructor must
-        //  make this call.
+        // ApplyTheme(Themes::Light()) is called here because virtuals resolve to the base version during base construction,
+        // so the derived constructor must make this call.
         RichText();
 
         // Constructs and inserts one body run (text, no style bits).
         explicit RichText(std::string text);
 
-        // -------------------------------------------------------------------
-        //  Content
-        // -------------------------------------------------------------------
+        // Content
 
         // Replaces all runs.
         void SetRuns(std::vector<RichRun> runs);
@@ -89,9 +65,8 @@ namespace Kit {
 
         // Appends a run (configuration-time use; returns self for chaining).
         RichText& AddRun(RichRun r);
-        // Appends a text run: AddText("code", RichFlag::Code). flags is a
-        // RichFlag::* combination (default body); href applies when flags
-        // contains RichFlag::Link.
+        // Appends a text run: AddText("code", RichFlag::Code). flags is a RichFlag::* combination (default body);
+        // href applies when flags contains RichFlag::Link.
         RichText& AddText(std::string text, unsigned flags = RichFlag::None, std::string href = std::string());
 
         // Clears all runs.
@@ -99,9 +74,7 @@ namespace Kit {
         // True when there is no text at all.
         bool empty() const;
 
-        // -------------------------------------------------------------------
-        //  Layout parameters
-        // -------------------------------------------------------------------
+        // Layout parameters.
 
         // Extra spacing between lines (pixels; default 0 = tight line height).
         void SetLineSpacing(float gap);
@@ -109,28 +82,23 @@ namespace Kit {
         float lineSpacing() const { return lineSpacing_; }
 
         // Horizontal alignment of the content area (default left - body text norm).
-        //  Only affects where whole lines sit in the content area, not run order.
+        // Only affects where whole lines sit in the content area, not run order.
         void SetHorizontalAlign(TextHAlign a);
         // Current horizontal alignment.
         TextHAlign horizontalAlign() const { return hAlign_; }
 
-        // -------------------------------------------------------------------
-        //  Style (value interface - no drawing types exposed)
-        // -------------------------------------------------------------------
+        // Style (value interface - no drawing types exposed)
 
         // Base body font; all runs except RichFlag::Code derive bold/italic from it.
-        //  Not overwritten by ApplyTheme once set - see hasBaseFont_ below. Window
-        //  mounting and every theme switch re-inject the whole tree; an
-        //  unconditional theme override would silently erase per-tier font sizes
-        //  (e.g. a 26px heading) at mount time.
+        // Not overwritten by ApplyTheme once set (see hasBaseFont_); mount and theme switches re-inject the tree, so an
+        // unconditional override would erase per-tier font sizes (e.g. a 26px heading) at mount time.
         void SetBaseFontDesc(const FontDesc& f);
         // Current base body font.
         const FontDesc& baseFontDesc() const { return baseFont_; }
         // Base body font size (pixels).
         void SetBaseFontSize(unsigned px);
 
-        // Monospace font file for inline code (empty = fall back to the base
-        // font, distinguished only by the background block).
+        // Monospace font file for inline code; empty falls back to the base font, distinguished only by the background block.
         void SetMonoFontFile(std::string file);
         // Inline code size scale relative to body text (default 0.94).
         void SetMonoFontScale(float scale);
@@ -148,31 +116,18 @@ namespace Kit {
         // Link hover color.
         void SetLinkHoverColor(const Color4f& c);
 
-        // -------------------------------------------------------------------
-        //  Link interaction
-        // -------------------------------------------------------------------
+        // Link interaction.
 
         // Link click callback (sender injected by the library; href is the target).
-        //  Do not capture this or stack widgets, like everywhere else: take the
-        //  window from the sender:
-        //  [](Kit::Widget& self, const std::string& href){ auto* w = self.window(); }
+        // Do not capture this or stack widgets; take the window from the sender: self.window().
         void SetOnLinkClick(SelfAction1<const std::string&> cb) { onLinkClick_ = std::move(cb); }
 
-        // -------------------------------------------------------------------
-        //  Selection / copy
-        // -------------------------------------------------------------------
-        //  The clipboard goes through Window::GetClipboardText / SetClipboardText,
-        //  the same platform-agnostic channel as TextEditBase (Win32 on desktop,
-        //  JNI on mobile), so no platform code is needed here.
-        // -------------------------------------------------------------------
+        // Selection / copy
+        // Clipboard uses Window::GetClipboardText / SetClipboardText, the same platform-agnostic channel as TextEditBase, so no platform code is needed here.
 
-        // Enables select + copy (default on): mouse drag selection, Ctrl+C copy,
-        // Ctrl+A select all.
-        //  Also makes the widget focusable, since keys (Ctrl+C) go only to the
-        //  focused widget; Tab traversal visits focusable widgets, so every
-        //  RichText becomes a Tab stop. Tutorials with dozens of paragraphs make
-        //  that noisy; skipping Tab would need a separate "in Tab order" flag on
-        //  Widget (not present yet), a library-wide change to add only if needed.
+        // Enables select + copy (default on): mouse drag selection, Ctrl+C copy, Ctrl+A select all.
+        // Also makes the widget focusable, so every RichText becomes a Tab stop.
+        // Skipping Tab would need a separate "in Tab order" flag on Widget (not present yet).
         void SetSelectable(bool on);
         // Whether selection / copy is currently allowed.
         bool isSelectable() const { return selectable_; }
@@ -186,46 +141,33 @@ namespace Kit {
         // Clears the selection (caret and anchor collapse together).
         void ClearSelection();
         // Copies to the system clipboard; returns true when written.
-        //  With no selection, copies the whole text (like browser address bars /
-        //  file rename boxes); with empty content, does not touch the clipboard -
-        //  a stray Ctrl+C must not erase the user's clipboard.
+        // With no selection, copies the whole text; with empty content, leaves the clipboard untouched.
+        // @return true only when the clipboard was written.
         bool Copy() const;
 
-        // -------------------------------------------------------------------
-        //  Measurement protocol ("how big do I want to be")
-        // -------------------------------------------------------------------
+        // Measurement protocol ("how big do I want to be")
 
         // Natural width = the longest unwrapped line + padding.
-        //  Returns the explicit width after SetSize directly (user intent first,
-        //  like the rest of the library).
+        // Returns the explicit width after SetSize directly (user intent first, like the rest of the library).
         float hintWidth() const override;
 
         // Natural height = single unwrapped line + padding.
-        //  The fallback when no width is available; the real height goes through
-        //  hintHeightFor().
+        // Fallback when no width is available; real height goes through hintHeightFor().
         float hintHeight() const override;
 
         // Height needed after wrapping at the given width (padding + line spacing).
-        //  availWidth is the content width the parent plans to give (excluding
-        //  this widget's padding).
+        // availWidth is the content width the parent plans to give (excluding this widget's padding).
         float hintHeightFor(float availWidth) const override;
 
-        // Always true: height depends on width (parent must set width first).
-        //  Without this, VBox / ScrollView never call hintHeightFor and the
-        //  paragraph shows only its first line with no scrollbar. See
-        //  measureWidthDependentHeights.
+        // Always true: height depends on width, so the parent must set width first.
+        // Without this, VBox / ScrollView never call hintHeightFor and the paragraph shows only its first line with no scrollbar.
         bool heightDependsOnWidth() const override { return true; }
 
-        // -------------------------------------------------------------------
-        //  Theme / paint / interaction
-        // -------------------------------------------------------------------
+        // Theme / paint / interaction
 
-        // Re-injects fonts and colors from the theme (body from the label section,
-        // links from primary, etc.).
-        //  Calls Panel::ApplyTheme(t) first: currently a no-op, but called
-        //  explicitly so background/corner/border survive once Panel gets real
-        //  theme injection. All fonts and colors here derive from tokens;
-        //  user-set values (has*_) are layered on top.
+        // Re-injects fonts and colors from the theme (body from the label section, links from primary, etc.).
+        // Calls Panel::ApplyTheme(t) first; user-set values (has*_) are layered on top.
+        // All fonts and colors here derive from tokens.
         void ApplyTheme(const Theme& t) override;
 
         // Paints the Panel background plus the text run by run.
@@ -235,20 +177,17 @@ namespace Kit {
         bool OnMouseMove(MouseEvent& e) override;
         // Mouse press: fires the callback on a link, else starts a drag selection.
         bool OnMousePress(MouseEvent& e) override;
-        // Mouse release: ends the drag selection (consumes events symmetrically with Press).
+        // Mouse release: ends the drag selection; consumes events symmetrically with OnMousePress.
         bool OnMouseRelease(MouseEvent& e) override;
         // Mouse leave: clears the link hover state.
         void OnMouseLeave() override;
-        // Keys: Ctrl+C copy / Ctrl+A select all / Esc clear selection /
-        // left-right arrows move the caret (Shift extends).
+        // Keys: Ctrl+C copy / Ctrl+A select all / Esc clear selection / left-right arrows move the caret (Shift extends).
         bool OnKeyPress(KeyEvent& e) override;
         // Focus loss: clears the selection (avoids a stale highlight on another paragraph).
         void OnFocusOut() override;
 
     private:
-        // -------------------------------------------------------------------
-        //  Layout intermediates (cached)
-        // -------------------------------------------------------------------
+        // Layout intermediates (cached)
 
         // A text span with a resolved font and x position within its line.
         struct Piece {
@@ -278,8 +217,7 @@ namespace Kit {
             Color4f linkHover{ 0.0f, 0.0f, 0.0f, 1.0f };
         };
 
-        // Visual parameters of one run (font + decoration + background),
-        // independent of where it is drawn.
+        // Visual parameters of one run (font + decoration + background), independent of where it is drawn.
         struct PieceStyle {
             FontDesc       font;
             TextDecoration decoration = TextDecoration::None;
@@ -288,12 +226,8 @@ namespace Kit {
         };
 
         // Wraps runs_ at avail and fills out (each Line's x starts at 0).
-        //  Measure is a callable: TextMetrics(std::string_view, const FontDesc&).
-        //  The wrap algorithm is templated on the measure function so one copy
-        //  serves both paths: paint time (FrameCollector::MeasureText, sharing
-        //  glyph metrics with drawing) and layout time (Window::MeasureText,
-        //  no fc). Both must be same-source or the measured and painted line
-        //  counts would disagree.
+        // Measure is a callable: TextMetrics(std::string_view, const FontDesc&).
+        // Paint and layout must use the same measure source or line counts will disagree.
         template <class Measure>
         void buildLines(Measure measure, const Palette& pal, float avail,
                         std::vector<Line>& out) const;
@@ -308,14 +242,13 @@ namespace Kit {
         Palette effectivePalette() const;
 
         // Ensures the lines_ cache matches the current width + font (recomputes when dirty).
-        //  avail is the current available content width. Wrapping uses
-        //  Window::MeasureText (shared glyph metrics with painting); without a
-        //  window the cache is cleared.
+        // avail is the current available content width;
+        // wrapping uses Window::MeasureText (shared glyph metrics with painting).
+        // Without a window the cache is cleared.
         void ensureLines(float avail) const;
 
         // After any content / style / font change: mark dirty and ask the parent to re-measure.
-        //  Both steps are required: dirty without notify leaves the parent with a
-        //  stale layout (text changed but height did not).
+        // Both steps are required: dirty without notify leaves the parent with a stale layout (text changed but height did not).
         void invalidate();
 
         // Content area (widget rect minus padding).
@@ -324,15 +257,8 @@ namespace Kit {
         // Hit test: which LINK piece contains content-area (lx, ly); returns a runs_ index or -1.
         int hitTestLink(float lx, float ly) const;
 
-        // -------------------------------------------------------------------
-        //  Selection / copy (selections are always flattened offsets)
-        // -------------------------------------------------------------------
-        //  Flat offsets instead of (run, byteOffset) pairs because selections
-        //  span runs: with pairs, cross-style selections need a pile of boundary
-        //  conditions. Flattened to one dimension, hit test / paint / copy share
-        //  the same coordinates and the only condition is which side is smaller.
-        //  Cost: a flat_ cache rebuilt on any content change (rebuildFlat).
-        // -------------------------------------------------------------------
+        // Selection / copy use flat offsets (not (run, byteOffset) pairs) so cross-run selections need only a min/max comparison.
+        // flat_ is a cache rebuilt by rebuildFlat() on any content change; callers must keep it in sync with runs_.
 
         // Keeps flat_ / runStart_ in sync with runs_ (rebuilds when dirty).
         void rebuildFlat() const;
@@ -342,9 +268,7 @@ namespace Kit {
         std::size_t prevCharPos(std::size_t flat) const;
         std::size_t nextCharPos(std::size_t flat) const;
 
-        // -------------------------------------------------------------------
-        //  Data
-        // -------------------------------------------------------------------
+        // Data
 
         std::vector<RichRun> runs_;
 
@@ -375,8 +299,7 @@ namespace Kit {
         // Link click callback (sender injected by the library).
         SelfAction1<const std::string&> onLinkClick_;
 
-        // runs_ index of the hovered link (-1 = none). A run index, not a piece
-        // index: one run may wrap into several pieces but stays one link.
+        // runs_ index of the hovered link (-1 = none). A run index, not a piece index: one run may wrap into several pieces but stays one link.
         int hoverRun_ = -1;
 
         // ---- Selection / copy state ----
@@ -388,9 +311,8 @@ namespace Kit {
         Color4f     selColor_{ 0.2f, 0.4f, 0.9f, 0.28f };  // Selection background (theme-injected).
 
         // Flattened text (all run texts concatenated) and each run's start offset.
-        //  mutable: selection hit / paint / copy are const methods, so the cache
-        //  is rebuilt in place. Image run text carries the alt text; copying alt
-        //  beats losing the segment entirely.
+        // mutable: selection hit / paint / copy are const methods, so the cache is rebuilt in place.
+        // Image run text carries the alt text; copying alt beats losing the segment entirely.
         mutable std::string              flat_;
         mutable std::vector<std::size_t> runStart_;   // Length = runs_.size() + 1.
         mutable bool                     flatDirty_ = true;

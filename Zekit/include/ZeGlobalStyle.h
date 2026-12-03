@@ -102,26 +102,16 @@
 
 namespace Kit {
 
-    // ===================================================================
-    //  Style tags
-    // ===================================================================
-    //  A tag is any complete type; it is never instantiated. `void` is the
-    //  unnamed default for every widget type, which is why `style<Button>`
-    //  (one template argument) keeps meaning "the Button style".
+    // Style tags: a tag is any complete type and is never instantiated.
+    // `void` is the unnamed default for every widget type, so `style<Button>` (one template argument) means "the Button style".
 
     namespace Detail {
         inline const std::type_index kDefaultStyleTag = std::type_index(typeid(void));
     }
 
-    // ===================================================================
-    //  Geometry override (size only, no position)
-    // ===================================================================
-    //  A negative value means "leave this dimension alone". Position is
-    //  deliberately absent: where a widget sits is the parent layout's answer,
-    //  and a global rule for it would fight every container in the library.
-    //
-    //  Aggregated literally (`{ 120.0f, 36.0f }` = width 120, height 36) so
-    //  the common case needs no designated initializers.
+    // Geometry override (size only, no position).
+    // A negative value means "leave this dimension alone"; position is absent because the parent layout decides it.
+    // Aggregated literally (`{ 120.0f, 36.0f }` = width 120, height 36) so the common case needs no designated initializers.
 
     struct WidgetGeometry {
         float width     = -1.0f;   /// < preferred width  (-1 = keep current)
@@ -132,29 +122,10 @@ namespace Kit {
         float maxHeight = -1.0f;   /// < max height  (-1 = keep current)
     };
 
-    // ===================================================================
-    //  How a widget declares its style slot
-    // ===================================================================
-    //  A widget opts into global styling by declaring, in its own class body:
-    //
-    //      static ButtonStyle& StyleSlot(Theme& t) { return t.button; }
-    //
-    //  The declaration lives ON the widget, next to its ApplyTheme, for one
-    //  reason: only the widget knows which Theme member it actually reads.
-    //  A central table would have to guess, and the guesses that look right are
-    //  exactly the ones that are wrong -- Drawer derives from Panel (which has
-    //  no style at all) yet reads SubWindowStyle for its shadow; Pagination
-    //  derives from ItemStripBase yet colors its own pager from "onPrimary".
-    //
-    //  Consequences, all deliberate:
-    //   - The declaration is inherited: `class MyButton : Button` and
-    //     `EditableComboBox : ComboBox` need no extra line.
-    //   - A widget that overrides the inherited slot (CodeEditor ->
-    //     Theme::code, NumberBox -> Theme::numberBox) says so itself.
-    //   - A type that reads no theme section (Panel, ScrollView, LayoutBase)
-    //     simply has no StyleSlot, and `Kit::style<T>` is a compile error --
-    //     not a silently ignored call.
-    //   - Adding a new widget does not require touching this header at all.
+    // A widget opts into global styling by declaring in its class body: static ButtonStyle& StyleSlot(Theme& t) { return t.button;
+    // }
+    // The slot is inherited, so subclasses need no extra line;
+    // a type with no StyleSlot makes Kit::style<T> a compile error.
 
     namespace Detail {
         template <class T, class = void>
@@ -170,18 +141,15 @@ namespace Kit {
         };
     }
 
-    // ===================================================================
-    //  Process-wide override table
-    // ===================================================================
+    // Process-wide override table.
 
     namespace Detail {
 
-        // Applies one geometry spec to one widget. Lives here (not in a .cpp)
-        // because it is pure Widget-interface work: min/max first, then the
-        // size -- SetWidth clamps against the constraints, so the order matters.
+        // Applies one geometry spec to one widget; pure Widget-interface work, so it lives here.
+        // Order matters: set min/max first, then size, since SetWidth clamps against the constraints.
         inline void ApplyGeometryTo(Widget& w, const WidgetGeometry& g) {
-            // Snapshot the pre-override size intent once; Pop restores it when
-            // the override goes away (idempotent, see Widget::PushGlobalGeometry).
+            // Snapshot the pre-override size intent once;
+            // Pop restores it when the override goes away (idempotent, see Widget::PushGlobalGeometry).
             w.PushGlobalGeometry();
 
             if (g.minWidth >= 0.0f || g.minHeight >= 0.0f) {
@@ -196,16 +164,10 @@ namespace Kit {
             if (g.height >= 0.0f) w.SetHeight(g.height);
         }
 
-        // One entry per (widget type, style tag) pair, applied in registration
-        // order. Stored type-erased because the table must hold every style
-        // type at once; T::StyleSlot is what recovers the concrete type at
-        // the call site. `void` as the tag means the unnamed default.
-        //
-        // Theme patches and geometry live in separate tables on purpose: theme
-        // patches are merged into a Theme copy and picked up by every widget's
-        // virtual ApplyTheme (so derived widgets inherit them for free), while
-        // geometry has to be pushed into instances and therefore needs a
-        // dynamic_cast matcher to cover user-derived classes.
+        // One entry per (widget type, style tag) pair, applied in registration order;
+        // stored type-erased, T::StyleSlot recovers the concrete type.
+        // `void` as the tag means the unnamed default.
+        // Theme patches and geometry are separate tables: patches merge into a Theme copy via ApplyTheme, geometry needs a dynamic_cast matcher.
         class GlobalStyleTable {
         public:
             using TypeKey = std::type_index;
@@ -247,10 +209,8 @@ namespace Kit {
                 return jt != it->second.end() && !jt->second.empty();
             }
 
-            // Folds the unnamed default and then `tag` into `t`. Tagged entries
-            // go last so a variant wins over the base for the fields it touches.
-            // Snapshots under the lock, runs callbacks outside it: a callback
-            // that ends up touching the table (a nested Set) must not deadlock.
+            // Folds the unnamed default and then `tag` into `t`; tagged entries go last so a variant wins over the base.
+            // Snapshots under the lock and runs callbacks outside it, so a nested Set from a callback cannot deadlock.
             void ApplyTheme(Theme& t, TagKey tag) const {
                 std::vector<std::function<void(Theme&)>> base, named;
                 {
@@ -319,11 +279,8 @@ namespace Kit {
                 return false;
             }
 
-            // Applies every matching geometry entry: unnamed defaults first,
-            // then the tag this instance selected. Within each group the
-            // registration order is kept, so a later entry wins -- and because
-            // matching uses dynamic_cast, adding geometry for `Button` after
-            // `ComboBox` is what makes `class MyButton : Button` get both.
+            // Applies every matching geometry entry: unnamed defaults first, then the tag this instance selected.
+            // Within each group registration order is kept, so a later entry wins; matching uses dynamic_cast.
             // Returns true when at least one entry matched (and was applied).
             bool ApplyGeometry(Widget& w) const {
                 std::vector<std::function<void(Widget&)>> base, named;
@@ -381,16 +338,14 @@ namespace Kit {
         };
 
         // Fills `theme` with the unnamed default plus the overrides of `tag`.
-        // Called by Kit::Window right after it copies the active theme, before
-        // injecting widgets.
+        // Called by Kit::Window right after it copies the active theme, before injecting widgets.
         inline void ApplyGlobalStyles(Theme& theme, std::type_index tag = kDefaultStyleTag) {
             GlobalStyleTable::Instance().ApplyTheme(theme, tag);
         }
 
         // Pushes geometry into one instance (honouring its opt-out flag).
-        // When no entry applies any more -- opt-out, tag cleared, table wiped --
-        // the widget is restored to the size it had before the override, so
-        // "remove the global style" really undoes the geometry.
+        // When no entry applies any more (opt-out, tag cleared, table wiped), the widget is restored to its pre-override size.
+        // Call after the table is updated so removal truly undoes the geometry.
         inline void ApplyGlobalGeometry(Widget& w) {
             if (!w.usesGlobalStyle()) {
                 w.PopGlobalGeometry();
@@ -406,40 +361,12 @@ namespace Kit {
 
     } // namespace Detail
 
-    // ===================================================================
-    //  GlobalStyle<T, Tag> -- static form
-    // ===================================================================
+    // GlobalStyle<T, Tag> -- static form.
 
-    /**
-     * @brief Global style override for (widget type T, style tag Tag).
-     *
-     * @tparam T   widget class declaring `static XxxStyle& StyleSlot(Theme&)`.
-     * @tparam Tag any complete type identifying the variant; `void` (default)
-     *             is the unnamed style every instance uses when it picks none.
-     *
-     * @details
-     * `Style` is whatever T's own StyleSlot returns (Button -> ButtonStyle,
-     * Card -> CardStyle, ...), so a patch lambda gets the exact section type
-     * and a typo such as `s.textt.size` fails to compile instead of silently
-     * doing nothing.
-     *
-     * Semantics:
-     *  - Set(const Style&)   -- replace. The section becomes exactly this value,
-     *                           independent of the active theme (a "brand lock").
-     *  - Set(patch)          -- tweak. Starts from the active theme's section and
-     *                           runs the lambda, so the result still follows
-     *                           light / dark (change only the radius, keep colors).
-     *  - Patch(patch)        -- same as Set(patch), but does not clear earlier
-     *                           entries; patches stack in registration order.
-     *  - SetGeometry(geo)    -- preferred/min/max size for every instance with
-     *                           this tag (position is never touched).
-     *  - Reset()             -- drop the overrides of THIS (type, tag) pair.
-     *  - Has()               -- whether this pair has any override.
-     *
-     * All of them re-inject the live windows, so the change is visible
-     * immediately. Each call is O(number of overridden types); call during
-     * setup, not per frame.
-     */
+    /// @brief Global style override for (widget type T, style tag Tag).
+    /// @tparam T widget class declaring `static XxxStyle& StyleSlot(Theme&)`;
+    /// @tparam Tag variant type, `void` is the unnamed style.
+    /// Set replaces the section independent of theme, Set(patch)/Patch(patch) start from the active theme and stack in order;
     template <class T, class Tag = void>
     struct GlobalStyle {
         static_assert(Detail::StyleSlotOf<T>::value,
@@ -474,9 +401,8 @@ namespace Kit {
 
         /// Sets the geometry (size only) for every instance using this tag.
         static void SetGeometry(const WidgetGeometry& g) {
-            // dynamic_cast, not typeid: a user-derived `class MyButton : Button`
-            // must still pick up Button's geometry, matching how ApplyTheme's
-            // virtual dispatch already reaches derived widgets.
+            // dynamic_cast, not typeid: a user-derived `class MyButton : Button` must still pick up Button's geometry,
+            // matching how ApplyTheme's virtual dispatch already reaches derived widgets.
             auto matches = [](const Widget& w) {
                 return dynamic_cast<const T*>(&w) != nullptr;
             };
@@ -504,19 +430,12 @@ namespace Kit {
         static std::type_index TagKey()  { return std::type_index(typeid(Tag)); }
     };
 
-    // ===================================================================
-    //  style<T, Tag> -- the call form
-    // ===================================================================
-    //  A variable template, so the caller writes
-    //      Kit::style<Kit::Button>.Set(...)
-    //      Kit::style<Kit::Button, PrimaryButton>.Set(...)
-    //  which reads like "the Button style" (and "the primary Button style"),
-    //  while the compiler still resolves the section type from the widget type.
+    // style<T, Tag> variable template: caller writes Kit::style<Kit::Button>.Set(...) or Kit::style<Kit::Button, PrimaryButton>.Set(...).
+    // The compiler resolves the section type from the widget type.
 
     template <class T, class Tag = void>
     struct GlobalStyleHandle : GlobalStyle<T, Tag> {
-        // Inherits Style, Set, Patch, SetGeometry, Reset and Has. Deriving (not
-        // re-declaring) is what makes `style<Panel>` report the friendly
+        // Inherits Style, Set, Patch, SetGeometry, Reset and Has. Deriving (not re-declaring) is what makes `style<Panel>` report the friendly
         // static_assert above instead of "forming reference to void".
         using Base = GlobalStyle<T, Tag>;
     };

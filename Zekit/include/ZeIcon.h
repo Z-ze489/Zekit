@@ -1,37 +1,7 @@
-/**
- * @file ZeIcon.h
- * @brief Icon: a set of built-in vector glyphs, or an image
- *
- * @details
- * This library does not depend on any icon font / icon pack, so `Icon` offers two paths:
- *
- *  1. Built-in glyphs (`IconGlyph`) -- vector mini-icons drawn on the spot with the library's
- *     drawing primitives (circle / rounded rect / polygon / thick line segments) (check / cross /
- *     plus / minus / arrows / magnifier / more / info / warning...). Benefits: zero resource
- *     dependency, crisp at any size, color follows the theme;
- *  2. Image icon (`SetImage`) -- stores only the path; decoding and texture upload happen in the
- *     render layer (same pattern as the `Button` icon); `SetColor` can tint the whole image;
- *  3. Resource icon (`SetImageFromResource`) -- the image is compiled into the executable, so no
- *     loose image files are needed at runtime (the "UI content" version of the same idea as
- *     `Window::SetWindowIconFromResource`). On Windows it reads RCDATA from `.rc`; on other
- *     platforms it reads the in-memory bytes registered via `Kit::RegisterEmbeddedResource`
- *     (see `ZeEmbeddedRes.h`).
- *
- * @par Size and color
- * Side length = `SetIconSize(px)` (defaults to theme `icon.size`); color = `SetColor` (defaults
- * to theme `icon.color`); stroke width = `SetStroke` (defaults to theme `icon.stroke`).
- * When none of the three is set, everything follows the theme, so light/dark theme switching
- * follows automatically.
- *
- * @code
- * Kit::Icon search(Kit::IconGlyph::Search);
- * search.SetIconSize(20.0f);
- * Kit::Icon logo;
- * logo.SetImage("logo.png");
- * @endcode
- *
- * @see ZeTheme.h `IconStyle`
- */
+/// @file ZeIcon.h
+/// @brief Icon: built-in vector glyphs or an image; image paths are decoded and uploaded by the render layer.
+/// @brief Resource icons read RCDATA on Windows, or bytes registered via Kit::RegisterEmbeddedResource elsewhere.
+/// @brief Size, color and stroke default to theme icon.size/icon.color/icon.stroke when unset.
 
 #pragma once
 #include "ZeBoxWidget.h"
@@ -60,9 +30,7 @@ namespace Kit {
         Warning        /// < Warning (triangle + !)
     };
 
-    /**
-     * @brief Icon widget
-     */
+    /// @brief Icon widget
     class Icon : public BoxWidget {
     public:
         // Which Theme section `Kit::style<Icon>` patches. Declared by the widget
@@ -72,11 +40,10 @@ namespace Kit {
         /// @param glyph Built-in glyph (default `None`; for an image icon leave it empty and call `SetImage`)
         explicit Icon(IconGlyph glyph = IconGlyph::None);
 
-        // -------------------------------------------------------------------
-        //  Glyph / image
-        // -------------------------------------------------------------------
+        // Glyph / image
+        // SetGlyph and SetImage are mutually exclusive; the last one set wins.
 
-        /// @brief Switches the built-in glyph (clears the image icon -- the two are mutually exclusive, "the last one set wins")
+        /// @brief Switches the built-in glyph; clears the image icon (mutually exclusive, last one set wins).
         void SetGlyph(IconGlyph glyph);
         IconGlyph glyph() const { return glyph_; }
 
@@ -87,23 +54,9 @@ namespace Kit {
         bool hasImage() const { return !imagePath_.empty(); }
 
         /// @brief Sets the image icon from an embedded resource of the executable (cross-platform)
-        /// @param resId Resource ID -- points to image bytes (embedded PNG/JPG etc.).
-        ///              Note this is not a Windows ICON resource: SOIL2 cannot decode .ico
-        ///              containers; for a title bar / taskbar icon from an icon resource use
-        ///              Window::SetWindowIconFromResource.
-        /// @details
-        /// The image ships with the executable, so no loose image files are needed at runtime.
-        /// The byte source has two paths by platform (caller code is the same):
-        ///  - Windows: `FindResourceW(RT_RCDATA)` reads RCDATA from `.rc`;
-        ///  - Other platforms: looks up the in-memory bytes registered via
-        ///    `Kit::RegisterEmbeddedResource(id, bytes, size)` (compile the png into a C array and
-        ///    register it once).
-        /// After that it is always SOIL2 in-memory decode -> texture upload (cached under the pseudo
-        /// path `":res:<id>"`, zero cost after the first decode).
-        /// Mutually exclusive with SetImage / SetGlyph -- "the last one set wins".
-        /// @note If the resource does not exist / the ID is not registered, logs one line and treats it as
-        /// "load failed" (no image shown).
-        /// @see RegisterEmbeddedResource
+        /// @param resId Resource ID pointing to image bytes (embedded PNG/JPG);
+        /// not a Windows ICON resource, SOIL2 cannot decode .ico.
+        /// Mutually exclusive with SetImage / SetGlyph;
         void SetImageFromResource(int resId);
         void ClearImageResource();
         int  imageResource() const { return imageResId_; }
@@ -112,9 +65,7 @@ namespace Kit {
         /// @brief Tint of the image icon (white = as-is; used to tint a monochrome icon with the theme color)
         void SetImageTint(const Color4f& c);
 
-        // -------------------------------------------------------------------
-        //  Appearance (value interface)
-        // -------------------------------------------------------------------
+        // Appearance (value interface)
 
         /// @brief Side length (square, pixels); <= 0 = follow theme
         void SetIconSize(float px);
@@ -128,15 +79,11 @@ namespace Kit {
         void SetStroke(float px);
         float stroke() const { return strokeOverride_; }
 
-        // -------------------------------------------------------------------
-        //  Measure protocol
-        // -------------------------------------------------------------------
+        // Measure protocol: hintWidth/hintHeight report the icon's preferred size.
         float hintWidth() const override;
         float hintHeight() const override;
 
-        // -------------------------------------------------------------------
-        //  Theme
-        // -------------------------------------------------------------------
+        // Theme
         void ApplyTheme(const Theme& t) override;
 
     protected:

@@ -1,32 +1,7 @@
-/**
- * @file ZeBadge.h
- * @brief Badge: a small color block (number / short text), or a plain dot
- *
- * @details
- * `Badge : TextWidget` -- it carries one line of fixed text ("9", "99+", "NEW", "draft"),
- * so it inherits `TextWidget` (same reasoning as `Checkbox` / `RadioButton`: the label is
- * part of the widget identity, not a `Label` hung beside it).
- *
- * @par Two forms
- *  - Capsule (default): background color + text; height / min width / horizontal padding come from the theme;
- *  - Dot (`SetDot(true)`): a solid small circle with no text -- for cases like "new message"
- *    that need only a signal, not a count.
- *
- * @par Semantic colors
- * `BadgeTone` has five levels (primary / danger / success / warning / neutral), each mapping to a pair
- * of "background color + text color" in the theme. Colors do not change on hover -- a badge's semantics are "what it represents",
- * not "the mouse is hovering over it".
- *
- * @code
- * Kit::Badge unread;
- * unread.SetTone(Kit::BadgeTone::Danger);
- * unread.SetCount(128);            // shows "99+"
- * Kit::Badge dot;
- * dot.SetDot(true);                // a red dot
- * @endcode
- *
- * @see ZeTheme.h `BadgeStyle`
- */
+/// @file ZeBadge.h
+/// @brief Badge: a small color block (number / short text), or a plain dot
+/// Badge : TextWidget carries one line of fixed text; capsule (default) or dot (SetDot(true));
+/// BadgeTone maps to theme bg/text colors.
 
 #pragma once
 #include "ZeTextWidget.h"
@@ -45,20 +20,18 @@ namespace Kit {
         Neutral    /// < Neutral (gray)
     };
 
-    /**
-     * @brief Badge widget
-     */
+    /// @brief Badge widget
     class Badge : public TextWidget {
     public:
-        // Which Theme section `Kit::style<Badge>` patches. Declared by the widget
-        // itself: a type must never be handed a section it does not read.
+        // Theme section patched by Kit::style<Badge>;
+        // declared by the widget so a type is never given a section it does not read.
         static BadgeStyle& StyleSlot(Theme& t) { return t.badge; }
         /// @brief Constructs
         /// @param text Badge text (may be empty; combined with `SetDot` it is a plain dot)
         explicit Badge(std::string text = std::string());
 
         // -------------------------------------------------------------------
-        //  Form
+        // Form
         // -------------------------------------------------------------------
 
         /// @brief Switches to the "plain dot" form (true) / back to capsule (false)
@@ -71,44 +44,34 @@ namespace Kit {
             return dotSizeOverride_ > 0.0f ? dotSizeOverride_ : themeDotSize_;
         }
 
-        // -------------------------------------------------------------------
-        //  Semantic color
-        // -------------------------------------------------------------------
+        // Semantic color
 
         void SetTone(BadgeTone tone);
         BadgeTone tone() const { return tone_; }
 
-        // -------------------------------------------------------------------
-        //  Count convenience entry
-        // -------------------------------------------------------------------
+        // Count convenience entry
 
         /// @brief Sets the text from a count (shows `"limit+"` when `n > maxDisplay()`)
-        /// @note The count is "data", not style -- changing the theme does not reset it (same as Slider's fill ratio).
+        /// The count is data, not style; changing the theme does not reset it.
         void SetCount(int n);
 
         /// @brief Display limit (default 99 -> "99+"); <= 0 means no cap
         void SetMaxDisplay(int maxDisplay);
         int maxDisplay() const { return maxDisplay_; }
 
-        // -------------------------------------------------------------------
-        //  Appearance (value interface)
-        // -------------------------------------------------------------------
+        // Appearance (value interface)
 
-        /// @brief Overrides the background color (after override it no longer changes with `SetTone`)
-        /// @note Named differently from `BoxWidget::SetBodyColor` to avoid shadowing the base class interface of the same name.
+        /// @brief Overrides the background color; after override it no longer changes with `SetTone`.
+        /// @note Named differently from `BoxWidget::SetBodyColor` to avoid shadowing the base class interface.
         void SetBadgeColor(const Color4f& c);
-        /// @brief Overrides the text color (after override it no longer changes with `SetTone`)
+        /// @brief Overrides the text color; after this call the color no longer changes with `SetTone`.
         void SetLabelColor(const Color4f& c);
 
-        // -------------------------------------------------------------------
-        //  Measurement protocol
-        // -------------------------------------------------------------------
+        // Measurement protocol
         float hintWidth() const override;
         float hintHeight() const override;
 
-        // -------------------------------------------------------------------
-        //  Theme
-        // -------------------------------------------------------------------
+        // Theme
         void ApplyTheme(const Theme& t) override;
 
     protected:

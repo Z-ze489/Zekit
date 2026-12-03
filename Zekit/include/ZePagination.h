@@ -1,38 +1,7 @@
-/**
- * @file ZePagination.h
- * @brief Pagination: page number blocks + prev/next arrows + long-range folding (`‹ 1 … 4 5 6 … 20 ›`)
- *
- * @details
- * `Pagination : ItemStripBase` -- item model, hover / click / keyboard navigation,
- * "paint and hit test share one geometry" are all inherited from the base class. This class adds only the four
- * pagination-specific things:
- *
- *  1. Page number window folding: when there are too many pages, the middle folds into one `…` (not clickable),
- *     the first and last pages and the pages near the current page are always visible -- `SetMaxButtons`;
- *  2. Prev/next arrows: the item text is an internal sentinel string, translated into `‹` / `›` arrows when painting;
- *     automatically grayed out at the boundary (`SetItemEnabled` -> disabled items in the base class are not selectable);
- *  3. Page number semantics: externally 1-based (`currentPage()` returns 1...N), internally 0-based
- *     (that is the base class item index) -- the conversion happens only in this class, do not leak it outside;
- *  4. Page change callback: `SetOnPageChanged`, triggered only on the user path.
- *
- * @par Usage
- * @code
- * Kit::Pagination pg;
- * pg.SetPageCount(20);
- * pg.SetMaxButtons(7);                       // at most 7 page number slots (including the ellipsis)
- * pg.SetOnPageChanged([](Kit::Widget& self, int page) {
- *     std::printf("page %d\n", page);        // 1-based
- * });
- * win.AddWidget(pg);
- * @endcode
- *
- * @note "User page change" and "programmatic `SetCurrentPage`" are two paths: only the former triggers the callback
- *       -- the same rule as `TabView` / `ComboBox` / `ListView`.
- * @note When `totalPages` is 0, no items are shown at all (better empty than showing a non-clickable "1").
- *
- * @see ZeItemStripBase.h  common base class in the library (geometry / state / input)
- * @see ZeBreadcrumb.h     another "row of discrete items" widget in the same family
- */
+/// @file ZePagination.h
+/// @brief Pagination: page number blocks + prev/next arrows + long-range folding (`‹ 1 … 4 5 6 … 20 ›`)
+/// @details Inherits item model, hover/click/keyboard and shared paint/hit-test geometry from ItemStripBase;
+/// adds page window folding (SetMaxButtons), prev/next arrows, 1-based external page numbers (0-based internally), and SetOnPageChanged.
 
 #pragma once
 #include "../ZeItemStripBase.h"
@@ -41,40 +10,33 @@
 
 namespace Kit {
 
-    /**
-     * @brief Pagination widget
-     *
-     * @details
-     * Theme section `itemStrip`: the current page uses a solid `itemActiveColor` block + `itemActive`
-     * text; normal pages use `item` text; hovered pages use `itemHoverColor`; arrows use `item` text color.
-     */
+    /// @brief Pagination widget
+    /// Theme section `itemStrip`: current page uses solid `itemActiveColor` block + `itemActive` text;
+    /// normal pages use `item` text; hovered pages use `itemHoverColor`; arrows use `item` text color.
     class Pagination : public ItemStripBase {
     public:
         Pagination();
 
-        // -------------------------------------------------------------------
-        //  Pages (externally 1-based)
-        // -------------------------------------------------------------------
+        // Pages (externally 1-based)
 
         /// @brief Total page count (0 = show no items)
         void SetPageCount(int totalPages);
         /// @brief Total page count
         int pageCount() const { return totalPages_; }
 
-        /// @brief Programmatically jumps to a page (does not trigger the callback; out-of-range values are silently ignored)
+        /// @brief Jumps to a page without triggering the callback; out-of-range values are silently ignored.
         /// @param page Page number, 1-based
         void SetCurrentPage(int page);
         /// @brief Current page (1-based; 0 when there are no pages)
-        /// @note The current page is this class's own state, not equal to the base class's "current item index" --
-        ///       when folded, the item list contains only a few page number slots, so page 10 may land on index 3.
+        /// @note This is the class's own state, not the base class's "current item index";
+        /// when folded, the item list holds only a few page slots, so page 10 may land on index 3.
         int currentPage() const { return (totalPages_ > 0) ? page_ : 0; }
 
-        // -------------------------------------------------------------------
-        //  Folding / arrows
-        // -------------------------------------------------------------------
+        // Folding / arrows
 
         /// @brief Maximum number of "page number slots" to show (including `…` placeholders and the first/last pages)
-        /// @param count Upper limit; values < 5 are treated as 5 (smaller cannot express "first/last + current + ellipsis" at once)
+        /// @param count Upper limit;
+        /// values < 5 are treated as 5 (smaller cannot express "first/last + current + ellipsis" at once)
         void SetMaxButtons(int count);
         /// @brief Current upper limit
         int maxButtons() const { return maxButtons_; }
@@ -89,29 +51,21 @@ namespace Kit {
         /// @brief Whether to show prev/next arrows
         bool showArrows() const { return showArrows_; }
 
-        // -------------------------------------------------------------------
-        //  Callbacks (triggered only on the user path)
-        // -------------------------------------------------------------------
+        // Callbacks (triggered only on the user path)
 
         /// @brief Sets the "user page change" callback (with sender + new page number, 1-based)
         void SetOnPageChanged(SelfAction1<int> cb) { onPageChanged_ = std::move(cb); }
         /// @brief Sets the "user page change" callback (form that only cares about the sender)
         void SetOnPageChanged(SelfAction cb) { onPageChangedSelf_ = std::move(cb); }
 
-        // -------------------------------------------------------------------
-        //  Theme
-        // -------------------------------------------------------------------
+        // Theme
 
         /// @brief Injects from the theme (`itemStrip` section + "text color on solid block" `onPrimary`)
-        /// @note public: the base class `Widget::ApplyTheme` is public, and the same-named
-        ///       override in `Sidebar` is also public -- the three visibilities must match, otherwise callers of "manual theme switching"
-        ///       (every `Preview_*.cpp` in Guide does this) are rejected at compile time.
+        /// @note public: must match the public `Widget::ApplyTheme` and `Sidebar` override, or manual theme switching callers fail to compile.
         void ApplyTheme(const Theme& t) override;
 
     protected:
-        // -------------------------------------------------------------------
-        //  Base class hooks
-        // -------------------------------------------------------------------
+        // Base class hooks
 
         /// @brief Item width: page number / ellipsis -> block; arrow -> slightly narrower block
         float measureStripItem(int index) const override;
@@ -123,9 +77,7 @@ namespace Kit {
         void OnCurrentChangedByUser(int index) override;
 
     private:
-        // -------------------------------------------------------------------
-        //  Internal
-        // -------------------------------------------------------------------
+        // Internal
 
         /// @brief Rebuilds the displayed items from page count / current page / upper limit (including folding and arrows)
         void rebuildItems();
@@ -139,7 +91,8 @@ namespace Kit {
 
         /// @brief Page number text (`"1"` / `"20"`)
         static std::string PageLabel(int page1Based);
-        /// @brief Resolves the page number from the item text (arrows are computed as "current page +/- 1"); returns 0 = not a page number item
+        /// @brief Resolves the page number from the item text (arrows are computed as "current page +/- 1");
+        /// returns 0 = not a page number item
         /// @param label Item text
         /// @param curPage Current page (1-based) -- arrow items are converted using it
         static int PageFromItem(const std::string& label, int curPage);
@@ -147,7 +100,7 @@ namespace Kit {
         /// @brief Marks the item in the item list that corresponds to the "current page" (used for highlight painting)
         void syncCurrentItem();
 
-        /// @brief Item height (fallback when the theme does not provide it) -- also used as the block width
+        /// @brief Item height (fallback when the theme does not provide it); also used as the block width
         float cellSize() const;
 
         int  totalPages_ = 0;
@@ -158,10 +111,8 @@ namespace Kit {
         bool rebuilding_ = false;  /// < Reentrancy gate (see rebuildItems)
 
         /// @brief Text color of the current page (= theme `onPrimary`)
-        /// @details The current page is a solid primary color block, so the text must be inverted to be visible. The
-        ///          `itemStrip.itemActive` text color in the theme is for "selected items on a normal background"
-        ///          (breadcrumb / step title); using it for this cell paints same color on same color -- the page number
-        ///          would vanish (phenomenon confirmed by testing on 2026-10-27).
+        /// @details The current page is a solid primary color block, so the text must be inverted to be visible; using
+        /// `itemStrip.itemActive` paints same color on same color and the page number vanishes.
         Color4f activeInk_{ 1.0f, 1.0f, 1.0f, 1.0f };
 
         // ---- Callbacks ----

@@ -52,22 +52,19 @@
 
 namespace Kit {
 
-    /**
-     * @brief Single-select text list (scrollable)
-     */
+    /// @brief Single-select text list (scrollable)
     class ListView : public ScrollView {
     public:
-        // Which Theme section `Kit::style<ListView>` patches. Declared by the widget
-        // itself: a type must never be handed a section it does not read.
+        // Theme section patched by Kit::style<ListView>;
+        // declared by the widget so a type is never given a section it does not read.
         static ListStyle& StyleSlot(Theme& t) { return t.list; }
         ListView();
 
-        // -------------------------------------------------------------------
-        //  Data (data is not style -- changing the theme does not reset it)
-        // -------------------------------------------------------------------
+        // Data (data is not style -- changing the theme does not reset it)
 
         /// @brief Replaces all list items (does not fire callbacks)
-        /// @note Rebuilds all row widgets; `selectedIndex` is kept within the valid range of the new list (out of range clears the selection).
+        /// @note Rebuilds all row widgets;
+        /// `selectedIndex` is kept within the valid range of the new list (out of range clears the selection).
         void SetItems(std::vector<std::string> items);
 
         /// @brief Appends one item and returns its index (does not fire callbacks)
@@ -79,14 +76,13 @@ namespace Kit {
         /// @brief Number of items
         std::size_t itemCount() const { return items_.size(); }
 
-        /// @brief Returns the text of item index (out of range returns a static empty string, reference is stable)
+        /// @brief Returns the text of item index; out of range returns a static empty string, reference is stable.
         const std::string& itemAt(std::size_t index) const;
 
-        // -------------------------------------------------------------------
-        //  Selection (persistent data)
-        // -------------------------------------------------------------------
+        // Selection (persistent data)
 
-        /// @brief Sets the selected item programmatically (does not fire callbacks; `-1` = clear selection; out of range silently clamps to -1)
+        /// @brief Sets the selected item programmatically (does not fire callbacks; `-1` = clear selection;
+        /// out of range silently clamps to -1)
         void SetSelectedIndex(int index);
 
         /// @brief Current selected index (-1 = no selection)
@@ -95,18 +91,17 @@ namespace Kit {
         /// @brief Text of the currently selected item (empty string when nothing is selected)
         const std::string& selectedText() const;
 
-        // -------------------------------------------------------------------
-        //  Callbacks (fired only on the user path)
-        // -------------------------------------------------------------------
+        // Callbacks (fired only on the user path)
 
         /// @brief Sets the selection-changed callback (sender + new index)
-        /// @note Fires only on the user path (mouse click / keyboard arrows); programmatic `SetSelectedIndex` does not fire it.
+        /// Fires only on the user path (mouse click / keyboard arrows); programmatic `SetSelectedIndex` does not fire it.
         void SetOnSelectionChanged(SelfAction1<int> cb) { onSel_ = std::move(cb); }
-        /// @brief Sets the selection-changed callback (sender-only form; dispatch calls the payload version first, then this one)
+        /// @brief Sets the selection-changed callback (sender-only form;
+        /// dispatch calls the payload version first, then this one)
         void SetOnSelectionChanged(SelfAction cb) { onSelSelf_ = std::move(cb); }
 
         // -------------------------------------------------------------------
-        //  Appearance
+        // Appearance
         // -------------------------------------------------------------------
 
         /// @brief Single row height (pixels); 0 = follow theme `list.itemHeight`
@@ -130,21 +125,16 @@ namespace Kit {
         /// @brief List corner radius (pixels)
         void SetRadius(float r);
 
-        // -------------------------------------------------------------------
-        //  Keyboard / mouse
-        // -------------------------------------------------------------------
-        // @brief `Up` / `Down` / `Home` / `End` move the selection (scrolls it into view); other keys return false
+        // @brief `Up` / `Down` / `Home` / `End` move the selection and scroll it into view; other keys return false
         bool OnKeyPress(KeyEvent& e) override;
 
         /// @brief Left button press: scrollbar first (thumb drag / paging), then row hit test if not on the bar
         bool OnMousePress(MouseEvent& e) override;
 
-        /// @brief Left button release: commits the selection only if released on the row pressed (dragging to another row cancels, same rhythm as ComboBox)
+        /// @brief Left button release: commits the selection only if released on the row pressed;
+        /// dragging to another row cancels.
         bool OnMouseRelease(MouseEvent& e) override;
 
-        // -------------------------------------------------------------------
-        //  Paint / theme
-        // -------------------------------------------------------------------
         // @brief Paints the list skeleton first (background + border), then lets the base class paint the scrollbar
         void Paint(FrameCollector& fc) const override;
 

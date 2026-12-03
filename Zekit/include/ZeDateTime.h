@@ -31,14 +31,8 @@
 
 namespace Kit {
 
-    /**
-     * @brief A date-time value (Gregorian; no time zone concept)
-     *
-     * @details
-     * Deliberately a minimal field set rather than "timestamp + time zone": what a desktop UI picks is
-     * "March 14, 2026 09:30", not "some UTC instant". If time zone conversion is needed,
-     * that is the business layer's job to compute from these six fields.
-     */
+    /// @brief A date-time value (Gregorian; no time zone concept)
+    /// Stores six fields only; time zone conversion is the business layer's job.
     struct DateTime {
         int year = 2000;    /// < Year (Gregorian)
         int month = 1;      /// < Month (1~12)
@@ -61,15 +55,10 @@ namespace Kit {
         return kDays[m - 1];
     }
 
-    /**
-     * @brief Weekday of the given day
-     * @return 0 = Sunday, 1 = Monday, ..., 6 = Saturday
-     *
-     * @details
-     * Uses a variant of Zeller's congruence: no lookup table, no loop, valid for any Gregorian year (including after the Gregorian reform).
-     * Months are treated as "March is the first month of the year" (January and February count as months 13 and 14 of the previous year) -- this is
-     * a precondition for Zeller's formula to hold, not a typo.
-     */
+    /// @brief Weekday of the given day
+    /// @return 0 = Sunday, 1 = Monday, ..., 6 = Saturday
+    /// @details Uses Zeller's congruence;
+    /// January and February are treated as months 13 and 14 of the previous year, a precondition for the formula.
     inline int DayOfWeek(int y, int m, int d) {
         if (m < 3) { m += 12; y -= 1; }
         const int k = y % 100;
@@ -130,19 +119,9 @@ namespace Kit {
         return std::string(buf);
     }
 
-    /**
-     * @brief Decomposes the instant `now` into date-time fields in the local time zone
-     * @return The decomposition result; returns `false` and leaves `out` unchanged when the system call fails
-     *
-     * @details
-     * This is the only place in this header that touches the system (`std::time` + `localtime_s` / `localtime_r`),
-     * and it is used only by convenience entry points such as "jump to today" -- the calendar conversion itself contains no time zone at all.
-     * Why it is needed: `DateTimePicker::SelectToday()` needs "what day is it now",
-     * and the widget itself should not guess the system time.
-     *
-     * @note Uses `localtime_s` (MSVC) / `localtime_r` (POSIX) rather than `localtime`:
-     *       the latter returns a static buffer, which races across threads.
-     */
+    /// @brief Decomposes the instant `now` into date-time fields in the local time zone.
+    /// @return Returns `false` and leaves `out` unchanged when the system call fails.
+    /// Uses `localtime_s` (MSVC) / `localtime_r` (POSIX) rather than `localtime`, which returns a static buffer that races across threads.
     inline bool NowLocal(DateTime& out) {
         const std::time_t t = std::time(nullptr);
         if (t == static_cast<std::time_t>(-1)) return false;

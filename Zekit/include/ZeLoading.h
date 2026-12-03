@@ -1,63 +1,7 @@
-/**
- * @file ZeLoading.h
- * @brief Loading animation: nine variants, driven by the same phase
- *
- * @details
- * `Loading : BoxWidget` -- a small indicator that **spins continuously**. Nine variants:
- *
- * | `LoadingVariant` | What it draws | Best for |
- * |---|---|---|
- * | `Ring` (default) | A 270-degree arc rotating | General; can also switch to **determinate progress** (`SetPercent`) |
- * | `Dots` | A ring of dots, brightness trailing off along the rotation direction | Lightweight, unobtrusive |
- * | `Bars` | A row of vertical bars rising and falling | Audio / playback scenarios |
- * | `Spinner` | Spinner: a ring of short bars, only those near the rotating head lit (the iOS kind) | The most common spinner, more restrained than `Ring` |
- * | `Pulse` | Ripple: several concentric halos expanding outward from the center and fading | Waiting for a response / network round trip |
- * | `Grid` | Dot matrix: 3x3 dots scaling in a diagonal wave | Content area loading (the Material kind) |
- * | `Bounce` | Bouncing balls: several balls bounce in turn, squashed on landing | Light, lively contexts |
- * | `Wave` | Wave: a sine wave flowing (two overlaid with offset phase for depth) | Voice / waveform / streaming data |
- * | `Orbit` | Dual orbit: two small balls revolving in opposite directions on two orbits | Background tasks / syncing |
- * | `Skeleton` | **Text skeleton**: a few rounded placeholder bars + a highlight sweeping across (last line shorter) | Placeholder for **loading file content / paragraph text** |
- *
- * All nine share **the same time semantics** (one `phase` runs through everything), so switching variants does not require changing code logic:
- * phase, speed, running switch, color, thickness and count are all universal.
- *
- * An optional line of text on the right (`SetText`, e.g. "Loading..."), laid out horizontally with the indicator.
- *
- * @par * Three contracts of continuous animation (same set as `ProgressBar` / switches; miss one and it either "never moves" or "burns forever")
- * 1. `wantsAnimationFrame()` -- **answers only for itself** (`running_ && not determinate progress`),
- *    in OnDemand drive mode the host relies on it to decide "whether another frame is needed";
- * 2. Each frame `window()->RequestFrameWake(16)` renews the lease -- under EventDriven the main loop normally sleeps on
- *    the kernel, and without a reservation there is no next frame;
- * 3. After `SetRunning(false)` (or the widget becoming invisible) **no more reservations** -- idle does not burn CPU.
- *
- * @par Phase can be driven externally (for testing and "moving along with something else")
- * `SetPhase(radians)` writes the phase directly. After `SetRunning(false)` the phase freezes there,
- * so headless tests can capture frames phase by phase and assert "the picture really is rotating".
- *
- * @code
- * Kit::Loading sp;                                     // spinner
- * sp.SetText("Loading...");
- * Kit::Loading dots(Kit::LoadingVariant::Dots);
- * dots.SetSize(24.0f);
- * Kit::Loading ring(Kit::LoadingVariant::Ring);
- * ring.SetPercent(0.65f);                              // determinate progress: no longer spins, draws a 65% arc
- * Kit::Loading nine[9] = { ... };                      // pick any of the nine variants
- * @endcode
- *
- * @note `SetPercent` is only meaningful for `Ring` (the other variants have no concept of "progress").
- * @note `SetItemCount` on `Dots` / `Bars` / `Spinner` / `Wave` is "the number of dots / bars / petals",
- *       on **`Skeleton` it is "the number of lines"** (default 3, clamped 1~8); `Grid` is always 3x3.
- * @note `Skeleton` is the only variant **not drawn as a square**: it fills the widget width (the skeleton represents "a whole block
- *       of text", a square box dimension is meaningless), and its height is determined by line count x bar height. Its right side **does not lay out text** --
- *       the skeleton itself is the stand-in for "text not here yet".
- *
- * @par What about "typing out one character at a time"
- * That is not a loading animation, it is a **typewriter** (streaming output). `Skeleton` only handles the placeholder for "content not here yet";
- * once content arrives, to present it character by character use `LiveText` / your own timer + `SetText`.
- *
- * @see ZeProgressBar.h also a "program-driven animation" (for comparison)
- * @see ZeTheme.h       `LoadingStyle`
- */
+/// @file ZeLoading.h
+/// @brief Loading animation: nine variants driven by one shared phase;
+/// phase, speed, running, color, thickness and count are universal.
+/// @details Each frame must call window()->RequestFrameWake(16) while running;
 
 #pragma once
 #include "ZeBoxWidget.h"
@@ -69,8 +13,7 @@
 namespace Kit {
 
     /// @brief Variant of the loading animation
-    /// @note All nine variants consume only one `phase` (phase), so `SetSpeed` / `SetPhase` /
-    ///       `SetRunning` / `SetColor` / `SetThickness` apply to every one of them.
+    /// All nine variants consume only one `phase`, so `SetSpeed` / `SetPhase` / `SetRunning` / `SetColor` / `SetThickness` apply to every one of them.
     enum class LoadingVariant {
         Ring,     /// < Spinner (a 270-degree arc rotating)
         Dots,     /// < A ring of dots with a fading tail
@@ -84,20 +27,17 @@ namespace Kit {
         Skeleton  /// < Text skeleton: a few placeholder bars + a highlight sweeping across (loading file content / paragraphs)
     };
 
-    /**
-     * @brief Loading animation widget
-     */
+    /// @brief Loading animation widget
     class Loading : public BoxWidget {
     public:
-        // Which Theme section `Kit::style<Loading>` patches. Declared by the widget
-        // itself: a type must never be handed a section it does not read.
+        // Theme section patched by `Kit::style<Loading>`;
+        // declared by the widget so a type is never given a section it does not read.
         static LoadingStyle& StyleSlot(Theme& t) { return t.loading; }
         /// @brief Constructs (default `Ring`; spinning right after construction)
         explicit Loading(LoadingVariant variant = LoadingVariant::Ring);
 
-        // -------------------------------------------------------------------
-        //  Variant / running
-        // -------------------------------------------------------------------
+        // Variant / running
+        // SetVariant must be called before the next frame; it resets the animation state.
 
         void SetVariant(LoadingVariant v);
         LoadingVariant variant() const { return variant_; }
@@ -106,11 +46,8 @@ namespace Kit {
         void SetRunning(bool on);
         bool isRunning() const { return running_; }
 
-        // -------------------------------------------------------------------
-        //  Determinate progress (only `Ring`)
-        // -------------------------------------------------------------------
-        //  `percent >= 0` -> **no longer spins**, draws the arc as "percent turns clockwise from straight up".
-        //  `percent < 0`  -> indeterminate progress (spins). Default -1.
+        // Determinate progress (only `Ring`): percent >= 0 stops spinning and draws the arc clockwise from straight up.
+        // percent < 0 -> indeterminate progress (spins). Default -1.
 
         /// @brief Sets progress 0..1 (clamped); passing a negative value = back to "indeterminate"
         void SetPercent(float k);
@@ -118,9 +55,7 @@ namespace Kit {
         /// @brief Whether it is in "indeterminate progress" (still spinning)
         bool indeterminate() const { return percent_ < 0.0f; }
 
-        // -------------------------------------------------------------------
-        //  Appearance (value interface)
-        // -------------------------------------------------------------------
+        // Appearance (value interface)
 
         /// @brief Indicator side length (pixels); <= 0 = follow theme
         void SetSize(float px);
@@ -140,22 +75,17 @@ namespace Kit {
         void SetSpeed(int ms);
         int speed() const { return speedMs_; }
 
-        /// @brief Number of dots / bars (>= 3); under `Skeleton` it is **the number of lines** (1~8); the ring ignores it
+        /// @brief Number of dots / bars (>= 3); under `Skeleton` it is the number of lines (1~8); the ring ignores it
         void SetItemCount(int n);
         int itemCount() const { return itemCount_; }
 
-        // -------------------------------------------------------------------
-        //  Text skeleton (only `Skeleton`)
-        // -------------------------------------------------------------------
         // @brief Proportion of the full line width taken by the last line (default 0.62)
-        // @details The last line of a real paragraph is always a bit shorter -- shrinking it by proportion keeps the skeleton from looking like
-        //          "a pile of equal-length gray bars" and more like "a paragraph of text about to appear".
+        // Shrinks the last line so the skeleton reads as a paragraph rather than equal-length bars.
         void SetLastLineRatio(float k);
         float lastLineRatio() const { return lastLineRatio_; }
 
         /// @brief Highlight sweep switch (on by default)
-        /// @details On: a bright band more solid than the base color sweeps from left to right with the phase (all lines **sweep in sync**,
-        ///          appearing as one diagonal/vertical bright band passing over the whole skeleton); off: only static placeholder bars remain.
+        /// On: a bright band sweeps left to right in sync across all lines; off: only static placeholder bars remain.
         /// @note Only affects `Skeleton`; other variants ignore it.
         void SetShimmer(bool on);
         bool isShimmerEnabled() const { return shimmer_; }
@@ -166,27 +96,21 @@ namespace Kit {
         bool hasText() const { return !text_.empty(); }
         TextStyle& textStyle() { return textStyle_; }
 
-        // -------------------------------------------------------------------
-        //  Phase (external drive / testing)
-        // -------------------------------------------------------------------
+        // Phase (external drive / testing)
 
         /// @brief Current phase (radians, always in `[0, 2pi)`)
         float phase() const { return phase_; }
-        /// @brief Writes the phase directly (with `SetRunning(false)` allows frame-by-frame inspection)
+        /// @brief Writes the phase directly; call SetRunning(false) first for frame-by-frame inspection.
         void SetPhase(float radians);
 
-        // -------------------------------------------------------------------
-        //  Measurement protocol
-        // -------------------------------------------------------------------
+        // Measurement protocol
         float hintWidth() const override;
         float hintHeight() const override;
 
         /// @brief Override: tells the host "I need another frame" while spinning (not needed for determinate progress)
         bool wantsAnimationFrame() const override;
 
-        // -------------------------------------------------------------------
-        //  Theme
-        // -------------------------------------------------------------------
+        // Theme
         void ApplyTheme(const Theme& t) override;
 
     protected:
@@ -210,7 +134,7 @@ namespace Kit {
         void paintBounce(FrameCollector& fc, float ax, float ay, float side) const;
         void paintWave(FrameCollector& fc, float ax, float ay, float side) const;
         void paintOrbit(FrameCollector& fc, float ax, float ay, float side) const;
-        /// @brief Text skeleton (**not a square**: fills the widget width, line height / spacing follow their own rules)
+        /// @brief Text skeleton; not a square: fills the widget width, line height / spacing follow their own rules
         void paintSkeleton(FrameCollector& fc) const;
 
         LoadingVariant variant_ = LoadingVariant::Ring;

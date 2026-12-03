@@ -4,7 +4,8 @@
 
 namespace GL {
 
- /// Which GPU the current OpenGL context **actually** lands on (used on dual-GPU machines to verify whether the discrete GPU is really selected)
+ /// Which GPU the current OpenGL context actually lands on;
+ /// used on dual-GPU machines to verify the discrete GPU is selected.
 	struct RendererInfo {
 		const char* vendor = "";      /// < GL_VENDOR, e.g. "NVIDIA Corporation" / "Intel"
 		const char* renderer = "";    /// < GL_RENDERER, e.g. "NVIDIA GeForce RTX 4060 Laptop GPU/PCIe/SSE2"
@@ -28,30 +29,10 @@ namespace GL {
         bool Create(HWND hwnd, int major = 4, int minor = 6,
             bool coreProfile = true);
 
-        /// @brief Creates a context in the **same share group** as `share` and attaches it to `hwnd`
-        /// @param hwnd   New window (a child window or another top-level window both work)
-        /// @param share  Existing context; the new context shares **named objects** with it
-        /// @return false = creation failed (the caller should fall back to a standalone context rather than continue with an empty RC)
-        ///
-        /// @details
-        /// Goes through the `hShareContext` parameter of `wglCreateContextAttribsARB` -- this is the only
-        /// sharing entry point in WGL, **there is no second way** (`wglShareLists` is the older API before it, which requires
-        /// that neither context has ever been made current, and has more restrictions).
-        ///
-        /// @par What is shared
-        /// Per the OpenGL spec, a share group **shares**: textures, buffer objects (VBO/EBO),
-        /// shader and program objects, renderbuffers, samplers, sync objects.
-        /// **Not shared**: vertex array objects (VAO), framebuffer objects (FBO), and "current binding state".
-        ///
-        /// @par A hard prerequisite
-        /// Both contexts must land on the **same pixel format**, otherwise sharing silently fails (creation returns
-        /// non-null but `glIsTexture` cannot find the other side's texture). This class's `Create` / `CreateShared`
-        /// use the same set of `pixelAttribs`, and `wglChoosePixelFormatARB` is deterministic --
-        /// so on the same machine the format is necessarily the same. **Anyone changing the pixel format must be aware of this dependency.**
-        ///
-        /// @note `share` need not be current before the call -- the parameter passed is its HGLRC.
-        /// @note This function does **not** redo the discrete GPU switch (`RequestDiscreteGPU`): that is a process-level one-time
-        ///       action, and should already have been done when `share` was created.
+        /// @brief Creates a context in the same share group as `share` and attaches it to `hwnd`.
+        /// @param share Existing context; the new context shares named objects with it. Need not be current.
+        /// @return false = creation failed; fall back to a standalone context rather than continue with an empty RC.
+        /// Both contexts must use the same pixel format, or sharing silently fails.
         bool CreateShared(HWND hwnd, const GLContext& share,
             int major = 4, int minor = 6, bool coreProfile = true);
 
@@ -63,9 +44,9 @@ namespace GL {
         void SwapBuffers();
 
         /// @brief Sets the swap interval: 0 = do not wait for vertical blank, 1 = wait (default)
-        /// @note Goes through `wglSwapIntervalEXT`. **Silently does nothing when the extension is unsupported** --
-        ///       so the caller cannot assume "setting 0 means it definitely does not wait"; it is only a best-effort optimization.
-        /// @note Idempotent: if the value equals the previous one, it is not sent again (saving one driver call per frame).
+        /// @note Goes through `wglSwapIntervalEXT`;
+        /// silently does nothing when the extension is unsupported, so it is only best-effort.
+        /// @note Idempotent: if the value equals the previous one, it is not sent again.
         void SetSwapInterval(int interval);
 
         /// @brief Whether the local driver supports controlling the swap interval (whether wglSwapIntervalEXT was obtained)
@@ -80,25 +61,21 @@ namespace GL {
         bool  IsValid() const { return m_hRC != nullptr; }
 
         /// @brief Actively releases the GL context / DC and returns the HWND to the window system.
-        /// @note Must be called before switching backends (UseRenderer): GLContext::Create does SetPixelFormat +
-        ///       wglMakeCurrent to "claim" the window for WGL; if not released, calling
-        ///       vkCreateSwapchainKHR again on the same HWND reports VK_ERROR_NATIVE_WINDOW_IN_USE_KHR
-        ///       (cross-API occupation). Internally this is Destroy, and the destructor runs it again (idempotent).
+        /// @note Must be called before switching backends (UseRenderer);
+        /// otherwise vkCreateSwapchainKHR on the same HWND reports VK_ERROR_NATIVE_WINDOW_IN_USE_KHR.
+        /// Internally this is Destroy, and the destructor runs it again (idempotent).
         void Release() { Destroy(); }
 
-        // ===================================================================
-        //  Shader helper functions
-        // ===================================================================
+        // Shader helper functions.
         GLuint compileShader(GLenum type, const char* source);
         GLuint createProgram(const char* vertSrc, const char* fragSrc);
 
         // Gets the actual version reported by the current context (meaningful only after creation)
         void GetVersion(int& major, int& minor) const;
 
-        /// Queries the **renderer actually in use** -- used on dual-GPU machines to confirm whether the discrete GPU is really selected.
-        /// @note Requires this object to be the current context (satisfied after Create() returns and inside exec()).
-        ///       When unavailable, each string is empty and isDiscrete = false.
-        ///       The mechanism for forcing the discrete GPU is described in the top comment of ZeGLContext.cpp.
+        /// Queries the renderer actually in use, e.g. to confirm the discrete GPU is selected on dual-GPU machines.
+        /// Requires this object to be the current context (after Create() returns and inside exec()).
+        /// When unavailable, each string is empty and isDiscrete = false.
         RendererInfo GetRendererInfo() const;
 
     private:

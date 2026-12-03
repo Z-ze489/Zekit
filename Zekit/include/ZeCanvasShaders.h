@@ -1,78 +1,29 @@
-// ZeCanvasShaders.h: reference shaders (GLSL/HLSL) for external renderers.
-//
-// Kit::ICanvasRenderer (see ZeCanvasRenderer.h) receives vertices whose
-// interpretation follows library conventions - not OpenGL-tutorial conventions:
-//  - Vertices carry rounded-rect SDF five params (antialiased corners / circles
-//    / capsule edges without MSAA).
-//  - Edge transition is exactly 1 pixel: wider blurs the whole screen, narrower
-//    jaggies everywhere (measured in-library; see the long comment below).
-//  - Colors output premultiplied: layered / composited swapchains require it;
-//    multiplying by 1 is a no-op for normal windows.
-//  - Gray textures use .r as coverage: glyphs are single-channel bitmaps.
-//  - Sampling is linear + ClampToEdge: glyphs are rasterized on whole pixels;
-//    bilinear is their established look.
-//
-// Deriving these from scratch yields "looks close but fuzzy corners / blurry
-// text". So the library's own sources are published verbatim: kVertexGlsl +
-// kFragmentGlsl are exactly what the GL backend uses (ZeUIRenderer.cpp includes
-// them directly - not a copy).
-//
-// Usage (OpenGL 3.3+ / 4.6): prepend kVersionGl330 (or kVersionGl460) to
-// kVertexGlsl / kFragmentGlsl and compile.
-//
-// Vertex attribute layout (MUST match Kit::CanvasVertex field by field,
-// stride = 13 floats):
-//   location 0: aPos - position (2)
-//   location 1: aColor - color, NON-premultiplied (4)
-//   location 2: aUV - texture coordinates (2)
-//   location 3: aShape - rounded-rect SDF: center (cx,cy) + half extents (hw,hh) (4)
-//   location 4: aRad - corner radius (1)
-//
-// Uniforms: uProj (orthographic), uTex (always texture unit 0), uIsTex
-// (0 = solid primitive, 1 = sample texture), uIsColor (1 = color texture).
-//
-// Render state (all three required):
-//   glEnable(GL_BLEND);
-//   glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);   // Premultiplied blending, NOT SRC_ALPHA.
-//   glDisable(GL_SCISSOR_TEST);                    // Clipping already done CPU-side;
-//                                                  // scissor would cut the rounded-corner outset.
-//
-// Orthographic projection: top-left origin, y down (widget coordinates),
-// column-major, fed directly to glUniformMatrix4fv(..., GL_FALSE, m).
-//
-// Other APIs (Vulkan / D3D12 / Metal / software raster): this file ships THREE
-// ready-made sources - OpenGL (GLSL), Vulkan (GLSL 450 -> SPIR-V), D3D12
-// (HLSL). Just compile them (see the notes above each). Custom or exotic
-// renderers: translate the GLSL semantics exactly - the roundedRectSDF formula,
-// the 0.5 - d/g coverage computation, and the final rgb *= a. None may change.
+// ZeCanvasShaders.h: reference GLSL/HLSL shaders for external renderers;
+// kVertexGlsl/kFragmentGlsl are the exact sources the GL backend uses.
+// Vertex layout must match Kit::CanvasVertex (stride 13 floats); uniforms uProj, uTex (unit 0), uIsTex, uIsColor.
+// Required state: premultiplied blend glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA) and GL_SCISSOR_TEST disabled.
 
 #pragma once
 
 namespace Kit {
 namespace CanvasShaders {
 
-    // =================================================================
-    //  Version lines (prepend to the shader body yourself)
-    // =================================================================
+    // Version lines to prepend to the shader body yourself.
 
-    // Desktop GL 3.3 core (recommended: enough for these shaders, old-driver friendly).
+    // Desktop GL 3.3 core version line; prepend it to the shader body yourself.
     inline constexpr const char* kVersionGl330 = "#version 330 core\n";
     // Desktop GL 4.6 core (what the in-library GL backend itself uses).
     inline constexpr const char* kVersionGl460 = "#version 460 core\n";
     // GLES 3.0 (Android / HarmonyOS).
-    //  ES MUST declare float precision, or the fragment shader fails to compile
-    //  - and the symptom ("clear color present, no geometry at all") does not
-    //  point at the precision line.
+    // ES must declare float precision or the fragment shader fails to compile;
+    // the symptom (clear color present, no geometry) does not point at the precision line.
     inline constexpr const char* kVersionEs300 = "#version 300 es\nprecision mediump float;\n";
 
-    // =================================================================
-    //  Vertex shader body (without the #version line)
-    // =================================================================
+    // Vertex shader body, excluding the #version line.
 
-    // Vertex shader: unpacks CanvasVertex's five attributes, applies the
-    //  orthographic projection. Coordinates pass through as vPos - the fragment
-    //  shader needs it for the SDF; gl_FragCoord cannot be used (bottom-left
-    //  origin plus physical pixels, both would misplace things).
+    // Vertex shader: unpacks CanvasVertex's five attributes and applies the orthographic projection.
+    // Coordinates pass through as vPos for the fragment shader's SDF; gl_FragCoord cannot be used
+    // (bottom-left origin plus physical pixels would misplace things).
     inline constexpr const char* kVertexGlsl = R"(
         layout(location=0) in vec2 aPos;
         layout(location=1) in vec4 aColor;
@@ -95,15 +46,11 @@ namespace CanvasShaders {
         }
         )";
 
-    // =================================================================
-    //  Fragment shader body (without the #version / precision lines)
-    // =================================================================
+    // Fragment shader body (without the #version / precision lines)
 
-    // Fragment shader: solid primitives get SDF antialiasing, textured
-    //  primitives get coverage / color blending.
-    //  Do NOT change the three numbers: 0.5 - d/g (1-pixel transition), the
-    //  half-extent clamp of vShape.zw, and the final rgb *= a (premultiply).
-    //  The rationale is written in the shader's own comments below.
+    // Fragment shader: solid primitives get SDF antialiasing, textured primitives get coverage / color blending.
+    // Do NOT change the three numbers: 0.5 - d/g (1-pixel transition), the half-extent clamp of vShape.zw, and the final rgb *= a (premultiply).
+    // The rationale is written in the shader's own comments below.
     inline constexpr const char* kFragmentGlsl = R"(
         in vec4 vColor;
         in vec2 vUV;
@@ -115,8 +62,7 @@ namespace CanvasShaders {
         uniform int uIsTex;
         uniform int uIsColor;
 
-        // Rounded rectangle signed distance field (SDF):
-        // Returns the signed distance from the pixel to the rounded rectangle edge (negative = inside, positive = outside).
+        // Rounded rectangle signed distance field (SDF): returns the signed distance from the pixel to the rounded rectangle edge (negative = inside, positive = outside).
         // p = coordinates relative to the rectangle center, b = half width/height, r = corner radius.
         float roundedRectSDF(vec2 p, vec2 b, float r) {
             vec2 q = abs(p) - b + vec2(r);
@@ -127,15 +73,8 @@ namespace CanvasShaders {
             if (uIsTex == 0) {
                 // ---- Solid color primitives ----
                 // If the primitive carries a shape description (half width/height nonzero), use the SDF for an edge coverage transition of exactly 1 pixel.
-                //
-                // WARNING: this was a trap before, do not change it back: the transition band was once written as a "±1.5px smoothstep",
-                // and the comment even claimed "3px wide is softer, no fuzz" -- the opposite is true --
-                // hardware MSAA edge transitions measure about 1.1px, while the SDF gave 2.1~3.4px,
-                // so circles/rounded rectangles were twice as blurry as straight edges in the same UI, circles especially bad,
-                // which looks like "fuzz/blur".
-                // The correct approach (also consistent with NanoVG / ImGui): normalize the SDF distance into "pixel count",
-                // then use clamp(0.5 - px, 0, 1) to get the pixel coverage -- that is a
-                // linear transition centered on the shape edge, 0.5px on each side, exactly 1 pixel in total.
+                // Normalize the SDF distance into pixels, then clamp(0.5 - px, 0, 1) for linear coverage centered on the edge;
+                // do not widen the band.
                 if (vShape.z > 0.0 || vShape.w > 0.0) {
                     vec2 c = vShape.xy;                       // Rectangle center (logical coordinates, top-left origin)
                     vec2 b = vShape.zw;                       // Half width/height
@@ -144,8 +83,7 @@ namespace CanvasShaders {
                     // naturally avoiding both mismatches of gl_FragCoord: "bottom-left origin + physical pixels".
                     vec2 p = vPos - c;
                     float d = roundedRectSDF(p, b, r);
-                    // Gradient uses the 2-norm (isotropic): fwidth() is |dFdx|+|dFdy|,
-                    // which on a 45-degree edge is about 1.41 times the true "change per pixel" --
+                    // Gradient uses the 2-norm (isotropic): fwidth() is |dFdx|+|dFdy|, which on a 45-degree edge is about 1.41 times the true "change per pixel" --
                     // the transition band computed that way widens and narrows with angle, so a circle is sharp on one side and blurry on the other.
                     // length(vec2(dFdx, dFdy)) is the true "distance the field travels per pixel", consistent in all directions.
                     float g = max(length(vec2(dFdx(d), dFdy(d))), 1e-6);
@@ -163,39 +101,17 @@ namespace CanvasShaders {
                 }
             }
 
-            // * Premultiplied alpha: this library's framebuffer is uniformly stored as premultiplied --
-            // Windows layered windows (WS_EX_LAYERED) and the D3D12 composition swap chain
-            // (DXGI_ALPHA_MODE_PREMULTIPLIED) both require RGB to be already multiplied by alpha, otherwise
-            // semi-transparent edges (rounded corners / shadows / glyph antialiasing) produce a halo.
-            // For ordinary opaque windows the framebuffer alpha is always 1, and multiplying by 1 is a no-op,
-            // so this line has no side effects for ordinary windows.
+            // Premultiplied alpha: the framebuffer is stored premultiplied, as required by WS_EX_LAYERED and
+            // DXGI_ALPHA_MODE_PREMULTIPLIED, otherwise semi-transparent edges produce a halo. For opaque windows alpha is 1, so this is a no-op.
             FragColor.rgb *= FragColor.a;
         }
         )";
 
 
-    // =================================================================
-    //  Vulkan (GLSL 450 -> SPIR-V)
-    // =================================================================
-    //  The only difference from the OpenGL pair is where parameters come from:
-    //  Vulkan has no default uniforms, so the projection matrix and the two
-    //  switches travel in a push constant, and the sampler in descriptor
-    //  set 0 / binding 0. Math matches the GL version character for character.
-    //
-    //  Compiling (glslangValidator ships with the Vulkan SDK):
-    //      glslangValidator -V ui.vert -o ui.vert.spv
-    //      glslangValidator -V ui.frag -o ui.frag.spv
-    //
-    //  Pipeline-side things that must align:
-    //  - VkPushConstantRange { stageFlags = VERTEX|FRAGMENT, offset = 0, size = 72 }
-    //    (mat4 takes 64 bytes with std430 16-byte alignment; ints at 64 / 68).
-    //  - Descriptor set layout: one VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER at
-    //    binding 0. Solid batches bound to texture 0 still need a 1x1 white
-    //    image: Vulkan does not allow a dangling sampler like GL.
-    //  - Vertex input: binding 0 = the whole vertex buffer (stride 52), five
-    //    attributes R32G32_SFLOAT / R32G32B32A32_SFLOAT / R32G32_SFLOAT /
-    //    R32G32B32A32_SFLOAT / R32_SFLOAT (offsets per CanvasVertex).
-    //  - Blend: srcColorBlendFactor = ONE, dstColorBlendFactor = ONE_MINUS_SRC_ALPHA.
+    // Vulkan (GLSL 450 -> SPIR-V) shaders;
+    // parameters come from a push constant (mat4 + two ints) and a sampler in set 0/binding 0.
+    // Push constant range must be 72 bytes (mat4 at 0, ints at 64/68);
+    // solid batches still need a 1x1 white image bound at binding 0.
 
     // Vulkan version line.
     inline constexpr const char* kVersionVk450 = "#version 450\n";
@@ -273,28 +189,10 @@ namespace CanvasShaders {
         }
         )";
 
-    // =================================================================
-    //  D3D12 (HLSL, SM 5.0+)
-    // =================================================================
-    //  Compiling: the library links d3dcompiler, so D3DCompile is directly
-    //  callable; fxc works too:
-    //      fxc /T vs_5_0 /E VSMain ui.hlsl /Fo ui.vs.cso
-    //      fxc /T ps_5_0 /E PSMain ui.hlsl /Fo ui.ps.cso
-    //
-    //  Pipeline-side things that must align:
-    //  - Input layout (D3D12_INPUT_ELEMENT_DESC, semantic names per the struct):
-    //      POSITION  R32G32_Float        offset 0
-    //      COLOR     R32G32B32A32_Float  offset 8
-    //      TEXCOORD0 R32G32_Float        offset 24
-    //      TEXCOORD1 R32G32B32A32_Float  offset 32
-    //      TEXCOORD2 R32_Float           offset 48
-    //    (stride = 52, single slot, per-vertex).
-    //  - Constant buffer b0: float4x4 uProj (64B) + int uIsTex + int uIsColor +
-    //    8B padding = 80 bytes total. HLSL cbuffer packing cannot split an int
-    //    across a 16B boundary, so 80 here versus 72 in Vulkan - do not mix.
-    //  - Blend state: SrcBlend = ONE / DestBlend = INV_SRC_ALPHA (premultiplied).
-    //    Sampler: linear filtering + clamp (D3D12_FILTER_MIN_MAG_MIP_LINEAR /
-    //    TEXTURE_ADDRESS_CLAMP).
+    // D3D12 (HLSL, SM 5.0+). Compile with D3DCompile (d3dcompiler is linked) or fxc.
+    // Input layout must match: POSITION R32G32_Float@0, COLOR R32G32B32A32_Float@8, TEXCOORD0 R32G32_Float@24,
+    // TEXCOORD1 R32G32B32A32_Float@32, TEXCOORD2 R32_Float@48 (stride 52, per-vertex).
+    // cbuffer b0 is 80 bytes (uProj 64B + uIsTex + uIsColor + 8B pad); blend ONE/INV_SRC_ALPHA; sampler linear/clamp.
 
     // D3D12 vertex shader (entry point VSMain).
     inline constexpr const char* kD3dVertexHlsl = R"(

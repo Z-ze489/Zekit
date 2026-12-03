@@ -95,42 +95,16 @@ namespace Kit {
 
     class OverlayWindow;
 
-    /**
-     * @brief Menu item action -- a **dual-signature** action wrapper: accepts both `void()` and `void(Widget&)`
-     *
-     * @details
-     * This is the sender protocol (see ZeSelfAction.h) applied to menu items: previously
-     * `MenuItem::action` was a bare `std::function<void()>`, **without a sender** -- so
-     * developers could never get self inside the action and had to capture objects externally (`[&]{ win.Close(); }`),
-     * and captures are exactly the number one source of dangling in a value-semantics library (real pitfall 2026-10-15: a local Window
-     * created inside a panel constructor function and then captured crashes with 0xC0000005 on click).
-     *
-     * This type makes both styles **legal, with no change to callers**:
-     *  @code
-     *  // New style (recommended): self is **injected by the library at dispatch time**, always pointing to the entity in the tree --
-     *  // self is the dropdown menu itself; with the Widget window convenience interface it works without captures:
-     *  { .text = "Exit", .action = [](Kit::Widget& self) { self.CloseWindow(); } }
-     *
-     *  // Old style (still usable): for parameterless actions that do not care about the window / host
-     *  { .text = "About", .action = [] { ShowAboutDialog(); } }
-     *  @endcode
-     *
-     * @note Dispatch rule: if the sender version is installed it is used first (only one of the two can be installed --
-     *       classified automatically by the lambda's parameter signature; a single callable cannot be both).
-     * @note sender at dispatch time = **the dropdown menu itself** (the one inside MenuModal / MenuBar),
-     *       which lives in the widget tree, so `self.window()` / `self.CloseWindow()` are naturally reachable along the parent chain.
-     * @see ZeSelfAction.h   description of the sender protocol (the root fix for value-semantics move pitfalls)
-     * @see ZeWidget.h       window convenience interface (window actions directly usable on self)
-     */
+    /// @brief Menu item action wrapper accepting both void() and void(Widget&).
+    /// Dispatch prefers the sender version;
+    /// only one of the two can be installed, classified by lambda parameter signature.
+    /// At dispatch time self is the dropdown menu itself, so self.window()/self.CloseWindow() are reachable via the parent chain.
     class MenuAction {
     public:
         MenuAction() = default;
 
         /// @brief Constructs from any callable: stores it under the new protocol if it accepts a sender, otherwise as a parameterless action
-        /// @note A template rather than two std::function overload constructors -- designated initializer
-        ///       (`.action = [...] {...}`) is copy-initialization and allows only **one** user-defined
-        ///       conversion: the chain lambda -> std::function -> MenuAction is two, which does not compile;
-        ///       constructing directly from the lambda in one step is the only legal form.
+        /// @note A template rather than two std::function overload constructors, since designated initializer copy-initialization allows only one user-defined conversion.
         template<class F,
                  std::enable_if_t<
                      !std::is_same_v<std::decay_t<F>, MenuAction> &&
@@ -148,7 +122,8 @@ namespace Kit {
             return static_cast<bool>(plain_) || static_cast<bool>(withSelf_);
         }
 
-        /// @brief Activates the action (sender = the dropdown menu itself; dispatches by which version is installed)
+        /// @brief Activates the action;
+        /// sender is the dropdown menu itself. Dispatches to withSelf_ if installed, otherwise plain_.
         void invoke(Widget& sender) const {
             if (withSelf_)      withSelf_(sender);
             else if (plain_)    plain_();
@@ -159,14 +134,9 @@ namespace Kit {
         SelfAction            withSelf_;  /// < sender action (new style [](Widget& self){...})
     };
 
-    /**
-     * @brief Menu item (pure data, moved with value semantics)
-     *
-     * @details
-     * An item with `separator == true` is a **separator**: `text` / `shortcut` / `action` are all ignored,
-     * it only occupies one separator slot row. A disabled item (`enabled == false`) is drawn grayed out, cannot be clicked by mouse or keyboard,
-     * and keyboard navigation skips it entirely.
-     */
+    /// @brief Menu item (pure data, moved with value semantics)
+    /// A separator (separator == true) ignores text/shortcut/action and occupies one separator row.
+    /// A disabled item (enabled == false) is drawn grayed out, cannot be clicked, and keyboard navigation skips it.
     struct MenuItem {
         std::string           text;        /// < menu item text (ignored for separators)
         std::string           shortcut;    /// < right-side shortcut hint (may be empty; ignored for separators)
@@ -182,18 +152,16 @@ namespace Kit {
         MenuAction            action;
     };
 
-    /**
-     * @brief Menu modal window: floating command menu + whole-window input capture while open
-     */
+    /// @brief Menu modal window: floating command menu + whole-window input capture while open
     class MenuModal : public BoxWidget {
     public:
-        // Which Theme section `Kit::style<MenuModal>` patches. Declared by the widget
-        // itself: a type must never be handed a section it does not read.
+        // Theme section patched by Kit::style<MenuModal>;
+        // declared by the widget so a type is never given a section it does not read.
         static MenuStyle& StyleSlot(Theme& t) { return t.menu; }
     
         /// @brief Constructs the menu modal window
-        /// @note At construction the menu section of the built-in light theme is used as default (`themeBox` is virtual,
-        ///       so it cannot be called in the base class constructor). The window theme is injected again after attaching to a window.
+        /// @note Uses the built-in light theme's menu section as default;
+        /// the window theme is injected again after attaching to a window.
         MenuModal();
 
         /// @brief Destructor (defined in .cpp -- `unique_ptr<OverlayWindow>` needs the complete type)
@@ -203,104 +171,84 @@ namespace Kit {
         /// @note Defined in .cpp; overlay_ moves with the default move.
         MenuModal(MenuModal&&) noexcept;
 
-        // -------------------------------------------------------------------
-        //  Menu item data (data, not style -- not reset by theme changes)
-        // -------------------------------------------------------------------
+        // Menu item data (data, not style; not reset by theme changes)
 
-        /// @brief Replaces all menu items (**triggers no callbacks**)
-        /// @note Replacing while open: stays open, anchor unchanged, geometry recomputed from the new content; closes automatically if the content becomes empty.
+        /// @brief Replaces all menu items (triggers no callbacks)
+        /// @note If open, stays open with anchor unchanged and geometry recomputed;
+        /// closes automatically if content becomes empty.
         void SetItems(std::vector<MenuItem> items);
 
-        /// @brief Appends a menu item (**triggers no callbacks**)
-        /// @param text     menu item text
-        /// @param shortcut right-side shortcut hint (may be empty)
-        /// @param action  fires on user activation (may be empty); both `void()` and `void(Widget&)`
-        ///                signatures are accepted, see @ref MenuAction
-        /// @return the index of the item
+        /// @brief Appends a menu item; triggers no callbacks.
+        /// @param action fires on user activation (may be empty); accepts `void()` and `void(Widget&)` signatures.
+        /// @return the index of the item.
         int AddItem(std::string text, std::string shortcut = std::string(),
                     MenuAction action = MenuAction());
 
-        /// @brief Appends a separator (**triggers no callbacks**)
+        /// @brief Appends a separator (triggers no callbacks)
         /// @return the index of the item
         int AddSeparator();
 
-        /// @brief Clears all menu items (also closes; **triggers no callbacks**)
+        /// @brief Clears all menu items (also closes; triggers no callbacks)
         void Clear();
 
         /// @brief Number of menu items (including separators)
         std::size_t itemCount() const { return items_.size(); }
 
-        /// @brief Returns the menu item at index (out of range returns a static empty item; the reference is stable, no throw, no crash)
+        /// @brief Returns the menu item at index; out of range returns a static empty item.
+        /// The reference is stable, no throw, no crash.
         const MenuItem& itemAt(std::size_t index) const;
 
-        /// @brief Enables / disables an item (takes effect immediately while open; **program path, triggers no callbacks**)
+        /// @brief Enables / disables an item; takes effect immediately while open and triggers no callbacks.
         /// @note An out-of-range index is a silent no-op.
         void SetItemEnabled(std::size_t index, bool enabled);
 
-        /// @brief Whether at least one **activatable** item exists (non-separator); the gate for `OpenAt`
+        /// @brief Whether at least one activatable item exists (non-separator); the gate for `OpenAt`
         bool hasActivableItem() const;
 
-        // -------------------------------------------------------------------
-        //  Open state (modal)
-        // -------------------------------------------------------------------
+        // Open state (modal)
 
         /// @brief Whether currently open
         bool isOpen() const { return open_; }
 
-        /// @brief Opens the menu at window coordinates (x, y) (the anchor is clamped into the window, 4px margin on all sides)
-        /// @note Cannot open when there is no **activatable item** (all separators / empty list). Opening takes keyboard focus
-        ///       (`Esc` / arrow keys work immediately) and clears the previous highlight residue;
-        ///       **no preset highlight** -- the highlight is produced only by hover / arrow keys (to prevent "a stray Enter
-        ///       accidentally activating the first item").
+        /// @brief Opens the menu at window coordinates (x, y);
+        /// the anchor is clamped into the window with a 4px margin on all sides.
+        /// @note No-op when there is no activatable item (all separators / empty list). Opening takes keyboard focus (Esc / arrow keys work immediately).
+        /// No preset highlight; highlight comes only from hover / arrow keys, so a stray Enter cannot activate the first item.
         void OpenAt(float x, float y);
 
-        /// @brief Opens the menu at the **current mouse position** -- the usual entry for context menus / popup menus
-        /// @details
-        /// Internally reads `Window::GetMousePosition` (the client-area coordinates of the last mouse event),
-        /// then goes through `OpenAt` (clamped into the window, takes focus, everything else the same). So in any widget's callback
-        /// one line is a context menu:
-        /// @code
-        /// bool OnMousePress(MouseEvent& e) override {
-        ///     if (e.button == MouseButton::Right) menu.OpenAtCursor();  // open at the cursor
-        ///     return false;                                             // do not swallow the event
-        /// }
-        /// @endcode
-        /// @note When no mouse message has been received yet (window just opened, cursor never entered) there is no "mouse
-        ///       position" to speak of -- **silently does not open** (same convention as the library-wide "unsupported means silent no-op").
+        /// @brief Opens the menu at the current mouse position, the usual entry for context menus.
+        /// Reads Window::GetMousePosition then calls OpenAt (clamped, takes focus).
+        /// Silently does nothing if no mouse message has been received yet.
         void OpenAtCursor();
 
         /// @brief Closes (clears highlight / hover / pressed state; idempotent no-op when already closed)
-        /// @note Fires `OnClosed` (lifecycle notification, also fired on the program path -- closing is not a "value change").
+        /// Fires `OnClosed` (lifecycle notification, also fired on the program path; closing is not a "value change").
         void Close();
 
-        // -------------------------------------------------------------------
-        //  Callbacks (activation only on the user path; closing is a lifecycle notification)
-        // -------------------------------------------------------------------
+        // Callbacks (activation only on the user path; closing is a lifecycle notification)
 
         /// @brief "Menu item activated" callback type (with sender + index of the activated item)
         using ItemSelectedAction = SelfAction1<int>;
 
-        /// @brief Sets the "menu item activated" callback (**user path**: mouse activation / keyboard Enter)
+        /// @brief Sets the "menu item activated" callback (user path: mouse activation / keyboard Enter)
         /// @param handler callback; `index` is the index of the activated item; pass empty to clear
-        /// @note Unlike ComboBox: menu items are **commands, not state**, so it **fires on every activation**
-        ///       (clicking the same item twice fires twice). Programmatic data changes do not fire.
+        /// Fires on every activation, including repeated clicks on the same item; programmatic data changes do not fire.
         void SetOnItemSelected(ItemSelectedAction handler);
 
         /// @brief Sets the "menu item activated" callback (sender-only style)
-        /// @note Can be registered together with the payload version; at dispatch the **payload version fires first, then the sender version**.
+        /// @note Can be registered together with the payload version;
+        /// at dispatch the payload version fires first, then the sender version.
         void SetOnItemSelected(SelfAction handler);
 
         /// @brief Sets the "menu closed" callback (fires on outside click / Esc / activating an item / programmatic Close)
         /// @note When the callback fires `isOpen()` is already false; the menu closes first, then the notification is sent.
         void SetOnClosed(SelfAction handler);
 
-        // -------------------------------------------------------------------
-        //  Appearance (scrim / width / row height / three styles)
-        // -------------------------------------------------------------------
+        // Appearance: scrim, width, row height, three styles.
 
-        /// @brief Whether to paint the modal scrim (a semi-transparent dark layer covering the whole window; **off by default**)
-        /// @note Enabling it only **paints** an extra dark film -- modal capture (blocking input) is unrelated to the scrim
-        ///       and is always active while open.
+        /// @brief Whether to paint the modal scrim (a semi-transparent dark layer covering the whole window; off by default)
+        /// @note Enabling it only paints an extra dark film;
+        /// modal capture (blocking input) is unrelated to the scrim and is always active while open.
         void SetScrimEnabled(bool on);
         /// @brief Whether the scrim is currently painted
         bool scrimEnabled() const { return scrimEnabled_; }
@@ -315,7 +263,7 @@ namespace Kit {
         /// @brief Current effective row height (explicit value first, otherwise the theme value)
         float itemHeight() const { return resolvedItemHeight(); }
 
-        /// @brief Panel box (background / border / corner radius / padding / shadow) -- directly modifiable
+        /// @brief Panel box (background / border / corner radius / padding / shadow); directly modifiable
         BoxStyle& panelBox() { return panelBox_; }
         const BoxStyle& panelBox() const { return panelBox_; }
 
@@ -323,7 +271,7 @@ namespace Kit {
         TextStyle& itemTextStyle() { return itemTextStyle_; }
         const TextStyle& itemTextStyle() const { return itemTextStyle_; }
 
-        /// @brief Shortcut hint text style (right side, muted color) -- directly modifiable
+        /// @brief Shortcut hint text style (right side, muted color); directly modifiable.
         TextStyle& shortcutTextStyle() { return shortcutTextStyle_; }
         const TextStyle& shortcutTextStyle() const { return shortcutTextStyle_; }
 
@@ -339,42 +287,31 @@ namespace Kit {
         void SetScrimColor(const Color4f& c);
         const Color4f& scrimColor() const { return scrimColor_; }
 
-        // -------------------------------------------------------------------
-        //  Self-reported natural size (measurement protocol)
-        // -------------------------------------------------------------------
-        //  NOTE: deliberately different from other leaf widgets: MenuModal is a **pure overlay** and does not enter layout --
-        //    without an explicit SetSize, hint returns 0, and collapsing to 0 height inside a VBox/HBox is **exactly the expectation**
-        //    (it should not occupy any layout space). The only correct usage is win.AddWidget() to attach at the top level.
-        // -------------------------------------------------------------------
+        // Self-reported natural size: MenuModal is a pure overlay and does not enter layout.
+        // Without an explicit SetSize, hint returns 0 so it occupies no space in a VBox/HBox.
+        // Attach only at the top level via win.AddWidget().
 
         /// @brief Returns the explicit pref if set, otherwise 0 (a pure overlay takes no layout space, see above)
         float hintWidth() const override;
         /// @brief Same as hintWidth
         float hintHeight() const override;
 
-        // -------------------------------------------------------------------
-        //  Overlay / modal hit test (library-level convention, see the file header)
-        // -------------------------------------------------------------------
+        // Overlay / modal hit test (library-level convention, see the file header)
 
-        /// @brief Returns true when open -- lets Window defer this widget to the "top overlay phase" for painting
+        /// @brief Returns true when open, so Window defers this widget to the "top overlay phase" for painting.
         /// @note Returns false when closed; normally it is an ordinary widget that paints nothing.
         bool paintsOnTop() const override;
 
-        /// @brief Closed: never hit; **open: the entire client area counts as its own hittable region** (modal capture)
-        /// @note Clicks outside the panel do not pass through to the widgets below -- while open they receive no
-        ///       stateful input (press / wheel are all consumed in place by this widget).
+        /// @brief Closed: never hit; open: the entire client area is its own hittable region (modal capture).
+        /// @note While open, clicks outside the panel do not reach widgets below; press and wheel are consumed here.
         bool HitTest(float x, float y) const override;
 
-        // -------------------------------------------------------------------
-        //  Theme injection
-        // -------------------------------------------------------------------
+        // Theme injection
 
         /// @brief Re-injects styles from the theme (panel + menu item + shortcut + single-value colors)
         void ApplyTheme(const Theme& t) override;
 
-        // -------------------------------------------------------------------
-        //  Interaction events
-        // -------------------------------------------------------------------
+        // Interaction events
 
         bool OnMousePress(MouseEvent& e) override;
         bool OnMouseRelease(MouseEvent& e) override;
@@ -390,48 +327,43 @@ namespace Kit {
         /// @brief Default box style takes the theme's menu section (panel)
         const BoxStyle& themeBox(const Theme& t) const override;
 
-        /// @brief **Fully takes over** the base class paint template (see below)
-        /// @details
-        /// This widget has no "collapsed face", so its paint rules differ from other box widgets:
-        ///  - Closed: **paints nothing** -- must bypass the two gates of `BoxWidget::Paint`
-        ///    (0x0 geometry returns immediately; paints the box_'s shadow/border/background three layers first), otherwise
-        ///    it either paints nothing or leaves a 1x1 color dot. The overlay's "closed = completely nonexistent"
-        ///    must be guaranteed at the Paint level;
-        ///  - Open: calls `paintContent()` directly -- the panel's shadow / border / background / rows are all
-        ///    painted by itself (on the overlay rect at the anchor, unrelated to the widget's own rect).
+        /// @brief Fully overrides the base class paint template.
+        /// Closed: paints nothing, bypassing BoxWidget::Paint's geometry gate and shadow/border/background layers.
+        /// Open: calls paintContent() directly; the panel paints its own shadow/border/background/rows on the overlay rect.
         void Paint(FrameCollector& fc) const override;
 
-        /// @brief Paints: scrim + panel + rows (only called while open)
-        /// @note Native carrier mode: only the **scrim** is painted here (the panel is painted by the proxy inside OverlayWindow);
-        ///       fallback: both scrim and panel are painted here.
+        /// @brief Paints scrim + panel + rows; only called while open.
+        /// Native carrier mode: only the scrim is painted here (panel painted by the proxy inside OverlayWindow);
+        /// fallback: both scrim and panel.
         void paintContent(FrameCollector& fc) const override;
 
-        // -------------------------------------------------------------------
-        //  Popup panel (shared by the native carrier / self-painted overlay paths, same migration pattern as ComboBox)
-        // -------------------------------------------------------------------
+        // Popup panel shared by the native carrier and self-painted overlay paths.
 
         /// @brief Whether the popup panel is currently hosted by the native carrier (a separate Popup window)
         bool nativePopup() const;
 
         /// @brief Paints the panel into the given collector
-        /// @param localPopup true = origin at the panel's top-left corner (native carrier path); false = host window coordinates
+        /// @param localPopup true = origin at the panel's top-left corner (native carrier path);
+        /// false = host window coordinates
         void paintPopupInto(FrameCollector& fc, bool localPopup) const;
 
-        // ---- Panel interaction (coordinates are always host window coordinates; the native path is converted and forwarded by the carrier proxy) ----
+        // ---- Panel interaction: coordinates are always host window coordinates;
+        // the native path is converted and forwarded by the carrier proxy ----
         bool onPopupPress(MouseEvent& e);
         bool onPopupRelease(MouseEvent& e);
         bool onPopupMove(MouseEvent& e);
         bool onPopupWheel(MouseEvent& e);
         void onPopupLeave();
 
-        /// @brief Shows the native carrier (moves the panel into it when Popup is available; silently skipped on fallback platforms)
+        /// @brief Shows the native carrier, moving the panel into it when Popup is available;
+        /// silently skipped on fallback platforms.
         void showNativePopup();
 
         /// @brief Hides the native carrier (Hide, not destroy -- zero creation cost for frequent toggling)
         void hideNativePopup();
 
     private:
-        /// @brief Panel geometry (shared by painting and hit testing -- eliminates "looks like item 3, clicks item 2")
+        /// @brief Panel geometry shared by painting and hit testing, so visuals and clicks stay consistent.
         struct MenuGeom {
             float x = 0.0f;        /// < panel left edge (window coordinates, already clamped into the window)
             float y = 0.0f;        /// < panel top edge
@@ -463,13 +395,14 @@ namespace Kit {
         /// @brief Current effective panel width (override first, otherwise computed from content, fallback minimum width)
         float resolvedMenuWidth() const;
 
-        /// @brief User activates an item (the **only** activation exit: close menu first -> item action -> OnItemSelected)
+        /// @brief User activates an item; the only activation exit: close menu first, then item action, then OnItemSelected.
         void activateItem(int index);
 
         /// @brief Fires the registered activation callbacks (payload version first, then sender version)
         void notifyItemSelected(int index);
 
-        /// @brief Requests a repaint (silently skipped when no window is available -- an unmounted widget needs no repaint)
+        /// @brief Requests a repaint;
+        /// silently skipped when no window is available, since an unmounted widget needs no repaint.
         void requestRepaint();
 
         // ---- Data (moved with value semantics) ----
@@ -497,7 +430,7 @@ namespace Kit {
         TextStyle itemTextStyle_;      /// < menu item text style (theme-injected)
         TextStyle shortcutTextStyle_;  /// < shortcut hint text style (theme-injected)
 
-        //  Callbacks (std::function is movable, moved along with the implicit move constructor by AddWidget)
+        // Callbacks (std::function is movable, moved along with the implicit move constructor by AddWidget)
         ItemSelectedAction onSelected_;       /// < activation callback (with index)
         SelfAction         onSelectedSelf_;   /// < activation callback (self only)
         SelfAction         onClosed_;         /// < close notification (lifecycle)

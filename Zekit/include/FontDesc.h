@@ -1,5 +1,5 @@
 // FontDesc.h - "what font is wanted": file / pixel size / weight / italic.
-// The library uses it as the font-cache key; equal descs share one font resource.
+// Used as the font-cache key; equal descs share one font resource.
 // Empty file path = built-in default font. Underline/color/alignment live in TextStyle.
 
 #pragma once

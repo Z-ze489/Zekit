@@ -1,22 +1,7 @@
 // ZeDrawUtil.h - internal drawing helpers shared by new widgets (not part of the public API).
-//
-// Lives in Zekit/ (source root), not include/ - the same rule as ZeFrameCollector.h:
-// it knows FrameCollector / RoundedRectShape, so it is library-internal. Users only
-// ever get value interfaces (colors / radii / line widths) and never see these types.
-//
-// Why it exists: the "paint a rounded rect (all five SDF params required)" snippet
-// was copy-pasted into anonymous namespaces in ZePanel.cpp / ZeTabView.cpp /
-// ZeProgressBar.cpp / ZeSlider.cpp. If new widgets (cards / toolbars / sidebars /
-// collapse panels / pagers / breadcrumbs / steps / the two picker popups...) kept
-// copying it, one copy would eventually miss an SDF param - the symptom is
-// "rounded corners degrade to hard edges", silent, no error reported.
-// So new widgets always go through here instead of writing their own copy.
-//
-// All functions are inline: this header is included by several .cpp files;
-// without inline they would be multiply defined.
-// The namespace is Kit::drawutil (not Kit::detail): call sites read
-// drawutil::PaintRoundedRect(...) and are visibly using internal helpers.
-// See ZeFrameCollector.h for the AddShape / AddText / PushClip contracts.
+// Lives in Zekit/ because it knows FrameCollector / RoundedRectShape;
+// new widgets must call these instead of copying the rounded-rect SDF code.
+// All functions are inline; see ZeFrameCollector.h for the AddShape / AddText / PushClip contracts.
 
 #pragma once
 
@@ -38,31 +23,13 @@
 namespace Kit {
     namespace drawutil {
 
-        // =================================================================
-        //  Geometry: fit a rectangular item into a rounded container / circle
-        // =================================================================
-        //  Why this group exists: image primitives (FrameCollector::AddImage) land
-        //  as axis-aligned rectangles, and the render pipeline has NO rounded /
-        //  circular masking - SDF only applies to solid-color primitives (see the
-        //  UIVertex notes). So "keep images from poking out of the corners" is the
-        //  widget layer's own geometry job: getting it wrong shows right-angle
-        //  corners, and doing it ad hoc means every rounded container copies magic
-        //  numbers like 0.2929 / 0.7071.
-        //
-        //  Consolidated 2026-11-06: Card background image, Tooltip background
-        //  (rounded family / circle / star), and the image inside circular avatars
-        //  each had their own copy before; now they all go through here.
+        // Geometry helpers that fit an axis-aligned image rectangle inside a rounded or circular container.
+        // The render pipeline has no rounded/circular masking for images, so callers must inset the rect themselves.
+        // Use these instead of hard-coded magic numbers like 0.2929 / 0.7071.
 
-        // "Shoulder width" of a rounded rect: how much the largest axis-aligned
-        // inscribed rectangle must inset from each of the four sides.
-        // radius: corner radius (<= 0 returns 0).
-        // For radius r, the largest axis-aligned inscribed rectangle insets each
-        // side by r * (1 - 1/sqrt(2)) ≈ 0.2929r - its four corners then touch the
-        // four arcs (corner-to-center distance sqrt(2)*(r - d) = r).
-        // One-line derivation: corner (d, d) on the arc => (r-d)^2 + (r-d)^2 = r^2
-        // => d = r(1 - 1/sqrt(2)).
-        // For "fill to the edge" do not use a rounded container (this returns 0
-        // when radius = 0).
+        // Returns the inset from each side for the largest axis-aligned rectangle inscribed in a rounded rect.
+        // radius <= 0 returns 0; for radius r the inset is r * (1 - 1/sqrt(2)) ≈ 0.2929r.
+        // Do not use a rounded container for "fill to the edge" behavior.
         inline float CornerInset(float radius) {
             if (radius <= 0.0f) return 0.0f;
             constexpr float kOneMinusInvSqrt2 = 1.0f - 0.70710678118f;   // ≈ 0.2928932
@@ -70,16 +37,8 @@ namespace Kit {
         }
 
         // Largest axis-aligned inscribed rectangle inside a rounded rect (four out params).
-        // x,y,w,h: outer rect of the rounded shape.
-        // radius: corner radius (clamped internally to half the short side, same rule as AddRect).
-        // ox,oy,ow,oh: the inscribed rect (the caller's own variables).
-        //
-        // The input is the OUTER rect; whether to subtract the border first is the
-        // caller's decision: box widgets usually inset by the line width before
-        // calling (the border is not "usable" area), while a background image that
-        // must cover the inside of the box passes the already-inset rect.
-        // Degenerate sizes (w/h <= 0) return a zero-size rect; callers can simply
-        // check ow/oh > 0 - no need to re-check themselves.
+        // x,y,w,h: outer rect; radius clamped to half the short side. Caller decides whether to inset by border first.
+        // Degenerate sizes (w/h <= 0) return a zero-size rect; check ow/oh > 0.
         inline void InscribedRect(float x, float y, float w, float h, float radius,
             float& ox, float& oy, float& ow, float& oh) {
             if (w <= 0.0f || h <= 0.0f) {
@@ -94,19 +53,9 @@ namespace Kit {
             oh = std::max(0.0f, h - inset * 2.0f);
         }
 
-        // Largest axis-aligned inscribed SQUARE inside a circle (centered on the circle).
-        // cx,cy: circle center.
-        // radius: the circle's radius (NOT the bounding rect's half-width; for a
-        // star pass the inner radius).
-        // ox,oy,side: square top-left corner and side length.
-        //
-        // Side = sqrt(2) * r (the diagonal equals the diameter). Used to fit a
-        // rectangular image into non-rectangular containers: images inside circular
-        // avatars and circle / star bubble backgrounds.
-        //
-        // Stars need the INNER radius (the pentagram's concave vertex radius, 0.42R
-        // in this library) - passing the outer radius pokes the square's corners
-        // through the star points, looking like "the image is leaking out".
+        // Computes the largest axis-aligned square inscribed in a circle centered at cx,cy.
+        // radius is the circle's radius, not the bounding rect half-width; for a star pass the inner radius (0.42R here).
+        // Outputs square top-left corner ox,oy and side length (side = sqrt(2) * r).
         inline void InscribedSquare(float cx, float cy, float radius,
             float& ox, float& oy, float& side) {
             const float r = (radius > 0.0f) ? radius : 0.0f;
@@ -116,31 +65,16 @@ namespace Kit {
         }
 
         // Paint a rounded rectangle.
-        // fc: frame collector; x,y: top-left; w,h: size.
-        // radius: corner radius (clamped internally to half the short side).
+        // fc: frame collector; x,y: top-left; w,h: size; radius: corner radius (clamped to half the short side);
         // color: fill color (alpha 0 produces no primitives).
-        //
-        // All five SDF params MUST be passed (center x/y, half-width, half-height,
-        // corner radius) - missing any degrades the corners to "MSAA-only hard
-        // edges". And cx/cy must be the shape's OWN center: geometry expansion
-        // pivots around it. This is exactly why this function exists (hand copies
-        // by each widget tend to miss it).
+        // All five SDF params (center x/y, half-width, half-height, corner radius) MUST be passed;
         inline void PaintRoundedRect(FrameCollector& fc, float x, float y, float w, float h,
             float radius, const Color4f& color) {
             if (w <= 0.0f || h <= 0.0f || color.a <= 0.0f) return;
 
-            // 2026-10-27: take the 4-vertex + SDF fast path (FrameCollector::AddRect
-            // with radius) instead of building a RoundedRectShape. The latter samples
-            // 8 arc segments per corner and fans out to ~44 points - one rounded rect
-            // ≈126 vertices, while the shader already computes rounded coverage from
-            // the SDF params carried by each vertex; 4 vertices suffice, with
-            // analytic distances (smoother than polylines, no polygon facets).
-            // Measured (ZEKIT_TRACE_FRAME, 320 mixed widgets): vertices 61977 -> ~5k,
-            // frame collection dropped from 6-7ms to ~1ms.
-            //
-            // SDF only supports one radius for all four corners. Only when truly
-            // different per-corner radii are needed, fall back to
-            // fc.AddShape(RoundedRectShape(pos, size, rTL, rTR, rBR, rBL), ...).
+            // Uses the 4-vertex SDF fast path (FrameCollector::AddRect with radius) instead of building a RoundedRectShape.
+            // SDF supports only one radius for all four corners;
+            // fall back to fc.AddShape(RoundedRectShape(...)) only when per-corner radii differ.
             fc.AddRect(x, y, w, h, color, radius);
         }
 
@@ -154,36 +88,10 @@ namespace Kit {
         }
 
 
-        // Paint a box as "border underneath + background inset" (the library-wide border strategy).
-        // fc: frame collector.
-        // x,y,w,h: box rect; radius: corner radius.
-        // borderWidth: border line width (<= 0 or a transparent border color = no border).
-        // borderColor: border color.
-        // background: fill color (alpha 0 = paint the border ring only, no fill).
-        //
-        // With a background this is two rounded rects: the outer one fills the
-        // border color, the inner one insets by the line width and fills the
-        // background - so the "border" reads as an inner line: the geometry stays
-        // unchanged and neighbors are not pushed away. Same technique as
-        // BoxWidget::paintBox / Panel::Paint.
-        //
-        // When the background is transparent, do NOT keep the "outer fills all"
-        // two-rect approach: the inner skips a <= 0 entirely, so the outer
-        // border-color rect STAYS in place covering the whole rect - the symptom is
-        // "wanted an outline, got a solid block" (the ColorPicker popup going all
-        // gray came exactly from this: after the SV pad / hue strip / channel track
-        // gradients were painted, each was covered by its own transparent-background
-        // outline). So background.a <= 0 builds the ring from FOUR edges: top and
-        // bottom full-width, left and right nested between them - non-overlapping
-        // (low-alpha same color drawn twice makes dark corner dots).
-        //
-        // The four edges each use hard corners (radius 0): the ring width is usually
-        // 1-2px, the rounding difference is sub-pixel and far smaller than the
-        // "outline becomes a solid block" cost. With an opaque background the
-        // two-rect approach stays; corner alignment is guaranteed by shrinking both
-        // radii in sync (the inner ring must use radius - borderWidth, otherwise
-        // the two arcs misalign and corners end up thick on one side, thin on the
-        // other).
+        // Paint a box as border underneath + background inset;
+        // transparent background builds the ring from four non-overlapping edges.
+        // borderWidth <= 0 or transparent borderColor = no border; background alpha 0 = border ring only, no fill.
+        // Inner rect must use radius - borderWidth so the two arcs stay aligned.
         inline void PaintBox(FrameCollector& fc, float x, float y, float w, float h,
             float radius, float borderWidth,
             const Color4f& borderColor, const Color4f& background) {
@@ -195,7 +103,7 @@ namespace Kit {
                 return;
             }
 
-            // Transparent background = outline only: build the ring from four edges (why not fill-all, see the note above)
+            // Transparent background = outline only: build the ring from four edges.
             if (background.a <= 0.0f) {
                 const float bw = std::min(borderWidth, std::min(w, h) * 0.5f);
                 PaintRoundedRect(fc, x, y, w, bw, 0.0f, borderColor);                            // top
@@ -217,9 +125,7 @@ namespace Kit {
         }
 
         // Paint a thin horizontal line (separators / step connector lines / breadcrumb slash base).
-        // Uses a rounded rect, not LineShape: at 1-2px widths a rounded rect has
-        // natural antialiased edges and matches the library's other thin-line
-        // implementations (that is how all separators are drawn).
+        // Uses a rounded rect, not LineShape: at 1-2px widths a rounded rect has natural antialiased edges.
         inline void PaintHLine(FrameCollector& fc, float x, float y, float w, float thickness,
             const Color4f& color) {
             PaintRoundedRect(fc, x, y, w, thickness, thickness * 0.5f, color);
@@ -231,21 +137,12 @@ namespace Kit {
             PaintRoundedRect(fc, x, y, thickness, h, thickness * 0.5f, color);
         }
 
-        // =================================================================
-        //  Thick segments / arcs - the single implementation of "line" primitives
-        // =================================================================
-        //  Needed because FrameCollector::AddGeometry only accepts TRIANGLES, so
-        //  LineShape / LineStrip / LineLoop all draw nothing (silently skipped).
-        //  A "thick line" must therefore be decomposed into a quad + round caps at
-        //  both ends. Icons (glyph strokes / rings), grouped panels (notched border
-        //  outlines), loading animations (rotating arcs) all need this technique -
-        //  kept here so three copies do not drift and one does not forget the caps.
+        // Thick segments / arcs: the single implementation of "line" primitives.
+        // FrameCollector::AddGeometry only accepts TRIANGLES, so LineShape / LineStrip / LineLoop draw nothing;
+        // a thick line is decomposed into a quad plus round caps at both ends.
 
         // Paint a thick line with round caps (a quad + two circles of radius = half the line width).
-        // x1,y1,x2,y2: endpoints.
-        // thickness: line width in pixels.
         // roundCaps: true = round caps at both ends (default); false = flat (saves two circles).
-        //
         // Zero-length ends (x1==x2 && y1==y2) degenerate to a single dot.
         inline void PaintThickSegment(FrameCollector& fc, float x1, float y1, float x2, float y2,
             float thickness, const Color4f& color, bool roundCaps = true) {
@@ -279,11 +176,7 @@ namespace Kit {
         }
 
         // Paint an arc (a0 -> a1; screen coordinates: angles grow clockwise, 0 = right).
-        // cx,cy: center; r: radius.
-        // a0,a1: start/end angles in radians; a1 < a0 is supported (draws reversed).
-        // thickness: line width; caps are added by PaintThickSegment.
-        // segs: arc segment count (larger = smoother).
-        //
+        // a1 < a0 draws reversed; caps are added by PaintThickSegment.
         // For a full circle use PaintCircleOutline (it saves the two duplicated end caps).
         inline void PaintArc(FrameCollector& fc, float cx, float cy, float r,
             float a0, float a1, float thickness, const Color4f& color, int segs = 0) {
@@ -311,7 +204,7 @@ namespace Kit {
             }
         }
 
-        // Paint a CLOSED ring outline (approximated by a series of thick segments; the caps fill the joint).
+        // Paint a closed ring outline as thick segments; the caps fill the joints.
         // Equivalent to PaintArc(0, 2pi) but skips one duplicated pair of caps.
         inline void PaintCircleOutline(FrameCollector& fc, float cx, float cy, float r,
             float thickness, const Color4f& color, int segs = 24) {
@@ -336,13 +229,9 @@ namespace Kit {
         // 2 * pi.
         constexpr float kTau = 6.28318530717958647692f;
 
-        // Paint one line of text horizontally and vertically centered inside [x, x+w) x [y, y+h).
-        // fc: frame collector (used for measuring too, so measuring and drawing share one source).
-        // text: the text (UTF-8); font: the font; color: text color.
-        // Returns true if painted; false for empty text / zero size / font not ready.
-        // No ellipsis truncation here - callers that need it (breadcrumbs, step
-        // titles) handle it first via TextWidget::ellipsizeLine or clip to the rect
-        // themselves.
+        // Paint one line of text centered in [x, x+w) x [y, y+h); fc is used for both measuring and drawing.
+        // Returns false for empty text, zero size, or font not ready. No ellipsis truncation;
+        // callers must truncate or clip first.
         inline bool PaintTextCentered(FrameCollector& fc, std::string_view text,
             const FontDesc& font, float x, float y, float w, float h,
             const Color4f& color) {
@@ -379,8 +268,7 @@ namespace Kit {
         }
 
         // Scale a color's RGB by a factor (darken / brighten, alpha kept).
-        // Only for tweaks like "same hue one step darker"; for precision, use
-        // LerpColor toward black / white instead.
+        // Only for tweaks like "same hue one step darker"; for precision, use LerpColor toward black / white instead.
         inline Color4f ScaleRgb(const Color4f& c, float k) {
             return Color4f{ std::clamp(c.r * k, 0.0f, 1.0f),
                             std::clamp(c.g * k, 0.0f, 1.0f),
@@ -388,18 +276,14 @@ namespace Kit {
                             c.a };
         }
 
-        // Point-in-rect test (half-open range, matching hit testing: [x, x+w) x [y, y+h)).
+        // Point-in-rect test using half-open ranges [x, x+w) x [y, y+h), matching hit testing.
         inline bool HitRect(float px, float py, float x, float y, float w, float h) {
             return px >= x && px < x + w && py >= y && py < y + h;
         }
 
-        // =================================================================
-        //  Gradients
-        // =================================================================
-        //  No gradient primitive in this library, so a "gradient" = a series of thin
-        //  strips, each one interpolated color. The caller gives the strip count:
-        //  too few shows banding, too many burns vertices for nothing. Empirical:
-        //  28x18 strips (~500 quads) is enough in both looks and cost.
+        // Gradients are drawn as a series of thin strips, each one interpolated color; the caller gives the strip count.
+        // Too few strips shows banding, too many burns vertices for nothing;
+        // 28x18 strips (~500 quads) is enough in both looks and cost.
 
         // Paint a horizontal linear gradient (left to right).
         // from,to: the two end colors.
@@ -434,11 +318,9 @@ namespace Kit {
             }
         }
 
-        // Paint a hue strip (red -> yellow -> green -> cyan -> blue -> magenta -> red, horizontal).
+        // Paint a horizontal hue strip (red -> yellow -> green -> cyan -> blue -> magenta -> red).
         // saturation/value: which S/V level to render at (a pure hue strip = 1/1).
-        // The hue strip is the H axis of HSV and CANNOT be expressed as a two-color
-        // PaintHGradient (H is cyclic; crossing 0 degrees must wrap back to red) -
-        // hence the 6 hardcoded segments.
+        // H is cyclic, so this uses 6 hardcoded segments instead of a two-color PaintHGradient.
         inline void PaintHueStrip(FrameCollector& fc, float x, float y, float w, float h,
             float saturation, float value, int steps) {
             if (w <= 0.0f || h <= 0.0f) return;
@@ -467,9 +349,7 @@ namespace Kit {
         }
 
         // UTF-8 character boundary indices: 0, each character's start, ..., size().
-        // Slicing by BYTES would cut CJK / emoji into half characters (the renderer
-        // gets an invalid sequence = tofu boxes), so per-character operations must
-        // fetch the boundary table first.
+        // Per-character operations must fetch this table first; slicing by bytes would cut CJK/emoji into invalid sequences.
         inline std::vector<std::size_t> Utf8Boundaries(std::string_view s) {
             std::vector<std::size_t> out;
             out.reserve(s.size() + 1);
@@ -490,23 +370,9 @@ namespace Kit {
         }
 
         // Truncate one line of text to the available width, appending U+2026 ("...").
-        // fc: measurer (same glyph metrics as drawing).
-        // line: the whole original line (UTF-8); font: the font; avail: available width.
-        // Returns the truncated string (ellipsis included); an empty string when even
-        // the ellipsis does not fit.
-        //
-        // Same semantics and implementation constraints as TextWidget::ellipsizeLine:
-        // cut only at character boundaries; trailing spaces are eaten (avoiding
-        // "abc ...").
-        //
-        // Why a second copy exists: that one is a protected member of TextWidget,
-        // and the LayoutBase branch (cards / collapse panels / breadcrumbs / steps...)
-        // does not derive from TextWidget - the two inheritance branches never meet,
-        // so it cannot be called. Their titles need the same "ellipsis when it does
-        // not fit", so the tool lives in the shared drawing helpers.
-        //
-        // Measure first and do not call when it fits - this function assumes it does
-        // NOT fit and will actively eat characters before appending the ellipsis.
+        // fc: measurer (same glyph metrics as drawing); line: whole original line (UTF-8); font: the font;
+        // avail: available width.
+        // Returns the truncated string (ellipsis included), or empty when even the ellipsis does not fit. Call only when it does NOT fit.
         inline std::string Ellipsize(FrameCollector& fc, std::string_view line,
             const FontDesc& font, float avail) {
             if (line.empty() || avail <= 0.0f) return std::string();
@@ -535,23 +401,9 @@ namespace Kit {
         }
 
         // Paint a "box shadow" (the same rounded rect, expanded and translated).
-        // fc: frame collector.
-        // x,y,w,h: the box rect (the shadow is derived from it by offset / spread).
-        // radius: box corner radius.
-        // color: shadow color (alpha sets the intensity).
-        // offsetX,offsetY: shadow offset relative to the box.
-        // spread: expansion beyond the box on all sides.
-        // opacity: extra opacity multiplier (the box's own SetOpacity).
-        //
-        // Same approach as BoxWidget::paintShadow: a shadow is NOT a blur, but one
-        // rounded rect larger than the box and translated. There is no blur channel
-        // in this library, so "softness" is expressed with low alpha + small spread,
-        // not a Gaussian kernel.
-        //
-        // Paint the shadow BEFORE the box (the box covers its inner part); the
-        // expanded part falls outside the widget rect - the caller must ensure it
-        // is not clipped by the parent container, or call fc.ResetClip() before
-        // painting the shadow (popovers / cards that need "bleed").
+        // Call before painting the box;
+        // the expanded part falls outside the widget rect, so call fc.ResetClip() first if the parent would clip it.
+        // fc: frame collector; x,y,w,h: box rect; radius: corner radius; color: shadow color (alpha = intensity);
         inline void PaintShadow(FrameCollector& fc, float x, float y, float w, float h,
             float radius, const Color4f& color,
             float offsetX, float offsetY, float spread, float opacity = 1.0f) {
@@ -563,9 +415,8 @@ namespace Kit {
             c.a *= opacity;
             if (c.a <= 0.0f) return;
 
-            // The spread applies to all four sides, so width/height each add 2 * spread;
-            // the corner radius must grow with it, otherwise the expanded corners look
-            // squarer than the box's (the two arcs misalign).
+            // Spread applies to all four sides, so width/height each add 2 * spread;
+            // the corner radius must grow with it, otherwise the expanded corners look squarer than the box's (the two arcs misalign).
             const float r = (radius > 0.0f) ? (radius + spread) : 0.0f;
             PaintRoundedRect(fc, x + offsetX - spread, y + offsetY - spread,
                 w + spread * 2.0f, h + spread * 2.0f, r, c);
@@ -574,22 +425,10 @@ namespace Kit {
         // Chevron direction (pager prev/next, collapse indicator, drawer handle, step bars).
         enum class ChevronDir { Left, Right, Up, Down };
 
-        // Paint a "V" chevron pointing at dir.
-        // cx,cy: chevron center (where the tip side converges).
-        // size: half spread of the two arms (larger = wider).
-        // thickness: arm width.
-        // dir: direction (Down is the common "expanded" triangle head).
-        //
-        // Method: one four-point polygon (outer vertex = center, each arm has inner
-        // and outer corner points) + two endpoint circles.
-        // Why not LineStrip: FrameCollector::AddGeometry only accepts
-        // DrawMode::Triangles; line modes are skipped with a one-time log - nothing
-        // gets drawn. Why two extra circles: the polygon ends in right-angle cuts;
-        // adding a circle of radius = half the thickness makes round caps, matching
-        // the library-wide "thin lines are rounded rects / round caps" look.
-        //
-        // The tip side stays sharp (no circle) - that is the direction the arrow
-        // "points"; rounding it would hide the orientation.
+        // Paint a "V" chevron pointing at dir;
+        // cx,cy is the center, size the half spread of the arms, thickness the arm width.
+        // Draws one four-point polygon plus two endpoint circles for round caps; the tip side stays sharp.
+        // Must use triangles only: FrameCollector::AddGeometry skips line modes, so nothing would be drawn.
         inline void PaintChevron(FrameCollector& fc, float cx, float cy, float size,
             float thickness, ChevronDir dir, const Color4f& color) {
             if (size <= 0.0f || thickness <= 0.0f || color.a <= 0.0f) return;
@@ -612,12 +451,8 @@ namespace Kit {
             const float e2x = cx + ux * size - px * size;
             const float e2y = cy + uy * size - py * size;
 
-            // Two CONVEX quads (one per arm), not one concave hexagon: ear clipping
-            // does support concave polygons, but a thick V's notch-side vertices are
-            // extremely close and can numerically degenerate ("neither convex nor
-            // contained"). Two convex quads ALWAYS hold (convex polygons ear-clip
-            // cleanly). Each quad = center outer/inner two points + endpoint
-            // outer/inner two points, ordered so it does not self-intersect.
+            // Two convex quads (one per arm), not one concave hexagon: a thick V's notch-side vertices can numerically degenerate.
+            // Each quad = center outer/inner two points + endpoint outer/inner two points, ordered so it does not self-intersect.
             const float h = thickness * 0.5f;
 
             const auto armQuad = [&](float ex, float ey) {
@@ -633,25 +468,17 @@ namespace Kit {
             armQuad(e1x, e1y);
             armQuad(e2x, e2y);
 
-            // Round caps: a circle of radius = h at each end (quad endpoints are right-angle cuts)
+            // Round caps: a circle of radius h at each end (quad endpoints are right-angle cuts)
             PaintCircle(fc, e1x, e1y, h, color);
             PaintCircle(fc, e2x, e2y, h, color);
         }
 
-        // =================================================================
-        //  Alignment / box geometry / ellipsis - consolidated 2026-11-07
-        // =================================================================
-        //  These used to have one copy per widget (and the semantics had already
-        //  started to diverge):
-        //   - alignment conversion: TextWidget::alignOffsetX / RichText's AlignOffset / inline in Splitter;
-        //   - box inset: five copies across Slider / ProgressBar / Checkbox / RadioButton / ComboBox;
-        //   - ellipsis: five copies across TableView / TreeView / Toast / MenuModal / SubWindow,
-        //     two of them truncating bytes inconsistently with drawutil::Utf8Boundaries.
-        //  Unified here: one semantics, one place to fix.
+        // Alignment / box geometry / ellipsis helpers, consolidated so all widgets share one semantics.
+        // Horizontal alignment conversion: within leftover space rest, Left = 0 / Center = rest/2 / Right = rest.
+        // TextWidget::alignOffsetX forwards here (that protected interface stays).
 
         // Horizontal alignment conversion: within leftover space rest, Left = 0 / Center = rest/2 / Right = rest.
-        // TextWidget::alignOffsetX forwards here (that protected interface stays,
-        // because derived classes keep using it; the implementation is only this one).
+        // TextWidget::alignOffsetX forwards here; that protected interface stays for derived classes.
         inline float AlignOffsetX(TextHAlign a, float rest) {
             switch (a) {
             case TextHAlign::Left:   return 0.0f;
@@ -672,11 +499,8 @@ namespace Kit {
         }
 
         // Horizontal offset of one line inside its own row (rest = available width - line width).
-        // Returns the alignment offset only when the line fits; returns 0 when it
-        // does not (flush left, clipping finishes the job).
-        // Do NOT stack this on top of the whole text block's offset - that would
-        // center twice (symptom: a SetTextAlign(Center) input's text hugging the
-        // right edge).
+        // Returns 0 when the line does not fit (flush left, clipping finishes the job).
+        // Do NOT stack this on top of the whole text block's offset - that would center twice.
         inline float LineAlignX(TextHAlign a, float availW, float lineW) {
             const float rest = availW - lineW;
             return (rest > 0.0f) ? AlignOffsetX(a, rest) : 0.0f;
@@ -696,10 +520,9 @@ namespace Kit {
             return 0.5f * std::min(w, h);
         }
 
-        // Paint one shadow using the box's own shadow params (the same rounded rect, expanded + translated).
+        // Paint one shadow using the box's own shadow params (same rounded rect, expanded + translated).
         // box: provides shadow (enabled / offset / spread / color) and opacity.
-        // Same approach as BoxWidget::paintShadow. For boxes that are NOT this
-        // widget's box_ (popover boxes etc.) - the base class only paints its own.
+        // For boxes that are NOT this widget's box_ (popover boxes etc.); the base class only paints its own.
         inline void PaintBoxShadow(FrameCollector& fc, const BoxStyle& box,
             float x, float y, float w, float h, float radius) {
             const Shadow& sh = box.shadow;
@@ -715,7 +538,6 @@ namespace Kit {
         }
 
         // Split by '\n' (keeps empty lines; returns at least one line).
-        // Toast and Tooltip each had a word-for-word identical copy before.
         inline std::vector<std::string> SplitLines(std::string_view s) {
             std::vector<std::string> out;
             std::size_t start = 0;
@@ -729,20 +551,9 @@ namespace Kit {
             return out;
         }
 
-        // Truncate one line of text to the available width (returns it as-is when it
-        // fits; otherwise appends U+2026).
-        // fc: frame collector (measuring and drawing share one source).
-        // text: text (UTF-8); font: the font; avail: available width (<= 0 returns an empty string).
+        // Truncate one line of text to the available width; appends U+2026 when it does not fit.
+        // fc: frame collector (measuring and drawing share one source); avail <= 0 returns an empty string.
         // Returns the truncated text; an empty string when even the ellipsis does not fit.
-        //
-        // Division of labor vs Ellipsize: that one assumes "it does not fit" (the
-        // caller measured first); this one MEASURES FIRST - list / table / toast
-        // contexts where every line may be short use this, so call sites do not each
-        // write "return text if it fits".
-        //
-        // Cuts only at character boundaries (via Utf8Boundaries) and advances by
-        // binary search - for long text in narrow cells, per-character measuring is
-        // O(n^2) glyph metrics.
         inline std::string EllipsizeToWidth(FrameCollector& fc, std::string_view text,
             const FontDesc& font, float avail) {
             if (avail <= 0.0f) return std::string();

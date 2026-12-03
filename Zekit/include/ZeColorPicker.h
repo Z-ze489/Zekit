@@ -1,41 +1,7 @@
-/**
- * @file ZeColorPicker.h
- * @brief Color picker: a color swatch when collapsed, an HSV palette when expanded (swatch + hue bar + RGB/Hex)
- *
- * @details
- * `ColorPicker : TextWidget` -- collapsed state is "a color swatch + hex text";
- * click to pop up the palette: the SV swatch (saturation x value) at top left, a hue bar below,
- * then three R/G/B channel bars and a Hex input display, and finally "OK / Cancel".
- *
- * @par Why the popup is self-drawn (instead of stuffing in a bunch of child widgets)
- * Same reason as `DateTimePicker`, and more pronounced here: the palette requires dragging the cursor.
- * If the swatch / hue bar / channel bars were each focusable child widgets, dragging would trigger focus jumping between them,
- * and each jump triggers `OnFocusOut` -> popup closes -- dragging becomes impossible.
- * So all interaction inside the popup is handled by this widget itself: geometry is computed once (`computeLayout`),
- * shared by painting and hit testing; drag state (`dragging_`) is also maintained by this widget.
- *
- * @par How gradients are drawn
- * This library has no gradient primitive, so a gradient = a series of thin strips (`drawutil::PaintHGradient` /
- * `PaintVGradient`). The swatch uses 28 x 18 strips, a compromise between minimum acceptable appearance and vertex count:
- * more strips make no visual difference, fewer strips show banding.
- *
- * @par Usage
- * @code
- * Kit::ColorPicker cp;
- * cp.SetColor(Kit::Color4f::FromHex(0x2563EB));
- * cp.SetOnColorCommitted([](Kit::Widget& self, const Kit::Color4f& c) {
- *     std::printf("picked #%02X%02X%02X\n", (int)(c.r * 255), (int)(c.g * 255), (int)(c.b * 255));
- * });
- * win.AddWidget(cp);
- * @endcode
- *
- * @note "User confirmation" and "programmatic `SetColor`" are two paths: only the former triggers
- *       `SetOnColorCommitted` -- consistent with the library-wide loop-prevention convention.
- * @note The popup edits a draft (`draft_`); `Cancel` / `Esc` discards the draft.
- *
- * @see ZeDateTimePicker.h the same "overlay + draft + self-drawn popup" structure
- * @see ZeTheme.h          `ColorPickerStyle`
- */
+/// @file ZeColorPicker.h
+/// @brief Color picker: a color swatch when collapsed, an HSV palette when expanded (swatch + hue bar + RGB/Hex)
+/// The popup is self-drawn and handles all dragging itself; the popup edits a draft, and Cancel/Esc discards it.
+/// Only user confirmation triggers SetOnColorCommitted; programmatic SetColor does not.
 
 #pragma once
 #include "ZeTextWidget.h"
@@ -52,29 +18,22 @@ namespace Kit {
 
     class OverlayWindow;   /// < native popup carrier (shared per layer, see ZeOverlayWindow.h)
 
-    /**
-     * @brief Color picker
-     *
-     * @details
-     * Inheritance chain: `Widget -> BoxWidget -> TextWidget -> ColorPicker`.
-     * Theme section `colorPicker` (collapsed swatch + popup skeleton + channel text).
-     */
+    /// @brief Color picker
+    /// Theme section `colorPicker` (collapsed swatch + popup skeleton + channel text).
     class ColorPicker : public PopupHostWidget {
     public:
-        // Which Theme section `Kit::style<ColorPicker>` patches. Declared by the widget
-        // itself: a type must never be handed a section it does not read.
+        // Theme section patched by Kit::style<ColorPicker>;
+        // declared by the widget itself, since a type must never be handed a section it does not read.
         static ColorPickerStyle& StyleSlot(Theme& t) { return t.colorPicker; }
         ColorPicker();
 
-        /// @brief Destructor (defined in .cpp -- `unique_ptr<OverlayWindow>` needs the complete type)
+        /// @brief Destructor; defined in .cpp because unique_ptr<OverlayWindow> needs the complete type.
         ~ColorPicker() override;
 
         /// @brief Value semantics: moved with AddWidget (explicit destructor suppresses implicit move, must restore it)
         ColorPicker(ColorPicker&&) noexcept;
 
-        // -------------------------------------------------------------------
-        //  Color (data, not style)
-        // -------------------------------------------------------------------
+        // Color (data, not style)
 
         /// @brief Programmatic color set (does not trigger the commit callback)
         void SetColor(const Color4f& c);
@@ -89,29 +48,24 @@ namespace Kit {
         bool showsHex() const { return showHex_; }
 
         /// @brief Display format string: supports `%R` `%G` `%B` `%A` (0~255 / alpha 0~255), `%r` `%g` `%b` (float, two decimals)
-        /// @note Empty string = built-in (`"#RRGGBB"`).
+        /// Empty string = built-in (`"#RRGGBB"`).
         void SetFormat(std::string fmt);
         /// @brief Current format string
         const std::string& format() const { return format_; }
 
-        // -------------------------------------------------------------------
-        //  Popup
-        // -------------------------------------------------------------------
+        // Popup
 
         /// @brief Programmatically open / close the popup (does not trigger callbacks)
         bool SetOpen(bool open);
         /// @brief Whether the popup is open
         bool isOpen() const { return open_; }
 
-        /// @brief Optional swatch presets (lists common colors at the top of the popup, click to select)
-        /// @note Empty = no preset row shown
+        /// @brief Optional swatch presets shown at the top of the popup; click to select. Empty = no preset row shown.
         void SetPresets(const std::vector<Color4f>& presets);
         /// @brief Current presets
         const std::vector<Color4f>& presets() const { return presets_; }
 
-        // -------------------------------------------------------------------
-        //  Callbacks (triggered only on the user path)
-        // -------------------------------------------------------------------
+        // Callbacks (triggered only on the user path)
 
         /// @brief User confirmed a new color ("OK" / dragging end does not auto-confirm)
         void SetOnColorCommitted(SelfAction1<const Color4f&> cb) { onCommitted_ = std::move(cb); }
@@ -119,29 +73,22 @@ namespace Kit {
         void SetOnColorCommitted(SelfAction cb) { onCommittedSelf_ = std::move(cb); }
 
         /// @brief Color changed (fired on every drag step, for live preview)
-        /// @note Separating this from "commit" is deliberate: callers can choose "live preview but persist only on commit".
+        /// @note Separate from commit so callers can preview live but persist only on commit.
         void SetOnColorChanged(SelfAction1<const Color4f&> cb) { onChanged_ = std::move(cb); }
 
-        // -------------------------------------------------------------------
-        //  Measurement protocol
-        // -------------------------------------------------------------------
+        // Measurement protocol
         float hintWidth() const override;
         float hintHeight() const override;
 
-        // -------------------------------------------------------------------
-        //  Overlay protocol (three pieces, all required)
-        // -------------------------------------------------------------------
+        // Overlay protocol: all three pieces below are required.
         bool paintsOnTop() const override;
         bool HitTest(float x, float y) const override;
 
-        // -------------------------------------------------------------------
-        //  Theme
-        // -------------------------------------------------------------------
+        // Theme
         void ApplyTheme(const Theme& t) override;
 
         // -------------------------------------------------------------------
-        //  Painting / events
-        // -------------------------------------------------------------------
+        // Painting / events
         // @brief Collapsed swatch + Hex text -> popup (swatch / hue bar / channels / buttons)
         void Paint(FrameCollector& fc) const override;
 
@@ -157,9 +104,7 @@ namespace Kit {
         const TextStyle& themeText(const Theme& t) const override;
 
     private:
-        // ===================================================================
-        //  Geometry (shared by painting and hit testing, single copy)
-        // ===================================================================
+        // Geometry shared by painting and hit testing, single copy.
 
         /// @brief Popup outer rectangle
         struct PopupGeom {
@@ -182,9 +127,7 @@ namespace Kit {
         /// @brief Popup outer rectangle (= convenience accessor for `computeLayout().panel`)
         PopupGeom computePopup() const;
 
-        // -------------------------------------------------------------------
-        //  Native popup carrier (OverlayWindow path; always null on fallback platforms)
-        // -------------------------------------------------------------------
+        // Native popup carrier (OverlayWindow path; always null on fallback platforms)
 
         /// @brief Popup "logically exists and anchor is visible" (criterion shared by both paths)
         bool popupActive() const;
@@ -215,9 +158,7 @@ namespace Kit {
         };
         Hit hitTestPopup(float px, float py) const;
 
-        // ===================================================================
-        //  Interaction
-        // ===================================================================
+        // Interaction
 
         /// @brief State change on the user path
         void handlePress(const Hit& h, float px, float py);
@@ -240,9 +181,7 @@ namespace Kit {
         /// @brief Whether the popup anchor is actually visible
         bool popupAnchorVisible() const;
 
-        // ===================================================================
-        //  HSV / Hex conversion
-        // ===================================================================
+        // HSV / Hex conversion
 
         /// @brief Re-decompose the current draft RGB into H/S/V (0~1, H in degrees 0~360)
         void syncHsvFromRgb();
@@ -254,18 +193,14 @@ namespace Kit {
         /// @brief Hit point of swatch / hue bar / channel bar (shared by painting and hit testing), returns false if out of bounds
         bool zoneRect(Zone z, float& x, float& y, float& w, float& h) const;
 
-        // ===================================================================
-        //  Paint sub-steps
-        // ===================================================================
+        // Paint sub-steps.
 
         /// @brief Paint collapsed state: swatch + hex text
         void paintFace(FrameCollector& fc) const override;
         /// @brief Paint popup
         void PaintPopup(FrameCollector& fc, const Layout& L, const Theme& theme) const;
 
-        // ===================================================================
-        //  State
-        // ===================================================================
+        // State
 
         Color4f value_{ 0.0f, 0.0f, 0.0f, 1.0f };   /// < committed color
         Color4f draft_{ 0.0f, 0.0f, 0.0f, 1.0f };   /// < draft being edited in the popup
@@ -280,7 +215,7 @@ namespace Kit {
         std::vector<Color4f> presets_;
 
         // ---- interaction transient ----
-        //  NOTE `open_` and carrier `popupOverlay_` have moved up to PopupHostWidget (shared by the four popup widgets)
+        // open_ and popupOverlay_ live in PopupHostWidget, shared by the four popup widgets.
         bool  dragging_ = false;
         Zone  dragZone_ = Zone::None;
         Hit   hover_;
@@ -289,7 +224,7 @@ namespace Kit {
         ColorPickerStyle styleTheme_;
 
         // ---- callbacks ----
-        //  `std::function` is movable and is moved along with this class's implicit move constructor by AddWidget.
+        // std::function is movable and is moved along with this class's implicit move constructor by AddWidget.
         SelfAction1<const Color4f&> onCommitted_;      /// < user commit (user path only)
         SelfAction                  onCommittedSelf_;  /// < user commit (sender only)
         SelfAction1<const Color4f&> onChanged_;        /// < color changed (including during drag)

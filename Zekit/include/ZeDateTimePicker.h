@@ -1,43 +1,7 @@
-/**
- * @file ZeDateTimePicker.h
- * @brief Date-time picker: an input box when collapsed, a calendar popup panel (with time) when expanded
- *
- * @details
- * `DateTimePicker : TextWidget` -- the collapsed state is "an input box with a calendar icon";
- * clicking it pops up a calendar popup panel where you can page months, click days, adjust time, then press "OK"
- * in the panel or press `Enter` to confirm.
- *
- * @par Why the popup panel is custom-drawn (instead of stuffing in a bunch of child widgets)
- * If the cells in the popup panel were child widgets, they would have to be focusable (otherwise clicking them would have focus arbitration clear
- * focus -> `OnFocusOut` -> the popup panel closes immediately, unusable). And once there are focusable child widgets,
- * focus would jump back and forth inside the popup panel, likewise triggering close. So all interaction in the popup panel is handled by this widget
- * itself: geometry is computed once (`computePopup` / `layoutCells`), shared by paint and hit test;
- * keyboard events are also all dispatched in this widget's `OnKeyPress`. This is the same path as the `ComboBox` popup panel.
- *
- * @par Calendar algorithm
- * All integer arithmetic, no time zone, no system calls (see `ZeDateTime.h`). "What weekday is the 1st of this month"
- * uses Zeller's congruence, no table and no loop.
- *
- * @par Usage
- * @code
- * Kit::DateTimePicker picker;
- * picker.SetShowTime(true, false);                  // with time, without seconds
- * picker.SetValue({ 2026, 3, 14, 9, 30, 0 });
- * picker.SetOnValueCommitted([](Kit::Widget& self, const Kit::DateTime& v) {
- *     std::printf("selected %04d-%02d-%02d %02d:%02d\n", v.year, v.month, v.day, v.hour, v.minute);
- * });
- * win.AddWidget(picker);
- * @endcode
- *
- * @note "User changed and confirmed" and "program `SetValue`" are two paths: only the former triggers the callback
- *       -- the same rule as `TabView` / `ComboBox` / `Slider`.
- * @note What is edited in the popup panel is a draft (`draft_`); pressing "Cancel" or `Esc` discards the draft,
- *       only pressing "OK" or `Enter` writes back to `value_` and invokes the callback. So "open then change your mind" is safe.
- *
- * @see ZeDateTime.h       calendar algorithm and the `DateTime` value type
- * @see ZeComboBox.h       the same "floating popup panel" reference implementation
- * @see ZeColorPicker.h    another picker of the same family
- */
+/// @file ZeDateTimePicker.h
+/// @brief Date-time picker: an input box when collapsed, a calendar popup panel (with time) when expanded
+/// Popup cells are not child widgets;
+/// all popup interaction is handled by this widget, so geometry must be computed once and shared by paint and hit test.
 
 #pragma once
 #include "ZeTextWidget.h"
@@ -54,17 +18,12 @@ namespace Kit {
 
     class OverlayWindow;   /// < native popup panel carrier (shared per layer, see ZeOverlayWindow.h)
 
-    /**
-     * @brief Date-time picker
-     *
-     * @details
-     * Inheritance chain: `Widget -> BoxWidget -> TextWidget -> DateTimePicker`.
-     * The theme takes the `datePicker` section (collapsed-state box + popup panel skeleton + text of each part).
-     */
+    /// @brief Date-time picker
+    /// Theme uses the `datePicker` section (collapsed-state box, popup panel skeleton, text of each part).
     class DateTimePicker : public PopupHostWidget {
     public:
-        // Which Theme section `Kit::style<DateTimePicker>` patches. Declared by the widget
-        // itself: a type must never be handed a section it does not read.
+        // Theme section patched by Kit::style<DateTimePicker>;
+        // declared by the widget so a type is never given a section it does not read.
         static DatePickerStyle& StyleSlot(Theme& t) { return t.datePicker; }
         DateTimePicker();
 
@@ -73,12 +32,10 @@ namespace Kit {
 
         /// @brief Value semantics: moved along with AddWidget
         /// @note Must be explicitly restored: the explicit destructor above suppresses the implicit move constructor, and widgets
-        ///       have value semantics, `AddWidget` moves them -- without it the whole tree fails to compile (same pitfall as section 26).
+        /// have value semantics, `AddWidget` moves them -- without it the whole tree fails to compile (same pitfall as section 26).
         DateTimePicker(DateTimePicker&&) noexcept;
 
-        // -------------------------------------------------------------------
-        //  Value (data, not style -- changing theme does not reset)
-        // -------------------------------------------------------------------
+        // Value (data, not style; changing theme does not reset)
 
         /// @brief Sets the value programmatically (does not trigger the callback; automatically clamped to a valid date)
         void SetValue(const DateTime& v);
@@ -86,7 +43,7 @@ namespace Kit {
         const DateTime& Value() const { return value_; }
 
         /// @brief Selectable range (default is very wide); setting the range clamps the current value into it
-        /// @note Dates out of range in the popup panel are drawn gray and cannot be clicked (equivalent to the `SetItemEnabled` semantics).
+        /// @note Dates out of range in the popup panel are drawn gray and cannot be clicked.
         void SetRange(const DateTime& minValue, const DateTime& maxValue);
         /// @brief Minimum selectable value
         const DateTime& MinValue() const { return minValue_; }
@@ -101,16 +58,14 @@ namespace Kit {
         /// @brief Whether to show seconds
         bool showsSeconds() const { return showSeconds_; }
 
-        /// @brief Display format string (`%Y`/`%m`/`%d`/`%H`/`%M`/`%S`) -- empty string = use built-in format
-        /// @note The built-in format is chosen automatically by `showsTime()` / `showsSeconds()`
-        ///       (`"YYYY-MM-DD"` / `"YYYY-MM-DD HH:MM"` / `"...:SS"`).
+        /// @brief Display format string (`%Y`/`%m`/`%d`/`%H`/`%M`/`%S`); empty string = use built-in format
+        /// @note Built-in format is chosen automatically by `showsTime()` / `showsSeconds()`
+        /// (`"YYYY-MM-DD"` / `"YYYY-MM-DD HH:MM"` / `"...:SS"`).
         void SetFormat(std::string fmt);
         /// @brief Current format string (empty = built-in)
         const std::string& format() const { return format_; }
 
-        // -------------------------------------------------------------------
-        //  Popup panel
-        // -------------------------------------------------------------------
+        // Popup panel
 
         /// @brief Opens / closes the popup panel programmatically (does not trigger the callback)
         /// @return Whether it is open after the request
@@ -121,38 +76,31 @@ namespace Kit {
         /// @brief Jumps to "today" (uses system local time; silently does nothing on failure)
         void SelectToday();
 
-        // -------------------------------------------------------------------
-        //  Callbacks (triggered only on the user path)
-        // -------------------------------------------------------------------
+        // Callbacks (triggered only on the user path)
 
         /// @brief The user confirmed a new value ("OK" button / `Enter`)
-        /// @note Triggered only on the user path; program `SetValue` does not send it (prevents loops, consistent across the library).
+        /// @note Triggered only on the user path; program `SetValue` does not send it.
         void SetOnValueCommitted(SelfAction1<const DateTime&> cb) { onCommitted_ = std::move(cb); }
         /// @brief User confirmation callback (form that only cares about the sender)
         void SetOnValueCommitted(SelfAction cb) { onCommittedSelf_ = std::move(cb); }
 
-        /// @brief Value changed (confirmation / cancel / programmatic set all count) -- only notifies that "the display needs updating"
+        /// @brief Value changed (confirmation / cancel / programmatic set all count);
+        /// only notifies that the display needs updating
         void SetOnValueChanged(SelfAction1<const DateTime&> cb) { onChanged_ = std::move(cb); }
 
-        // -------------------------------------------------------------------
-        //  Measurement protocol
-        // -------------------------------------------------------------------
+        // Measurement protocol
         float hintWidth() const override;
         float hintHeight() const override;
 
-        // -------------------------------------------------------------------
-        //  Overlay protocol (three pieces, all required -- see the notes in ZeComboBox.cpp)
-        // -------------------------------------------------------------------
+        // Overlay protocol: paintsOnTop and HitTest are required alongside the hint size overrides.
         bool paintsOnTop() const override;
         bool HitTest(float x, float y) const override;
 
-        // -------------------------------------------------------------------
-        //  Theme
-        // -------------------------------------------------------------------
+        // Theme
         void ApplyTheme(const Theme& t) override;
 
         // -------------------------------------------------------------------
-        //  Paint / events
+        // Paint / events
         // -------------------------------------------------------------------
         // @brief Face (date text + calendar icon) -> popup panel (header / weekdays / grid / time / buttons)
         void Paint(FrameCollector& fc) const override;
@@ -169,9 +117,7 @@ namespace Kit {
         const TextStyle& themeText(const Theme& t) const override;
 
     private:
-        // ===================================================================
-        //  Popup panel geometry (shared by paint and hit test -- only one copy)
-        // ===================================================================
+        // Popup panel geometry shared by paint and hit test; keep a single copy.
 
         /// @brief Popup panel rectangle
         struct PopupGeom {
@@ -179,7 +125,7 @@ namespace Kit {
         };
         PopupGeom computePopup() const;
 
-        /// @brief Rectangles of each block inside the popup panel (computed all at once, shared by paint and hit test)
+        /// @brief Rectangles of each block inside the popup panel, computed all at once and shared by paint and hit test.
         struct Layout {
             PopupGeom panel;
             float headY = 0.0f, headH = 0.0f;        /// < header (year-month + page arrows)
@@ -207,16 +153,15 @@ namespace Kit {
         };
         Hit hitTestPopup(float px, float py) const;
 
-        // -------------------------------------------------------------------
-        //  Native popup panel carrier (OverlayWindow path; always null on fallback platforms)
-        // -------------------------------------------------------------------
+        // Native popup panel carrier (OverlayWindow path; always null on fallback platforms)
 
-        /// @brief Popup panel rectangle (the base class uses it to place the carrier; returns false = should not pop up right now)
+        /// @brief Popup panel rectangle (the base class uses it to place the carrier;
+        /// returns false = should not pop up right now)
         bool popupRect(float& x, float& y, float& w, float& h) const override;
         /// @brief Should be dismissed (taken over by the same layer / clicked elsewhere on the host)
         void dismissPopup() override;
 
-        /// @brief Paints only the popup panel (with `localPopup=true`, origin is the popup panel's top-left corner)
+        /// @brief Paints only the popup panel; with `localPopup=true` the origin is the popup panel's top-left corner.
         void paintPopupInto(FrameCollector& fc, bool localPopup) const override;
 
         /// @brief Mouse inside the carrier (coordinates are already in host space)
@@ -226,33 +171,27 @@ namespace Kit {
         bool onPopupWheel(MouseEvent& e) override;
         void onPopupLeave() override;
 
-        /// @brief Date of the cell at `index` (0~41); `outOfMonth` indicates it does not belong to the currently displayed month
+        /// @brief Date of the cell at `index` (0~41);
+        /// `outOfMonth` indicates it does not belong to the currently displayed month
         void cellDate(int index, int& y, int& m, int& d, bool& outOfMonth) const;
 
-        // -------------------------------------------------------------------
-        //  Paint sub-steps (split out of Paint for readability and locating)
-        // -------------------------------------------------------------------
+        // Paint sub-steps, split out of Paint for readability and locating.
 
         /// @brief Paints the collapsed-state face: date text (left) + calendar icon (right)
-        /// @details
-        /// WARNING: the date text must be explicitly painted here: this class's value lives in `value_` (`DateTime`),
-        /// it never writes the base class's `text_`, so the default path of `TextWidget::paintContent` that "paints text_"
-        /// is empty here -- missing this step means "no date in the input box"
-        /// (`formatValue` is only called in `hintWidth`, so the width is measured but nobody paints it).
+        /// The date text must be painted here explicitly: the value lives in `value_`, never in the base `text_`, so the default
+        /// `TextWidget::paintContent` path paints nothing; skipping this step leaves the input box with no date.
         void paintFace(FrameCollector& fc) const override;
 
         /// @brief Paints the whole popup panel (skeleton + header + weekdays + grid + time + buttons)
-        /// @param L     the already-computed layout (do not recompute here -- that would break "geometry has only one copy")
-        /// @param theme the theme (skeleton colors come from `fc.GetTheme()`; passing it in here only saves one call)
+        /// @param L the already-computed layout; do not recompute here
+        /// @param theme the theme; skeleton colors come from `fc.GetTheme()`
         void PaintPopup(FrameCollector& fc, const Layout& L, const Theme& theme) const;
 
-        // ===================================================================
-        //  State changes (unified funnel for the user path)
-        // ===================================================================
+        // State changes (unified funnel for the user path)
 
         /// @brief The user clicked a zone
         void handleZone(const Hit& h);
-        /// @brief Writes the draft back to the value + invokes the callback (the user path's "OK")
+        /// @brief Writes the draft back to the value and invokes the callback (the user path's "OK")
         void commitDraft();
         /// @brief Discards the draft (the user path's "Cancel" / `Esc`)
         void cancelDraft();
@@ -265,7 +204,7 @@ namespace Kit {
         int wantMinute() const;
         int wantSecond() const;
 
-        /// @brief Opens the popup panel (copies the current value into the draft and aligns the displayed month to the current value)
+        /// @brief Opens the popup panel; copies the current value into the draft and aligns the displayed month to it.
         void openPopup();
         /// @brief Closes the popup panel
         void closePopup();
@@ -277,9 +216,8 @@ namespace Kit {
         void requestRepaint();
 
         /// @brief Unified funnel for "text changed -> natural size changed too"
-        /// @note This class derives from the `TextWidget` branch and does not have `LayoutBase::Invalidate()`
-        ///       (that only exists on layout containers) -- rely on `notifyLayoutInputChanged()` to let
-        ///       the host know to re-layout, plus one more repaint request.
+        /// @note Derives from TextWidget, so no LayoutBase::Invalidate();
+        /// call notifyLayoutInputChanged() to trigger host re-layout, then request a repaint.
         void markMeasureDirty();
 
         /// @brief Whether the popup panel anchor is actually visible (does not pop up if hidden / clipped anywhere up the parent chain)
@@ -288,9 +226,7 @@ namespace Kit {
         /// @brief Comparison of two date-times (used for range clamping)
         static bool Less(const DateTime& a, const DateTime& b);
 
-        // ===================================================================
-        //  State
-        // ===================================================================
+        // State
 
         DateTime value_{};        /// < confirmed value
         DateTime draft_{};        /// < draft being edited in the popup panel
@@ -306,7 +242,7 @@ namespace Kit {
         int shownMonth_ = 1;
 
         // ---- interaction transients (do not change data, no markStyled needed) ----
-        //  * `open_` and the carrier `popupOverlay_` have been moved up to PopupHostWidget
+        // open_ and the carrier popupOverlay_ live in PopupHostWidget.
         bool  pressedInPopup_ = false;
         Hit   hover_;             /// < currently hovered zone (used for highlight painting)
 
@@ -314,7 +250,7 @@ namespace Kit {
         DatePickerStyle styleTheme_;
 
         // ---- callbacks ----
-        //  `std::function` is movable and is moved along with this class's implicit move constructor by AddWidget.
+        // std::function is movable and is moved along with this class's implicit move constructor by AddWidget.
         SelfAction1<const DateTime&> onCommitted_;      /// < user confirmation (user path only)
         SelfAction                   onCommittedSelf_;  /// < user confirmation (sender only)
         SelfAction1<const DateTime&> onChanged_;        /// < value change (also sent on programmatic set)

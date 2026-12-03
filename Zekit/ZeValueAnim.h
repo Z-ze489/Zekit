@@ -1,23 +1,6 @@
-/**
- * @file ZeValueAnim.h
- * @brief Library-internal: the single implementation of value animation (easing + frame pacing) and "current milliseconds"
- *
- * @details
- * The animation logic of `Slider` and `ProgressBar` used to be two verbatim-identical 31-line copies:
- * the same ease-out cubic, the same "schedule the next frame by remaining time" pacing, the same "land exactly on the value at the deadline".
- * The feel must be identical on both sides (two widgets in the same app animating at different speeds looks sloppy),
- * so the logic can only exist once.
- *
- * This deliberately introduces no window/paint dependency: this function only computes "what value this frame has and how many milliseconds remain",
- * and frame continuation (`Window::RequestFrameWake`) is done by the caller -- so this header can be included by any
- * widget, and there is no hidden reentrancy surface.
- *
- * @par Easing
- * ease-out cubic: `1 - (1 - t)^3`, fast start, slow finish. All value animations in the library use it.
- *
- * @see Slider::stepAnimation  use site one
- * @see ProgressBar::stepAnimation  use site two
- */
+/// @file ZeValueAnim.h
+/// @brief Library-internal: single implementation of value animation (easing + frame pacing) and "current milliseconds"
+/// Caller must drive frame continuation (Window::RequestFrameWake); this header has no window/paint dependency.
 
 #pragma once
 
@@ -28,8 +11,7 @@ namespace Kit {
     namespace detail {
 
         /// @brief Monotonic millisecond counter (`steady_clock`)
-        /// @note Independent of system time; used only for "how much elapsed between two samples".
-        ///       Toast / Tooltip / ProgressBar / Slider each previously had their own copy of the same implementation.
+        /// Independent of system time; used only for "how much elapsed between two samples".
         inline long long NowMs() {
             return std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -42,17 +24,10 @@ namespace Kit {
             bool  done = false;   /// < true = this frame reached the endpoint (the caller should clear `animating_`)
         };
 
-        /**
-         * @brief Advances a value animation by one frame
-         * @param from    Start value of this animation round (the value recorded at the start)
-         * @param target  Target value
-         * @param startMs Start time of this animation round (same clock as `NowMs()`)
-         * @param durMs   Total duration (<= 0 means no animation, land the value directly)
-         * @return This frame's value + remaining time
-         *
-         * @note On reaching the endpoint, return `target` exactly; do not approach it via floating-point interpolation --
-         *       otherwise it ends up stuck at 0.9999 and the progress bar looks "a hair short of full".
-         */
+        /// @brief Advances a value animation by one frame
+        /// @param durMs Total duration (<= 0 means no animation, land the value directly)
+        /// @return This frame's value + remaining time;
+        /// on reaching the endpoint, return `target` exactly, not via interpolation
         inline ValueAnimStep StepValueAnim(float from, float target,
             long long startMs, int durMs) {
             ValueAnimStep out;
