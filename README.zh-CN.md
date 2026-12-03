@@ -28,8 +28,11 @@
 - **完整中文输入** —— IMM32：合成拼音自绘、候选窗跟随光标、结果提交去重
 - **主题系统** —— 亮/暗双主题 + 六态取色，每个颜色槽可覆写，可跟随系统深色模式
 - **全局控件样式** —— `Kit::style<Kit::Button>.Set(...)` 一次设定全进程 Button 的样式
-  （样式类型由控件类型自动推导：`Button` -> `ButtonStyle`，`Card` -> `CardStyle`）；
-  单个实例用 `SetUseGlobalStyle(false)` 绕开，继续跟随普通主题。
+  （样式结构由控件类型自动推导：`Button` -> `ButtonStyle`，`Card` -> `CardStyle`）。
+  变体用**类型标签**选择，没有字符串、没有样式表文本：
+  `style<Kit::Button, Primary>.Set(...)` + `btn.SetStyle<Primary>()`。
+  `SetGeometry({ w, h })` 设尺寸（位置归布局管），字号在样式结构里
+  （`s.text.font.pixelSize`）。单个实例用 `SetUseGlobalStyle(false)` 绕开。
   覆盖在注入前折进主题副本，切换主题不会丢。
 - **多窗口** —— 任意多个窗口并存，一处 `exec()` 驱动全部
 - **统一回调协议** —— 每个 `SetOnXxx` 都有无参版和收发件人 `Widget&` 版，

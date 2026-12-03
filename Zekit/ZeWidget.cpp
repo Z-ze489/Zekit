@@ -37,6 +37,11 @@ namespace Kit {
         , disabled_(other.disabled_)
         , styled_(other.styled_)
         , useGlobalStyle_(other.useGlobalStyle_)
+        , styleTag_(other.styleTag_)
+        , geoBaseW_(other.geoBaseW_), geoBaseH_(other.geoBaseH_)
+        , geoBaseMinW_(other.geoBaseMinW_), geoBaseMinH_(other.geoBaseMinH_)
+        , geoBaseMaxW_(other.geoBaseMaxW_), geoBaseMaxH_(other.geoBaseMaxH_)
+        , geoOverridden_(other.geoOverridden_)
         , margin_(other.margin_)
         , flexGrow_(other.flexGrow_)
         , alignSelf_(other.alignSelf_)
@@ -696,6 +701,58 @@ namespace Kit {
         if (Window* win = window())
             win->RefreshWidgetStyle(*this);
 
+        RequestWindowRedraw();
+    }
+
+    void Widget::SetStyleTag(std::type_index tag) {
+        if (styleTag_ == tag && useGlobalStyle_) return;
+        styleTag_ = tag;
+        useGlobalStyle_ = true;      // "use this style" implies "use the global table"
+
+        if (Window* win = window())
+            win->RefreshWidgetStyle(*this);
+
+        RequestWindowRedraw();
+    }
+
+    void Widget::ClearStyle() {
+        if (!hasStyleTag()) return;
+        styleTag_ = std::type_index(typeid(void));
+
+        if (Window* win = window())
+            win->RefreshWidgetStyle(*this);
+
+        RequestWindowRedraw();
+    }
+
+    void Widget::PushGlobalGeometry() {
+        if (geoOverridden_) return;
+
+        // Save the size intent as it was BEFORE the override. prefW_/prefH_ are
+        // the "what the user asked for" values that layout restores each round,
+        // so they are the right thing to put back.
+        geoBaseW_    = prefW_;
+        geoBaseH_    = prefH_;
+        geoBaseMinW_ = minW_;
+        geoBaseMinH_ = minH_;
+        geoBaseMaxW_ = maxW_;
+        geoBaseMaxH_ = maxH_;
+        geoOverridden_ = true;
+    }
+
+    void Widget::PopGlobalGeometry() {
+        if (!geoOverridden_) return;
+        geoOverridden_ = false;
+
+        // Constraints first, then the size (SetSize clamps), mirroring the
+        // order ApplyGeometryTo uses on the way in.
+        SetMinSize(geoBaseMinW_, geoBaseMinH_);
+        SetMaxSize(geoBaseMaxW_, geoBaseMaxH_);
+        SetSize(geoBaseW_, geoBaseH_);
+
+        // Sizes are layout input: tell the parent so the row/column reflows
+        // around the restored natural size.
+        notifyLayoutInputChanged();
         RequestWindowRedraw();
     }
 

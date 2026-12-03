@@ -6,6 +6,7 @@
 #include <functional>   // std::function (file-drop callbacks / widget On* callbacks)
 #include <memory>
 #include <string>
+#include <typeindex>    // std::type_index - the selected global style tag (see SetStyle<Tag>)
 #include <type_traits>
 #include <typeinfo>     // typeid(...) - reports real host/child class names on misplacement
 #include <utility>
@@ -1029,6 +1030,38 @@ namespace Kit {
         // Whether this instance follows the global per-type style (default true).
         bool usesGlobalStyle() const { return useGlobalStyle_; }
 
+        // Selects a style variant for this instance. Tag is any C++ type that
+        // was used with style<T, Tag> (e.g. `struct PrimaryButton {}`); the
+        // unnamed default is `void`, which is what an instance uses by default.
+        // Selecting a tag also re-enables the global path (SetUseGlobalStyle(true)),
+        // because asking for a variant while ignoring the global table at the
+        // same time cannot mean anything useful.
+        // Changing it on a widget already in a window re-injects its subtree.
+        template <class Tag>
+        void SetStyle() { SetStyleTag(std::type_index(typeid(Tag))); }
+
+        // Runtime form of SetStyle (for tables of tags). Prefer the template.
+        void SetStyleTag(std::type_index tag);
+
+        // Drops the selected tag: the instance goes back to the unnamed default
+        // (and keeps following the global table).
+        void ClearStyle();
+
+        // The tag this instance selected; typeid(void) = the unnamed default.
+        std::type_index styleTag() const { return styleTag_; }
+        // Whether this instance selected a tag other than the default.
+        bool hasStyleTag() const { return styleTag_ != std::type_index(typeid(void)); }
+
+        // ---- library-internal: global geometry bookkeeping -------------------
+        // Called by ZeGlobalStyle.h, not by application code. Push snapshots the
+        // current size intent the FIRST time a geometry override lands on this
+        // widget; Pop restores it when the override goes away (ClearGlobalStyles,
+        // SetUseGlobalStyle(false), Reset of that tag). Without the snapshot a
+        // cleared override would leave the widget frozen at the last forced size.
+        void PushGlobalGeometry();
+        void PopGlobalGeometry();
+        bool hasGlobalGeometryOverride() const { return geoOverridden_; }
+
         // ===================================================================
         //  Hit testing
         // ===================================================================
@@ -1613,6 +1646,15 @@ namespace Kit {
         float minW_ = 0.0f, minH_ = 0.0f;                 // 0 = unlimited
         float maxW_ = FLT_MAX, maxH_ = FLT_MAX;           // FLT_MAX = unlimited
 
+        // Snapshot of the size intent taken before a global geometry override
+        // was first pushed (see PushGlobalGeometry). Restored when the override
+        // disappears, so "clear the global style" really does undo the sizes
+        // instead of freezing whatever the override last wrote.
+        float geoBaseW_ = 0.0f, geoBaseH_ = 0.0f;
+        float geoBaseMinW_ = 0.0f, geoBaseMinH_ = 0.0f;
+        float geoBaseMaxW_ = FLT_MAX, geoBaseMaxH_ = FLT_MAX;
+        bool  geoOverridden_ = false;
+
         // Fallback size (written by SetDefaultSize): used only when neither
         // pref nor hint can provide a value. Key difference from prefW_: not
         // "user intent", never outranks the natural size. Priority: pref >
@@ -1656,6 +1698,7 @@ namespace Kit {
         bool disabled_ = false;                           // Disabled state (SetEnabled; user setting, moves with value)
         bool styled_ = false;                             // Whether the user Set a style (theme injection at attach defers to it; moves with value)
         bool useGlobalStyle_ = true;                      // Whether the global per-type style applies here (SetUseGlobalStyle; moves with value)
+        std::type_index styleTag_ = std::type_index(typeid(void));  // Selected style tag; typeid(void) = unnamed default (SetStyle<Tag>; moves with value)
 
         // Child layout properties ("how this widget wants to be placed",
         // matching the FlexStyle.h boundary)

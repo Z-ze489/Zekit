@@ -34,6 +34,7 @@
 #include <glm/gtc/type_ptr.hpp>
 #include <string>
 #include <vector>
+#include <unordered_map>
 
 #define ZEKIT_VERSION "1.0.0"
 
@@ -453,6 +454,12 @@ namespace Kit {
         // still receive the PLAIN m_theme -- one copy could not express
         // "global for everyone except this one".
         Theme         m_themeGlobal = Themes::Light();
+
+        // One augmented copy per style tag (PrimaryButton, GhostButton, ...),
+        // same idea as m_themeGlobal but with that tag's patches folded in on
+        // top of the unnamed default. Built once per theme application;
+        // widgets pick their copy by Widget::styleTag().
+        std::unordered_map<std::type_index, Theme> m_themeByTag;
 
         bool m_dark = false;
         bool m_followSystem = true;
@@ -1352,6 +1359,16 @@ namespace Kit {
             m_themeGlobal = t;
             Detail::ApplyGlobalStyles(m_themeGlobal);
 
+            // One copy per style tag. Tags come from the tables, so a tag that
+            // exists only for geometry still gets a (plain) theme copy --
+            // cheaper than special-casing "tag without theme patches".
+            m_themeByTag.clear();
+            for (std::type_index tag : Detail::GlobalStyleTable::Instance().Tags()) {
+                Theme named = t;
+                Detail::ApplyGlobalStyles(named, tag);
+                m_themeByTag.emplace(tag, std::move(named));
+            }
+
             syncBackdropColor();
 
             ++m_themeEpoch;
@@ -1364,6 +1381,17 @@ namespace Kit {
         Theme themeForPolarity(bool dark) const {
             return m_userTheme ? Themes::ForDarkMode(m_baseTheme, dark)
                                : Themes::ForDarkMode(dark);
+        }
+
+        // Which of the three copies a given widget should see:
+        //   opted out            -> plain theme (no global overrides at all)
+        //   no tag / no entry    -> unnamed default + overrides
+        //   tag with an entry    -> that tag's copy
+        const Theme& themeFor(const Widget& w) const {
+            if (!w.usesGlobalStyle()) return m_theme;
+            if (!w.hasStyleTag()) return m_themeGlobal;
+            auto it = m_themeByTag.find(w.styleTag());
+            return it != m_themeByTag.end() ? it->second : m_themeGlobal;
         }
 
         void applyDarkMode(bool dark, bool force = false) {
@@ -2536,14 +2564,17 @@ namespace Kit {
     }
 
     void Window::applyThemeToAll(Widget& w) {
-        w.ApplyTheme(w.usesGlobalStyle() ? m_impl->m_themeGlobal : m_impl->m_theme);
+        w.ApplyTheme(m_impl->themeFor(w));
+        Detail::ApplyGlobalGeometry(w);
         for (Widget* c : w.children())
             if (c) applyThemeToAll(*c);
     }
 
     void Window::applyThemeToPristine(Widget& w) {
-        if (!w.hasCustomStyle())
-            w.ApplyTheme(w.usesGlobalStyle() ? m_impl->m_themeGlobal : m_impl->m_theme);
+        if (!w.hasCustomStyle()) {
+            w.ApplyTheme(m_impl->themeFor(w));
+            Detail::ApplyGlobalGeometry(w);
+        }
         for (Widget* c : w.children())
             if (c) applyThemeToPristine(*c);
     }
@@ -2551,11 +2582,19 @@ namespace Kit {
     void Window::RefreshGlobalStyles() {
         if (!m_impl) return;
 
-        // Rebuild the augmented copy from the plain theme (not from the old
+        // Rebuild every augmented copy from the plain theme (not from the old
         // augmented one): an override that was Reset must disappear, which
         // only holds if we start from m_theme again.
         m_impl->m_themeGlobal = m_impl->m_theme;
         Detail::ApplyGlobalStyles(m_impl->m_themeGlobal);
+
+        m_impl->m_themeByTag.clear();
+        for (std::type_index tag : Detail::GlobalStyleTable::Instance().Tags()) {
+            Theme named = m_impl->m_theme;
+            Detail::ApplyGlobalStyles(named, tag);
+            m_impl->m_themeByTag.emplace(tag, std::move(named));
+        }
+
         ++m_impl->m_themeEpoch;
 
         for (Widget* w : m_impl->m_widgets)
@@ -2569,9 +2608,10 @@ namespace Kit {
     void Window::RefreshWidgetStyle(Widget& root) {
         if (!m_impl) return;
 
-        // The per-instance switch only changes which theme copy one subtree
-        // sees, so re-injecting that subtree is enough; the epoch bump keeps
-        // the paint cache from serving the pre-switch frame.
+        // The per-instance switches only change which theme copy (and which
+        // geometry entries) one subtree sees, so re-injecting that subtree is
+        // enough; the epoch bump keeps the paint cache from serving the
+        // pre-switch frame.
         ++m_impl->m_themeEpoch;
         applyThemeToAll(root);
 

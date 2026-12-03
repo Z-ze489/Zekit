@@ -35,8 +35,12 @@ themes, switched at run time. Ships in `examples/gallery`.*
   (Normal / Hover / Pressed / Focused / Disabled / Loading), every slot overridable,
   optional follow-system-dark-mode.
 - **Global per-type styles.** `Kit::style<Kit::Button>.Set(...)` restyles every
-  Button in the process; the style type is deduced from the widget type
-  (`Button` -> `ButtonStyle`, `Card` -> `CardStyle`). One instance opts out with
+  Button in the process; the style struct is deduced from the widget type
+  (`Button` -> `ButtonStyle`, `Card` -> `CardStyle`). Variants are selected with
+  a tag TYPE -- no strings, no stylesheet text:
+  `style<Kit::Button, Primary>.Set(...)` + `btn.SetStyle<Primary>()`.
+  `SetGeometry({ w, h })` sets size (position stays with layout); font size is
+  part of the style struct (`s.text.font.pixelSize`). One instance opts out with
   `SetUseGlobalStyle(false)` and keeps following the plain theme. Overrides are
   folded into the theme copy before injection, so they survive theme switches.
 - **Multi-window.** Any number of windows, one `exec()` drives them all.
