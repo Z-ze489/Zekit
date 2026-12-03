@@ -96,6 +96,8 @@ namespace Kit {
             win_->GetClientSize(w, h);
             if (w > 0) return w;
         }
+        // 窗口刚创建、客户区还没生效时（SetOnReady 就在这个窗口期触发），
+        // 退回到建窗口时请求的尺寸，绝不能返回 0 —— 否则调用方拿 0 去建交换链。
         if (lastW_ > 0) return lastW_;
         return static_cast<int>(std::lround(width()));
     }
