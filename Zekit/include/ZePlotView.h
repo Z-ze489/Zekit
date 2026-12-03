@@ -32,6 +32,7 @@
 #pragma once
 #include "ZeBoxWidget.h"
 #include "ZePlotTypes.h"
+#include "ZeTheme.h"   // the StyleSlot return type
 
 #include <functional>
 #include <vector>
@@ -84,6 +85,9 @@ namespace Kit {
      */
     class PlotView : public BoxWidget {
     public:
+        // Which Theme section `Kit::style<PlotView>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static BoxStyle& StyleSlot(Theme& t) { return t.plot; }
         /// @brief Constructs the canvas
         /// @note Default style uses the theme's plot section; default size 320 x 200 pixels --
         ///       no content auto-sizing (the canvas cannot compute the size of vertex data), give the size explicitly:

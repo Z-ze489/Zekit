@@ -44,6 +44,7 @@
 #include "ZePanel.h"
 #include "ZeSelfAction.h"
 #include "ZeBoxStyle.h"
+#include "ZeTheme.h"   // CardStyle / CanvasStyle (the StyleSlot return type)
 #include "ZeTextStyle.h"
 
 #include <string>
@@ -71,6 +72,9 @@ namespace Kit {
      */
     class Card : public Panel {
     public:
+        // Which Theme section `Kit::style<Card>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static CardStyle& StyleSlot(Theme& t) { return t.card; }
         /// @brief Constructs a card
         /// @param title Title text; empty string = no title (does not occupy title area height)
         explicit Card(std::string title = std::string());

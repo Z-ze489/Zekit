@@ -63,6 +63,9 @@ namespace Kit {
      */
     class DateTimePicker : public PopupHostWidget {
     public:
+        // Which Theme section `Kit::style<DateTimePicker>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static DatePickerStyle& StyleSlot(Theme& t) { return t.datePicker; }
         DateTimePicker();
 
         /// @brief Destructor (defined in .cpp -- `unique_ptr<OverlayWindow>` needs the complete type)

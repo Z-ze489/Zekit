@@ -61,6 +61,10 @@ namespace Kit {
      */
     class ItemStripBase : public Panel {
     public:
+        // Which Theme section `Kit::style<Breadcrumb/Steps/Pagination>` patches.
+        // Declared here so the whole item-strip family inherits one slot;
+        // Sidebar overrides it (its body is SurfaceStyle, not itemStrip).
+        static ItemStripStyle& StyleSlot(Theme& t) { return t.itemStrip; }
         /// @brief Rectangle of one item (client-area absolute coordinates)
         struct ItemRect {
             float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;

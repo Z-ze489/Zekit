@@ -69,6 +69,7 @@
 #pragma once
 #include "ZeBoxWidget.h"
 #include "ZeSelfAction.h"
+#include "ZeTheme.h"   // the StyleSlot return type
 
 #include <cstddef>
 #include <memory>
@@ -84,6 +85,9 @@ namespace Kit {
      */
     class ImagePreview : public BoxWidget {
     public:
+        // Which Theme section `Kit::style<ImagePreview>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static ImagePreviewStyle& StyleSlot(Theme& t) { return t.imagePreview; }
         /// @brief Destructor (defined in .cpp -- `unique_ptr<OverlayWindow>` needs the complete type)
         ~ImagePreview() override;
 

@@ -32,6 +32,7 @@
 #pragma once
 #include "ZeBoxWidget.h"
 #include "ZeTextStyle.h"
+#include "ZeTheme.h"   // the StyleSlot return type
 
 #include <string>
 
@@ -58,6 +59,9 @@ namespace Kit {
      */
     class Avatar : public BoxWidget {
     public:
+        // Which Theme section `Kit::style<Avatar>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static AvatarStyle& StyleSlot(Theme& t) { return t.avatar; }
         /// @brief Constructs
         /// @param name Name (used for initials and automatic coloring; may be empty)
         explicit Avatar(std::string name = std::string());

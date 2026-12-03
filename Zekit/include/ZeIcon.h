@@ -35,6 +35,7 @@
 
 #pragma once
 #include "ZeBoxWidget.h"
+#include "ZeTheme.h"   // the StyleSlot return type
 
 #include <string>
 
@@ -64,6 +65,9 @@ namespace Kit {
      */
     class Icon : public BoxWidget {
     public:
+        // Which Theme section `Kit::style<Icon>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static IconStyle& StyleSlot(Theme& t) { return t.icon; }
         /// @brief Constructs
         /// @param glyph Built-in glyph (default `None`; for an image icon leave it empty and call `SetImage`)
         explicit Icon(IconGlyph glyph = IconGlyph::None);

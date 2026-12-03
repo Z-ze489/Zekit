@@ -43,6 +43,7 @@
 #pragma once
 #include "ZeBoxWidget.h"
 #include "ZeSelfAction.h"
+#include "ZeTheme.h"   // the StyleSlot return type
 
 namespace Kit {
 
@@ -51,6 +52,9 @@ namespace Kit {
      */
     class Rating : public BoxWidget {
     public:
+        // Which Theme section `Kit::style<Rating>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static RatingStyle& StyleSlot(Theme& t) { return t.rating; }
         /// @brief Constructs
         /// @param maxStars total number of stars (default 5)
         explicit Rating(int maxStars = 5);

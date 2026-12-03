@@ -40,6 +40,7 @@
 #include "ZePanel.h"
 #include "ZeSelfAction.h"
 #include "ZeTextStyle.h"
+#include "ZeTheme.h"   // the StyleSlot return type
 
 #include <cstddef>
 #include <string>
@@ -58,6 +59,9 @@ namespace Kit {
      */
     class TabView : public Panel {
     public:
+        // Which Theme section `Kit::style<TabView>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static TabStyle& StyleSlot(Theme& t) { return t.tab; }
         TabView();
 
         // -------------------------------------------------------------------

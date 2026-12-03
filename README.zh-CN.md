@@ -27,8 +27,11 @@
   字体渲染器不依赖图形 API
 - **完整中文输入** —— IMM32：合成拼音自绘、候选窗跟随光标、结果提交去重
 - **主题系统** —— 亮/暗双主题 + 六态取色，每个颜色槽可覆写，可跟随系统深色模式
-- **全局控件样式** —— `Kit::style<Kit::Button>.Set(...)` 一次设定全进程 Button 的样式
-  （样式结构由控件类型自动推导：`Button` -> `ButtonStyle`，`Card` -> `CardStyle`）。
+- **全局控件样式** —— `Kit::style<Kit::Button>.Set(...)` 一次设定全进程 Button 的样式。
+  样式槽由**控件自己**声明（`static ButtonStyle& StyleSlot(Theme&)`，写在 `ApplyTheme` 旁边），
+  不存在中心映射表：控件只声明它真正读取的那一段，派生类自动继承，
+  读别的段的控件自己覆盖（Sidebar -> SurfaceStyle、CodeEditor -> CodeStyle）。
+  布局/滚动视图不声明样式槽，`style<Kit::Panel>` 是编译期错误而不是静默无效。
   变体用**类型标签**选择，没有字符串、没有样式表文本：
   `style<Kit::Button, Primary>.Set(...)` + `btn.SetStyle<Primary>()`。
   `SetGeometry({ w, h })` 设尺寸（位置归布局管），字号在样式结构里

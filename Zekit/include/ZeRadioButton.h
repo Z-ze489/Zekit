@@ -58,6 +58,7 @@
 #include "ZeTextWidget.h"
 #include "ZeSelfAction.h"
 #include "ZeIndicator.h"
+#include "ZeTheme.h"   // the StyleSlot return type
 
 #include <functional>
 #include <string>
@@ -74,6 +75,9 @@ namespace Kit {
      */
     class RadioButton : public TextWidget {
     public:
+        // Which Theme section `Kit::style<RadioButton>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static CheckboxStyle& StyleSlot(Theme& t) { return t.checkbox; }
         /// @brief Constructs a radio button
         /// @param text     label text
         /// @param selected whether initially selected (default no)

@@ -52,6 +52,7 @@
 #pragma once
 #include "ZeSelfAction.h"    // Event callback protocol: self is injected by the library at dispatch
 #include "ZeTextWidget.h"
+#include "ZeTheme.h"   // the StyleSlot return type
 
 #include <chrono>
 #include <cstddef>
@@ -103,6 +104,9 @@ namespace Kit {
     // and provide hintWidth / hintHeight.
     class TextEditBase : public TextWidget {
     public:
+        // Which Theme section `Kit::style<TextEditBase>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static InputStyle& StyleSlot(Theme& t) { return t.input; }
         // Constructor (focusable: declares SetFocusable(true)).
         // placeholder: shown when Text() is empty, in the theme's muted color.
         explicit TextEditBase(std::string placeholder = std::string());

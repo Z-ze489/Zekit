@@ -86,6 +86,7 @@
 
 #pragma once
 #include "ZeTextWidget.h"
+#include "ZeTheme.h"   // the StyleSlot return type
 
 #include <cstdint>
 #include <memory>
@@ -170,6 +171,9 @@ namespace Kit {
      */
     class Tooltip : public TextWidget {
     public:
+        // Which Theme section `Kit::style<Tooltip>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static TooltipStyle& StyleSlot(Theme& t) { return t.tooltip; }
         /// @brief Arrow direction (the arrow always points from the bubble back to the target)
         enum class Arrow {
             None,   /// < No arrow (when positioning manually with `ShowAt` there is no "target")

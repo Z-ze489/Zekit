@@ -81,6 +81,7 @@
 #pragma once
 #include "ZeBoxWidget.h"
 #include "ZeSelfAction.h"
+#include "ZeTheme.h"   // the StyleSlot return type
 
 #include <cstddef>
 #include <functional>
@@ -186,6 +187,9 @@ namespace Kit {
      */
     class MenuModal : public BoxWidget {
     public:
+        // Which Theme section `Kit::style<MenuModal>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static MenuStyle& StyleSlot(Theme& t) { return t.menu; }
     
         /// @brief Constructs the menu modal window
         /// @note At construction the menu section of the built-in light theme is used as default (`themeBox` is virtual,

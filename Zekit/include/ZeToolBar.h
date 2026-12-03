@@ -52,6 +52,9 @@ namespace Kit {
      */
     class ToolBar : public Panel {
     public:
+        // Which Theme section `Kit::style<ToolBar>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static SurfaceStyle& StyleSlot(Theme& t) { return t.toolbar; }
         ToolBar();
 
         // -------------------------------------------------------------------

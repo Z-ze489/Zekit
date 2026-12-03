@@ -46,6 +46,7 @@
 
 #pragma once
 #include "../ZeItemStripBase.h"
+#include "ZeTheme.h"   // SurfaceStyle (the StyleSlot return type)
 
 #include <cstddef>
 #include <string>
@@ -62,6 +63,9 @@ namespace Kit {
      */
     class Sidebar : public ItemStripBase {
     public:
+        // Which Theme section `Kit::style<Sidebar>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static SurfaceStyle& StyleSlot(Theme& t) { return t.sidebar; }
         Sidebar();
 
         // -------------------------------------------------------------------

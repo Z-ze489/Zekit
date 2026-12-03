@@ -34,10 +34,14 @@ themes, switched at run time. Ships in `examples/gallery`.*
 - **Theme system.** Light and dark, six-state colors per slot
   (Normal / Hover / Pressed / Focused / Disabled / Loading), every slot overridable,
   optional follow-system-dark-mode.
-- **Global per-type styles.** `Kit::style<Kit::Button>.Set(...)` restyles every
-  Button in the process; the style struct is deduced from the widget type
-  (`Button` -> `ButtonStyle`, `Card` -> `CardStyle`). Variants are selected with
-  a tag TYPE -- no strings, no stylesheet text:
+- **Global per-widget-type styles.** `Kit::style<Kit::Button>.Set(...)` restyles
+  every Button in the process. Each widget declares its own style slot
+  (`static ButtonStyle& StyleSlot(Theme&)`) next to its `ApplyTheme`, so a type is
+  never handed a section it does not read: derived widgets inherit the slot,
+  and a widget that reads something else overrides it (Sidebar -> SurfaceStyle,
+  CodeEditor -> CodeStyle). Layout carriers (Panel, ScrollView) declare none, so
+  `style<Kit::Panel>` is a compile error, not a silent no-op.
+  Variants are selected with a tag TYPE -- no strings, no stylesheet text:
   `style<Kit::Button, Primary>.Set(...)` + `btn.SetStyle<Primary>()`.
   `SetGeometry({ w, h })` sets size (position stays with layout); font size is
   part of the style struct (`s.text.font.pixelSize`). One instance opts out with

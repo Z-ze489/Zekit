@@ -17,6 +17,7 @@
 
 #pragma once
 #include "ZeBoxWidget.h"
+#include "ZeTheme.h"   // the StyleSlot return type
 
 #include <cstddef>
 #include <functional>
@@ -61,6 +62,9 @@ namespace Kit {
     // Toast: one widget manages a stack of messages that fade out on their own.
     class Toast : public BoxWidget {
     public:
+        // Which Theme section `Kit::style<Toast>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static ToastStyle& StyleSlot(Theme& t) { return t.toast; }
         // Destructor lives in the .cpp: unique_ptr<OverlayWindow> needs a complete type.
         ~Toast() override;
 

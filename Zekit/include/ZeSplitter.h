@@ -53,6 +53,7 @@
 
 #pragma once
 #include "ZePanel.h"
+#include "ZeTheme.h"   // the StyleSlot return type
 
 #include <algorithm>
 #include <utility>
@@ -65,6 +66,9 @@ namespace Kit {
      */
     class Splitter : public Panel {
     public:
+        // Which Theme section `Kit::style<Splitter>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static SplitterStyle& StyleSlot(Theme& t) { return t.splitter; }
         /**
          * @brief Constructs the split panel
          * @param horizontal true = left-right split (splitter bar vertical, first panel on the left);

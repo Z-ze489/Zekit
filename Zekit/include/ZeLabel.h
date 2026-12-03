@@ -40,6 +40,7 @@
 
 #pragma once
 #include "ZeTextWidget.h"
+#include "ZeTheme.h"   // the StyleSlot return type
 
 #include <string>
 
@@ -47,6 +48,9 @@ namespace Kit {
 
     class Label : public TextWidget {
     public:
+        // Which Theme section `Kit::style<Label>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static LabelStyle& StyleSlot(Theme& t) { return t.label; }
         /// @brief Constructs a label
         /// @param text Initial text (may contain '\n' line breaks)
         /// @note At construction, uses the label section of the built-in light theme as default, and gives a **120x24 fallback size**

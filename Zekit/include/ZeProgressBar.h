@@ -72,6 +72,7 @@
 
 #pragma once
 #include "ZeBoxWidget.h"
+#include "ZeTheme.h"   // the StyleSlot return type
 
 #include <functional>
 #include <string>
@@ -94,6 +95,9 @@ namespace Kit {
      */
     class ProgressBar : public BoxWidget {
     public:
+        // Which Theme section `Kit::style<ProgressBar>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static ProgressStyle& StyleSlot(Theme& t) { return t.progress; }
         /// @brief Value change callback (with sender + new value)
         /// @note Same shape as `Slider::ValueChangedAction`: fires only on user interaction.
         using ValueChangedAction = std::function<void(Widget&, float)>;

@@ -110,7 +110,8 @@
 
 #pragma once
 #include "ZeLayoutBase.h"     // LayoutBase: horizontal container + DoLayout hook
-#include "ZeMenuModal.h"     // MenuModal / MenuItem: the drop-down menu body and data
+#include "ZeMenuModal.h"
+#include "ZeTheme.h"   // the StyleSlot return type     // MenuModal / MenuItem: the drop-down menu body and data
 
 #include <string>
 #include <vector>
@@ -130,6 +131,9 @@ namespace Kit {
      */
     class MenuBar : public LayoutBase {
     public:
+        // Which Theme section `Kit::style<MenuBar>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static MenuBarStyle& StyleSlot(Theme& t) { return t.menubar; }
         /// @brief Constructs the menu bar (horizontal single line; padding and spacing preset to the VS look)
         /// @note On construction a built-in light-theme menubar section is applied as default; after attaching to a window
         ///       `ApplyTheme` is injected again. Construction does not create the drop-down -- that is this widget's

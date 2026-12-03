@@ -42,6 +42,7 @@
 #include "ZeBoxWidget.h"
 #include "ZeSelfAction.h"
 #include "ZeTextStyle.h"
+#include "ZeTheme.h"   // the StyleSlot return type
 
 #include <string>
 
@@ -52,6 +53,9 @@ namespace Kit {
      */
     class Switch : public BoxWidget {
     public:
+        // Which Theme section `Kit::style<Switch>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static SwitchStyle& StyleSlot(Theme& t) { return t.toggleSwitch; }
         /// @brief Constructs
         /// @param on Initial state (off by default)
         explicit Switch(bool on = false);

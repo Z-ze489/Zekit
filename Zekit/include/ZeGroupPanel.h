@@ -32,6 +32,7 @@
 #pragma once
 #include "ZePanel.h"
 #include "ZeTextStyle.h"
+#include "ZeTheme.h"   // the StyleSlot return type
 
 #include <string>
 #include <utility>
@@ -43,6 +44,9 @@ namespace Kit {
      */
     class GroupPanel : public Panel {
     public:
+        // Which Theme section `Kit::style<GroupPanel>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static GroupPanelStyle& StyleSlot(Theme& t) { return t.groupPanel; }
         /// @brief Constructs
         /// @param title title text; empty string = no title (occupies no title area, draws only a ring of border)
         explicit GroupPanel(std::string title = std::string());

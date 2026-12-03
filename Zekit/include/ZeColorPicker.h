@@ -61,6 +61,9 @@ namespace Kit {
      */
     class ColorPicker : public PopupHostWidget {
     public:
+        // Which Theme section `Kit::style<ColorPicker>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static ColorPickerStyle& StyleSlot(Theme& t) { return t.colorPicker; }
         ColorPicker();
 
         /// @brief Destructor (defined in .cpp -- `unique_ptr<OverlayWindow>` needs the complete type)

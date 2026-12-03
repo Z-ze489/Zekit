@@ -45,6 +45,7 @@
 #include "ZeTextWidget.h"
 #include "ZePopupHost.h"   // Common base class of the popup panel carrier (this class implements only geometry / painting / input)
 #include "ZeSelfAction.h"
+#include "ZeTheme.h"   // the StyleSlot return type
 
 #include <functional>
 #include <memory>
@@ -59,6 +60,9 @@ namespace Kit {
      */
     class TimePicker : public PopupHostWidget {
     public:
+        // Which Theme section `Kit::style<TimePicker>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static TimePickerStyle& StyleSlot(Theme& t) { return t.timePicker; }
         /// @brief Destructor (defined in .cpp -- `unique_ptr<OverlayWindow>` needs the complete type)
         ~TimePicker() override;
 

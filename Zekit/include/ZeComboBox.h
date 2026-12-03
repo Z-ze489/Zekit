@@ -37,6 +37,7 @@
 #include "ZeTextWidget.h"
 #include "ZePopupHost.h"   // Common base class for popup carriers (this class implements geometry / paint / input)
 #include "ZeSelfAction.h"
+#include "ZeTheme.h"   // the StyleSlot return type
 
 #include <cstddef>
 #include <functional>
@@ -62,6 +63,9 @@ namespace Kit {
     //  (draw and hit share computePopup()).
     class ComboBox : public PopupHostWidget {
     public:
+        // Which Theme section `Kit::style<ComboBox>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static ComboStyle& StyleSlot(Theme& t) { return t.combo; }
         // Constructs a dropdown.
         //  placeholder: hint text shown when nothing is selected (default empty).
         //  Uses the built-in light theme's combo section as default; themeBox /

@@ -62,6 +62,7 @@
 #pragma once
 #include "ZeBoxWidget.h"
 #include "ZeTextStyle.h"
+#include "ZeTheme.h"   // the StyleSlot return type
 
 #include <string>
 
@@ -88,6 +89,9 @@ namespace Kit {
      */
     class Loading : public BoxWidget {
     public:
+        // Which Theme section `Kit::style<Loading>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static LoadingStyle& StyleSlot(Theme& t) { return t.loading; }
         /// @brief Constructs (default `Ring`; spinning right after construction)
         explicit Loading(LoadingVariant variant = LoadingVariant::Ring);
 

@@ -28,6 +28,7 @@
 #pragma once
 #include "ZePanel.h"
 #include "ZeTextStyle.h"
+#include "ZeTheme.h"   // the StyleSlot return type
 
 #include <string>
 #include <utility>
@@ -39,6 +40,9 @@ namespace Kit {
      */
     class Watermark : public Panel {
     public:
+        // Which Theme section `Kit::style<Watermark>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static WatermarkStyle& StyleSlot(Theme& t) { return t.watermark; }
         /// @brief Constructs
         /// @param text Watermark text (empty string = no text tiled; `SetImage` can tile an image later)
         explicit Watermark(std::string text = std::string());

@@ -76,6 +76,9 @@ namespace Kit {
      */
     class Collapse : public Panel {
     public:
+        // Which Theme section `Kit::style<Collapse>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static CollapseStyle& StyleSlot(Theme& t) { return t.collapse; }
         Collapse();
 
         // -------------------------------------------------------------------

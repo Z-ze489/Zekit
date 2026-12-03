@@ -44,6 +44,7 @@
 #pragma once
 #include "ZeInputBox.h"
 #include "ZeSelfAction.h"
+#include "ZeTheme.h"   // the StyleSlot return type
 
 #include <string>
 
@@ -58,6 +59,9 @@ namespace Kit {
      */
     class NumberBox : public InputBox {
     public:
+        // Which Theme section `Kit::style<NumberBox>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static NumberBoxStyle& StyleSlot(Theme& t) { return t.numberBox; }
         /// @brief Constructs a number input box
         /// @param value Initial value (clamped by the default range of `SetRange`, `[-1e9, 1e9]`)
         explicit NumberBox(float value = 0.0f);

@@ -23,6 +23,7 @@
 
 #pragma once
 #include "ZeWidget.h"
+#include "ZeTheme.h"   // CardStyle / CanvasStyle (the StyleSlot return type)
 #include "ZeSelfAction.h"
 #include "ZeCanvasRenderer.h"   // Kit::ICanvasRenderer, the SetRenderer parameter type
 #include "color4f.h"
@@ -79,6 +80,9 @@ namespace Kit {
 
     class CanvasView : public Widget {
     public:
+        // Which Theme section `Kit::style<CanvasView>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static CanvasStyle& StyleSlot(Theme& t) { return t.canvas; }
         // Constructor (default 320x200; stretches per size policy in layout)
         CanvasView();
 

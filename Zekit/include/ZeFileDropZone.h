@@ -42,6 +42,7 @@
 
 #pragma once
 #include "ZeLabel.h"
+#include "ZeTheme.h"   // the StyleSlot return type
 
 #include <functional>
 #include <string>
@@ -51,6 +52,9 @@ namespace Kit {
 
     class FileDropZone : public Label {
     public:
+        // Which Theme section `Kit::style<FileDropZone>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static FileDropZoneStyle& StyleSlot(Theme& t) { return t.fileDropZone; }
         /// @brief Constructs the drop zone
         /// @param hint Main hint text (may contain '\n'; use `\n` to split lines)
         /// @note The default text is "Drop files here". It becomes a drop target on construction --

@@ -30,6 +30,7 @@
 
 #pragma once
 #include "ZeTextWidget.h"
+#include "ZeTheme.h"   // the StyleSlot return type
 
 #include <string>
 
@@ -49,6 +50,9 @@ namespace Kit {
      */
     class Badge : public TextWidget {
     public:
+        // Which Theme section `Kit::style<Badge>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static BadgeStyle& StyleSlot(Theme& t) { return t.badge; }
         /// @brief Constructs
         /// @param text Badge text (may be empty; combined with `SetDot` it is a plain dot)
         explicit Badge(std::string text = std::string());

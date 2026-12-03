@@ -37,6 +37,7 @@
 
 #pragma once
 #include "ZeBoxWidget.h"
+#include "ZeTheme.h"   // the StyleSlot return type
 
 #include <string>
 
@@ -47,6 +48,9 @@ namespace Kit {
      */
     class Image : public BoxWidget {
     public:
+        // Which Theme section `Kit::style<Image>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static ImageStyle& StyleSlot(Theme& t) { return t.image; }
         /// @brief Constructs
         /// @param path Image path (may be empty, call `SetSource` later)
         explicit Image(std::string path = std::string());

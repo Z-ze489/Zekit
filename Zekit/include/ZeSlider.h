@@ -21,6 +21,7 @@
 
 #pragma once
 #include "ZeBoxWidget.h"
+#include "ZeTheme.h"   // the StyleSlot return type
 
 #include <functional>
 #include <string>
@@ -38,6 +39,9 @@ namespace Kit {
     // radius, padding); the thumb and fill are drawn inside the content area.
     class Slider : public BoxWidget {
     public:
+        // Which Theme section `Kit::style<Slider>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static SliderStyle& StyleSlot(Theme& t) { return t.slider; }
         // Value changed callback (sender + new value)
         using ValueChangedAction = std::function<void(Widget&, float)>;
 

@@ -46,6 +46,9 @@ namespace Kit {
     // Dock panel: titled panes on a grid, with drag docking and draggable splitters
     class DockPanel : public Panel {
     public:
+        // Which Theme section `Kit::style<DockPanel>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static DockPanelStyle& StyleSlot(Theme& t) { return t.dockPanel; }
         DockPanel();
         ~DockPanel() override;
 

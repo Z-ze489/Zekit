@@ -37,6 +37,7 @@
 
 #include "ZeSelfAction.h"    // Event callback protocol: self is injected by the library at dispatch time
 #include "ZeTextWidget.h"
+#include "ZeTheme.h"   // the StyleSlot return type
 
 namespace Kit {
 
@@ -64,6 +65,9 @@ namespace Kit {
 
     class Button : public TextWidget {
     public:
+        // Which Theme section `Kit::style<Button>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static ButtonStyle& StyleSlot(Theme& t) { return t.button; }
         /// @brief Constructs the button
         /// @param text initial text
         /// @note Uses the built-in light theme as default at construction; it is re-injected after registration with Window

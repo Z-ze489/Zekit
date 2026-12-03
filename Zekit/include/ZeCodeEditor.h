@@ -73,6 +73,7 @@
 
 #pragma once
 #include "ZeTextEditBase.h"
+#include "ZeTheme.h"   // the StyleSlot return type
 
 #include <cstddef>
 #include <functional>
@@ -187,6 +188,9 @@ namespace Kit {
      */
     class CodeEditor : public TextEditBase {
     public:
+        // Which Theme section `Kit::style<CodeEditor>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static CodeStyle& StyleSlot(Theme& t) { return t.code; }
         /// @brief Constructs (focusable; no highlighter attached by default = plain text)
         /// @param placeholder placeholder text (shown when content is empty)
         explicit CodeEditor(std::string placeholder = std::string());

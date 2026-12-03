@@ -44,6 +44,7 @@
 #include "ZeScrollView.h"
 #include "ZeSelfAction.h"
 #include "ZeTextStyle.h"
+#include "ZeTheme.h"   // the StyleSlot return type
 
 #include <cstddef>
 #include <string>
@@ -56,6 +57,9 @@ namespace Kit {
      */
     class TreeView : public ScrollView {
     public:
+        // Which Theme section `Kit::style<TreeView>` patches. Declared by the widget
+        // itself: a type must never be handed a section it does not read.
+        static TreeStyle& StyleSlot(Theme& t) { return t.tree; }
         TreeView();
 
         // -------------------------------------------------------------------

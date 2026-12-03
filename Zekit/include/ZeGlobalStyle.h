@@ -146,110 +146,43 @@ namespace Kit {
     //  Pagination / Steps -> itemStrip) share it here too: overriding one
     //  overrides the whole family, exactly like editing the Theme section by hand.
 
-    class Avatar;
-    class Badge;
-    class Breadcrumb;
-    class Button;
-    class CanvasView;
-    class Card;
-    class Checkbox;
-    class CodeEditor;
-    class Collapse;
-    class ColorPicker;
-    class ComboBox;
-    class DateTimePicker;
-    class Divider;
-    class DockPanel;
-    class Drawer;
-    class EditableComboBox;
-    class FileDropZone;
-    class GroupPanel;
-    class Icon;
-    class Image;
-    class ImagePreview;
-    class InputBox;
-    class Label;
-    class ListView;
-    class Loading;
-    class MenuBar;
-    class MenuModal;
-    class ModalDialog;
-    class NumberBox;
-    class Pagination;
-    class PlotView;
-    class ProgressBar;
-    class RadioButton;
-    class Rating;
-    class Sidebar;
-    class Slider;
-    class Splitter;
-    class StatusBar;
-    class Steps;
-    class Switch;
-    class TableView;
-    class TabView;
-    class TextArea;
-    class TimePicker;
-    class Toast;
-    class ToolBar;
-    class Tooltip;
-    class TreeView;
-    class Watermark;
+    // ===================================================================
+    //  How a widget declares its style slot
+    // ===================================================================
+    //  A widget opts into global styling by declaring, in its own class body:
+    //
+    //      static ButtonStyle& StyleSlot(Theme& t) { return t.button; }
+    //
+    //  The declaration lives ON the widget, next to its ApplyTheme, for one
+    //  reason: only the widget knows which Theme member it actually reads.
+    //  A central table would have to guess, and the guesses that look right are
+    //  exactly the ones that are wrong -- Drawer derives from Panel (which has
+    //  no style at all) yet reads SubWindowStyle for its shadow; Pagination
+    //  derives from ItemStripBase yet colors its own pager from "onPrimary".
+    //
+    //  Consequences, all deliberate:
+    //   - The declaration is inherited: `class MyButton : Button` and
+    //     `EditableComboBox : ComboBox` need no extra line.
+    //   - A widget that overrides the inherited slot (CodeEditor ->
+    //     Theme::code, NumberBox -> Theme::numberBox) says so itself.
+    //   - A type that reads no theme section (Panel, ScrollView, LayoutBase)
+    //     simply has no StyleSlot, and `Kit::style<T>` is a compile error --
+    //     not a silently ignored call.
+    //   - Adding a new widget does not require touching this header at all.
 
-    // Primary template deliberately left UNDEFINED: a widget without a theme
-    // section has no global style, and asking for one should be a compile error
-    // rather than a silent no-op.
-    template <class T> struct ThemeSection;
+    namespace Detail {
+        template <class T, class = void>
+        struct StyleSlotOf {
+            static constexpr bool value = false;
+            using Type = void;          // keeps `style<T>` diagnosable for T without a slot
+        };
 
-    template <> struct ThemeSection<Button>           { using Style = ButtonStyle;        static constexpr Style Theme::* Member = &Theme::button; };
-    template <> struct ThemeSection<Label>            { using Style = LabelStyle;         static constexpr Style Theme::* Member = &Theme::label; };
-    template <> struct ThemeSection<InputBox>         { using Style = InputStyle;         static constexpr Style Theme::* Member = &Theme::input; };
-    template <> struct ThemeSection<TextArea>         { using Style = InputStyle;         static constexpr Style Theme::* Member = &Theme::input; };
-    template <> struct ThemeSection<CodeEditor>       { using Style = CodeStyle;          static constexpr Style Theme::* Member = &Theme::code; };
-    template <> struct ThemeSection<Card>             { using Style = CardStyle;          static constexpr Style Theme::* Member = &Theme::card; };
-    template <> struct ThemeSection<Checkbox>         { using Style = CheckboxStyle;      static constexpr Style Theme::* Member = &Theme::checkbox; };
-    template <> struct ThemeSection<RadioButton>      { using Style = CheckboxStyle;      static constexpr Style Theme::* Member = &Theme::checkbox; };
-    template <> struct ThemeSection<ProgressBar>      { using Style = ProgressStyle;      static constexpr Style Theme::* Member = &Theme::progress; };
-    template <> struct ThemeSection<Slider>           { using Style = SliderStyle;        static constexpr Style Theme::* Member = &Theme::slider; };
-    template <> struct ThemeSection<ComboBox>         { using Style = ComboStyle;         static constexpr Style Theme::* Member = &Theme::combo; };
-    template <> struct ThemeSection<EditableComboBox> { using Style = ComboStyle;         static constexpr Style Theme::* Member = &Theme::combo; };
-    template <> struct ThemeSection<MenuModal>        { using Style = MenuStyle;          static constexpr Style Theme::* Member = &Theme::menu; };
-    template <> struct ThemeSection<Tooltip>          { using Style = TooltipStyle;       static constexpr Style Theme::* Member = &Theme::tooltip; };
-    template <> struct ThemeSection<Toast>            { using Style = ToastStyle;         static constexpr Style Theme::* Member = &Theme::toast; };
-    template <> struct ThemeSection<MenuBar>          { using Style = MenuBarStyle;       static constexpr Style Theme::* Member = &Theme::menubar; };
-    template <> struct ThemeSection<Splitter>         { using Style = SplitterStyle;      static constexpr Style Theme::* Member = &Theme::splitter; };
-    template <> struct ThemeSection<ListView>         { using Style = ListStyle;          static constexpr Style Theme::* Member = &Theme::list; };
-    template <> struct ThemeSection<TabView>          { using Style = TabStyle;           static constexpr Style Theme::* Member = &Theme::tab; };
-    template <> struct ThemeSection<TableView>        { using Style = TableStyle;         static constexpr Style Theme::* Member = &Theme::table; };
-    template <> struct ThemeSection<TreeView>         { using Style = TreeStyle;          static constexpr Style Theme::* Member = &Theme::tree; };
-    template <> struct ThemeSection<DockPanel>        { using Style = DockPanelStyle;     static constexpr Style Theme::* Member = &Theme::dockPanel; };
-    template <> struct ThemeSection<Sidebar>          { using Style = SurfaceStyle;       static constexpr Style Theme::* Member = &Theme::sidebar; };
-    template <> struct ThemeSection<Drawer>           { using Style = SurfaceStyle;       static constexpr Style Theme::* Member = &Theme::drawer; };
-    template <> struct ThemeSection<ToolBar>          { using Style = SurfaceStyle;       static constexpr Style Theme::* Member = &Theme::toolbar; };
-    template <> struct ThemeSection<StatusBar>        { using Style = SurfaceStyle;       static constexpr Style Theme::* Member = &Theme::statusBar; };
-    template <> struct ThemeSection<NumberBox>        { using Style = NumberBoxStyle;     static constexpr Style Theme::* Member = &Theme::numberBox; };
-    template <> struct ThemeSection<DateTimePicker>   { using Style = DatePickerStyle;    static constexpr Style Theme::* Member = &Theme::datePicker; };
-    template <> struct ThemeSection<ColorPicker>      { using Style = ColorPickerStyle;   static constexpr Style Theme::* Member = &Theme::colorPicker; };
-    template <> struct ThemeSection<Collapse>         { using Style = CollapseStyle;      static constexpr Style Theme::* Member = &Theme::collapse; };
-    template <> struct ThemeSection<Breadcrumb>       { using Style = ItemStripStyle;     static constexpr Style Theme::* Member = &Theme::itemStrip; };
-    template <> struct ThemeSection<Pagination>       { using Style = ItemStripStyle;     static constexpr Style Theme::* Member = &Theme::itemStrip; };
-    template <> struct ThemeSection<Steps>            { using Style = ItemStripStyle;     static constexpr Style Theme::* Member = &Theme::itemStrip; };
-    template <> struct ThemeSection<Divider>          { using Style = DividerStyle;       static constexpr Style Theme::* Member = &Theme::divider; };
-    template <> struct ThemeSection<Badge>            { using Style = BadgeStyle;         static constexpr Style Theme::* Member = &Theme::badge; };
-    template <> struct ThemeSection<Avatar>           { using Style = AvatarStyle;        static constexpr Style Theme::* Member = &Theme::avatar; };
-    template <> struct ThemeSection<Icon>             { using Style = IconStyle;          static constexpr Style Theme::* Member = &Theme::icon; };
-    template <> struct ThemeSection<Image>            { using Style = ImageStyle;         static constexpr Style Theme::* Member = &Theme::image; };
-    template <> struct ThemeSection<ImagePreview>     { using Style = ImagePreviewStyle;  static constexpr Style Theme::* Member = &Theme::imagePreview; };
-    template <> struct ThemeSection<CanvasView>       { using Style = CanvasStyle;        static constexpr Style Theme::* Member = &Theme::canvas; };
-    template <> struct ThemeSection<GroupPanel>       { using Style = GroupPanelStyle;    static constexpr Style Theme::* Member = &Theme::groupPanel; };
-    template <> struct ThemeSection<TimePicker>       { using Style = TimePickerStyle;    static constexpr Style Theme::* Member = &Theme::timePicker; };
-    template <> struct ThemeSection<Rating>           { using Style = RatingStyle;        static constexpr Style Theme::* Member = &Theme::rating; };
-    template <> struct ThemeSection<Switch>           { using Style = SwitchStyle;        static constexpr Style Theme::* Member = &Theme::toggleSwitch; };
-    template <> struct ThemeSection<Watermark>        { using Style = WatermarkStyle;     static constexpr Style Theme::* Member = &Theme::watermark; };
-    template <> struct ThemeSection<Loading>          { using Style = LoadingStyle;       static constexpr Style Theme::* Member = &Theme::loading; };
-    template <> struct ThemeSection<FileDropZone>     { using Style = FileDropZoneStyle;  static constexpr Style Theme::* Member = &Theme::fileDropZone; };
-    template <> struct ThemeSection<ModalDialog>      { using Style = ModalDialogStyle;   static constexpr Style Theme::* Member = &Theme::modalDialog; };
-    template <> struct ThemeSection<PlotView>         { using Style = BoxStyle;           static constexpr Style Theme::* Member = &Theme::plot; };
+        template <class T>
+        struct StyleSlotOf<T, std::void_t<decltype(T::StyleSlot(std::declval<Theme&>()))>> {
+            static constexpr bool value = true;
+            using Type = std::remove_reference_t<decltype(T::StyleSlot(std::declval<Theme&>()))>;
+        };
+    }
 
     // ===================================================================
     //  Process-wide override table
@@ -279,7 +212,7 @@ namespace Kit {
 
         // One entry per (widget type, style tag) pair, applied in registration
         // order. Stored type-erased because the table must hold every style
-        // type at once; ThemeSection<T> is what recovers the concrete type at
+        // type at once; T::StyleSlot is what recovers the concrete type at
         // the call site. `void` as the tag means the unnamed default.
         //
         // Theme patches and geometry live in separate tables on purpose: theme
@@ -494,14 +427,15 @@ namespace Kit {
     /**
      * @brief Global style override for (widget type T, style tag Tag).
      *
-     * @tparam T   widget class with a theme section (see ThemeSection above).
+     * @tparam T   widget class declaring `static XxxStyle& StyleSlot(Theme&)`.
      * @tparam Tag any complete type identifying the variant; `void` (default)
      *             is the unnamed style every instance uses when it picks none.
      *
      * @details
-     * `Style` is deduced from T (Button -> ButtonStyle, Card -> CardStyle, ...),
-     * so a patch lambda gets the exact section type and a typo such as
-     * `s.textt.size` fails to compile instead of silently doing nothing.
+     * `Style` is whatever T's own StyleSlot returns (Button -> ButtonStyle,
+     * Card -> CardStyle, ...), so a patch lambda gets the exact section type
+     * and a typo such as `s.textt.size` fails to compile instead of silently
+     * doing nothing.
      *
      * Semantics:
      *  - Set(const Style&)   -- replace. The section becomes exactly this value,
@@ -522,14 +456,19 @@ namespace Kit {
      */
     template <class T, class Tag = void>
     struct GlobalStyle {
-        using Style = typename ThemeSection<T>::Style;
+        static_assert(Detail::StyleSlotOf<T>::value,
+            "Kit::style<T>: this type declares no style slot, so it has no global "
+            "style. Layout carriers (Panel, ScrollView, LayoutBase) are styled "
+            "through the widgets they hold. A widget that does read a theme "
+            "section declares `static XxxStyle& StyleSlot(Theme& t)`.)");
+
+        using Style = typename Detail::StyleSlotOf<T>::Type;
 
         /// Replaces the section with `s` for every instance of T using this tag.
         static void Set(const Style& s) {
-            auto member = ThemeSection<T>::Member;
             Detail::GlobalStyleTable::Instance().AddTheme(
                 TypeKey(), TagKey(),
-                [member, s](Theme& t) { t.*member = s; },
+                [s](Theme& t) { T::StyleSlot(t) = s; },
                 /*replace=*/true);
             Detail::NotifyGlobalStyleChanged();
         }
@@ -540,10 +479,9 @@ namespace Kit {
         /// Appends a tweak on top of the existing overrides of this pair.
         static void Patch(std::function<void(Style&)> patch) {
             if (!patch) return;
-            auto member = ThemeSection<T>::Member;
             Detail::GlobalStyleTable::Instance().AddTheme(
                 TypeKey(), TagKey(),
-                [member, patch](Theme& t) { patch(t.*member); },
+                [patch](Theme& t) { patch(T::StyleSlot(t)); },
                 /*replace=*/false);
             Detail::NotifyGlobalStyleChanged();
         }
@@ -590,15 +528,11 @@ namespace Kit {
     //  while the compiler still resolves the section type from the widget type.
 
     template <class T, class Tag = void>
-    struct GlobalStyleHandle {
-        using Style = typename ThemeSection<T>::Style;
-
-        void Set(const Style& s) const { GlobalStyle<T, Tag>::Set(s); }
-        void Set(std::function<void(Style&)> patch) const { GlobalStyle<T, Tag>::Patch(std::move(patch)); }
-        void Patch(std::function<void(Style&)> patch) const { GlobalStyle<T, Tag>::Patch(std::move(patch)); }
-        void SetGeometry(const WidgetGeometry& g) const { GlobalStyle<T, Tag>::SetGeometry(g); }
-        void Reset() const { GlobalStyle<T, Tag>::Reset(); }
-        bool Has() const { return GlobalStyle<T, Tag>::Has(); }
+    struct GlobalStyleHandle : GlobalStyle<T, Tag> {
+        // Inherits Style, Set, Patch, SetGeometry, Reset and Has. Deriving (not
+        // re-declaring) is what makes `style<Panel>` report the friendly
+        // static_assert above instead of "forming reference to void".
+        using Base = GlobalStyle<T, Tag>;
     };
 
     template <class T, class Tag = void>
