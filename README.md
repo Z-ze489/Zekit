@@ -310,6 +310,34 @@ Only Windows and Linux are released and supported. The other ports are in the tr
 because the layering made them cheap to write, but they are not offered as working
 targets.
 
+## Why it looks like this
+
+The first version was organized the way Qt organizes widgets: each widget owned
+its geometry and its OpenGL drawing code. A `Button` knew how to draw a rounded
+rectangle. A `Slider` knew how to draw a groove and a knob.
+
+That holds for a couple of dozen widgets. Past that, changing the anti-aliasing
+width of a rounded corner means editing twenty-odd files, missing three, and
+shipping a button visibly softer than the one beside it. Three backends would
+have meant three copies of every one of those decisions. And each new widget
+started with drawing code rather than with a description of what the widget is.
+
+Zekit separates the two. A widget emits a display list — vertices, colors, UVs,
+corner parameters. A renderer consumes it. No widget file contains a draw call:
+`glDrawElements` appears in exactly one file, next to `vkCmdDrawIndexed`.
+
+The structure is not an invention. Skia, Flutter and Chromium are built this way.
+I first saw it running in a real product inside Blender — the interface and the
+3D viewport submit through the same draw manager, and neither knows what the
+other is drawing.
+
+What it buys: 80+ widgets share one renderer, a new backend is 800–1,500 lines,
+and a new widget never touches GPU code.
+
+This structure was settled in an earlier, Windows-only version of the library,
+before any AI assistance was involved. Zekit did not redesign it; it extended it
+to three backends and two platforms.
+
 ## How this was built
 
 The architecture, the API surface and the trade-offs behind both are mine — what
