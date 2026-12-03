@@ -310,6 +310,17 @@ Only Windows and Linux are released and supported. The other ports are in the tr
 because the layering made them cheap to write, but they are not offered as working
 targets.
 
+## How this was built
+
+The architecture, the API surface and the trade-offs behind both are mine — what
+to expose, what to keep internal, what to leave out. The implementation was
+written with AI assistance: drafted with a model, then reviewed line by line,
+compiled and tested by me. Code that does not pass a full build and the tests
+does not stay in the tree.
+
+Stated here rather than assumed, because a reader deciding whether to depend on
+this library is entitled to know how it came to exist.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
