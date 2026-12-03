@@ -133,20 +133,6 @@ namespace Kit {
     };
 
     // ===================================================================
-    //  Widget type -> its theme section
-    // ===================================================================
-    //  One line per style-bearing widget. The primary template stays undefined
-    //  on purpose: asking for the global style of a widget that has no theme
-    //  section (Panel, ScrollView -- pure layout carriers) is a compile error,
-    //  not a silent no-op.
-    //
-    //  The mapping mirrors what each widget's ApplyTheme actually reads, so an
-    //  override can never drift from the injection path. Widgets that share a
-    //  section on purpose (Checkbox / RadioButton -> checkbox, Breadcrumb /
-    //  Pagination / Steps -> itemStrip) share it here too: overriding one
-    //  overrides the whole family, exactly like editing the Theme section by hand.
-
-    // ===================================================================
     //  How a widget declares its style slot
     // ===================================================================
     //  A widget opts into global styling by declaring, in its own class body:
