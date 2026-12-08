@@ -176,7 +176,7 @@ endif()
 # PUBLIC: downstream only needs -I Zekit/include to #include <Zekit.h>
 # PRIVATE: the implementation needs (1) the internal header directory, which is
 #          the base for "include/xxx.h" style includes, (2) the third-party
-#          headers (SOIL2 / glad / glm / vulkan), and (3) FreeType's headers,
+#          headers (SOIL2 / glad / vulkan), and (3) FreeType's headers,
 #          which the wrappers include as <ft2build.h>.
 target_include_directories(zekit PUBLIC
     "${ZEKIT_SRC}/include")

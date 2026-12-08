@@ -6,8 +6,7 @@
 #include "include/ZeCanvasShaders.h"
 
 #include "ZeGLApi.h"
-#include <glm/glm.hpp>
-#include <glm/gtc/type_ptr.hpp>
+#include "Mat4.h"
 
 #include <iostream>
 #include <cstdio>
@@ -148,7 +147,7 @@ namespace Kit {
 	void UIRenderer::Draw(const FrameCollector& fc, int W, int H) {
 		if (!prog_ || fc.Empty()) return;
 
-		const glm::mat4 proj = glm::ortho(0.f, (float)W, (float)H, 0.f, -1.f, 1.f);
+		const Mat4 proj = Ortho(0.f, (float)W, (float)H, 0.f, -1.f, 1.f);
 
 		glEnable(GL_BLEND);
 		glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
@@ -156,7 +155,7 @@ namespace Kit {
 		glEnable(GL_MULTISAMPLE);
 #endif
 		glUseProgram(prog_);
-		glUniformMatrix4fv(locProj_, 1, GL_FALSE, glm::value_ptr(proj));
+		glUniformMatrix4fv(locProj_, 1, GL_FALSE, proj.data());
 		glUniform1i(locTex_, 0);
 
 		glBindVertexArray(vao_);

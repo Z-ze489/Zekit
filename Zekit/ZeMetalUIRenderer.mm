@@ -39,7 +39,7 @@ namespace Mtl {
     //  ⚠️ 若这里加错 pad，症状是**投影矩阵错位**（UI 整体缩在左上角或完全不见），
     //     且不会有任何 API 报错 —— 与鸿蒙那个 density 单位的坑是同一类隐蔽错误。
     struct UIConstants {
-        float   proj[16];    ///< 列主序 float4x4（glm 内存布局，直接 memcpy）
+        float   proj[16];    ///< 列主序 float4x4（直接 memcpy）
         int32_t isTex;
         int32_t isColor;
     };
@@ -564,9 +564,8 @@ fragment float4 uiFragment(
         // ★ 必须用 uiW/uiH（逻辑像素）而不是物理像素：顶点坐标活在逻辑像素里，
         //   投影必须按同一尺度算，否则界面缩到左上角一块（与鸿蒙那个 density 坑同源）。
         //
-        // 列主序 mat4（与 glm::ortho 的内存布局一致，可以直接喂给 muProj）。
-        // 手写而不是调 glm：这里只需要 4 个非零元素，避免把 glm 拖进 .mm 的编译单元
-        // （Objective-C++ 里 include glm 会显著变慢，且没必要）。
+        // 列主序 mat4，可以直接喂给 muProj。
+        // 这里只需要 4 个非零元素，手写即可。
         //
         //   x_ndc = 2/uiW * x - 1
         //   y_ndc = 2/uiH * y - 1        （Y 向上：y=0 → -1 屏幕底,  y=uiH → +1 屏幕顶）

@@ -12,7 +12,7 @@
 #include <utility>
 #include <vector>
 
-#include "color4f.h"        // Core::Color4f: plain value type for widget colors (no glm)
+#include "color4f.h"        // Core::Color4f: plain value type for widget colors
 #include "ZeInputEvents.h"  // MouseEvent / KeyEvent (parameter types of event virtuals)
 #include "ZeFlexStyle.h"    // AlignItems and other enums (for the child alignSelf property)
 #include "ZeCursorKind.h"   // Kit::Cursor (mouse cursor declaration, see SetCursor below)

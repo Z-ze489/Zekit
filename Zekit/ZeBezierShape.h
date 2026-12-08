@@ -26,8 +26,7 @@ private:
         std::vector<Vec2> tmp = cps_;
         for (size_t k = tmp.size() - 1; k > 0; --k)
             for (size_t i = 0; i < k; ++i)
-                // GLM 1.0.0 removed glm::lerp, use the native GLSL name glm::mix
-                tmp[i] = glm::mix(tmp[i], tmp[i + 1], t);
+                tmp[i] = mix(tmp[i], tmp[i + 1], t);
         return tmp[0];
     }
 

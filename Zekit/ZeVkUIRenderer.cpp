@@ -5,8 +5,7 @@
 #include "ZeVkShaderSpv.h"
 #include "ZeFrameCollector.h"
 
-#include <glm/glm.hpp>
-#include <glm/gtc/type_ptr.hpp>
+#include "Mat4.h"
 
 #include <cstring>
 #include <iostream>
@@ -698,12 +697,12 @@ namespace Vk {
         vkCmdBindVertexBuffers(cmd, 0, 1, &fb.vbo, &vboOffset);
         vkCmdBindIndexBuffer(cmd, fb.ibo, 0, VK_INDEX_TYPE_UINT32);
 
-        const glm::mat4 proj = glm::ortho(0.0f, static_cast<float>(UW),
-                                          0.0f, static_cast<float>(UH),
-                                          -1.0f, 1.0f);
+        const Mat4 proj = Ortho(0.0f, static_cast<float>(UW),
+                                0.0f, static_cast<float>(UH),
+                                -1.0f, 1.0f);
 
         PushConstants pc{};
-        std::memcpy(pc.proj, glm::value_ptr(proj), sizeof(pc.proj));
+        std::memcpy(pc.proj, proj.data(), sizeof(pc.proj));
 
         int draws = 0;
         for (const auto& b : batches) {
