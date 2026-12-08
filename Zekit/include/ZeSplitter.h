@@ -1,7 +1,7 @@
 /// @file ZeSplitter.h
-/// @brief Kit::Splitter -- two panels plus a draggable splitter bar in between
+/// @brief Kit::Splitter -- panes in a row or column, with draggable bars between them
 /// @details Inherits Kit::Panel;
-/// fixes the size relationship between the two panels and turns the gap between them into a draggable splitter bar.
+/// fixes the size relationship between the panes and turns every gap between them into a draggable splitter bar.
 
 #pragma once
 #include "ZePanel.h"
@@ -13,7 +13,7 @@
 
 namespace Kit {
 
-    /// @brief Split panel: two panels plus a draggable splitter bar
+    /// @brief Split panel: panes in a row or column, with draggable bars between them
     class Splitter : public Panel {
     public:
         // Theme section patched by `Kit::style<Splitter>`; declared here so a type is never given a section it does not read.
@@ -98,7 +98,7 @@ namespace Kit {
 
         // Splitter bar appearance.
 
-        /// @brief Thickness reserved for the splitter bar (also the gap between the two panels; default 6)
+        /// @brief Thickness reserved for the splitter bar (also the gap between adjacent panes; default 6)
         void SetHandleWidth(float px);
         float handleWidth() const { return handleW_; }
 
@@ -220,7 +220,7 @@ namespace Kit {
         void dragHandleBy(int index, float delta);
 
         bool  horizontal_ = true;    /// < left-right split?
-        float handleW_ = 6.0f;       /// < splitter bar thickness = gap between the two panels
+        float handleW_ = 6.0f;       /// < splitter bar thickness = gap between adjacent panes
         float handleRadius_ = 2.0f;  /// < splitter bar corner radius
 
         std::vector<Widget*> panes_;      /// < panels in order (borrowed; heap addresses are stable)
