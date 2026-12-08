@@ -1,5 +1,5 @@
 #pragma once
-// Vec2.h - 二维向量
+// Vec2.h - 2D vector
 #include <cmath>
 
 struct Vec2 {
@@ -38,10 +38,10 @@ inline Vec2 normalize(Vec2 v) {
 }
 inline Vec2 mix(Vec2 a, Vec2 b, float t) { return a + (b - a) * t; }
 
-// 逆时针旋转 90 度
+// Rotate 90 degrees counter-clockwise
 inline Vec2 perpendicular(Vec2 v) { return Vec2(-v.y, v.x); }
 
-// 二维叉积
+// 2D cross product
 inline float cross2(Vec2 u, Vec2 v) { return u.x * v.y - u.y * v.x; }
 inline float cross2(Vec2 o, Vec2 a, Vec2 b) { return cross2(a - o, b - o); }
 

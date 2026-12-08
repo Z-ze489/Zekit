@@ -1,4 +1,4 @@
-// ZeMarkdown.h - Markdown 转 HTML
+// ZeMarkdown.h - Markdown to HTML
 #pragma once
 
 #include <map>
@@ -7,36 +7,36 @@
 
 namespace Kit {
 
-// 引用式链接定义
+// Reference link definition
 struct MarkdownRef {
     std::string dest;
     std::string title;
 };
 
-// 轻量 Markdown 渲染器，支持 CommonMark 主体与 GFM 表格、删除线、任务列表
+// Lightweight Markdown renderer: CommonMark core plus GFM tables, strikethrough and task lists
 class Markdown {
 public:
     Markdown();
     ~Markdown();
 
-    // Markdown 转 HTML 片段
+    // Render Markdown to an HTML fragment
     std::string ToHtml(const std::string& markdown);
 
-    // 软换行是否转为 <br>
+    // Convert soft line breaks to <br>
     void SetSoftBreakAsBr(bool enable);
 
-    // 是否透传原始 HTML
+    // Pass raw HTML through unchanged
     void SetAllowRawHtml(bool enable);
 
-    // GFM 扩展开关
+    // GFM extension switches
     void SetEnableTables(bool enable);
     void SetEnableStrikethrough(bool enable);
     void SetEnableTaskList(bool enable);
 
-    // 裸链接自动识别
+    // Automatic bare-link detection
     void SetEnableAutolink(bool enable);
 
-    // 最大嵌套层数
+    // Maximum nesting depth
     void SetMaxNesting(int depth);
 
 private:
@@ -55,21 +55,21 @@ private:
 
     struct Block {
         BlockType type = BlockType::Paragraph;
-        int level = 0;                 // 标题等级
-        bool ordered = false;          // 有序列表
-        bool tight = true;             // 紧凑列表
-        std::string content;           // 块内容
-        std::string language;          // 代码块语言
-        std::string startNumber = "1"; // 有序列表起始编号
-        std::vector<Block> items;      // 列表项
-        std::vector<Block> children;   // 子块
-        std::vector<std::vector<std::string>> rows; // 表格行
-        std::vector<int> align;        // 表格对齐
+        int level = 0;                 // Heading level
+        bool ordered = false;          // Ordered list
+        bool tight = true;             // Tight list
+        std::string content;           // Block content
+        std::string language;          // Code block language
+        std::string startNumber = "1"; // Ordered list start number
+        std::vector<Block> items;      // List items
+        std::vector<Block> children;   // Child blocks
+        std::vector<std::vector<std::string>> rows; // Table rows
+        std::vector<int> align;        // Table alignment
     };
 
     using LinkRef = MarkdownRef;
 
-    // 块级解析与渲染
+    // Block parsing and rendering
     std::vector<Block> ParseBlocks(const std::vector<std::string>& lines, int depth,
                                    const std::vector<unsigned char>* lazy = nullptr,
                                    bool* sawBlankBetweenBlocks = nullptr);
@@ -89,10 +89,10 @@ private:
                                const std::vector<std::string>& lines, size_t& i,
                                Block& out);
 
-    // 行内渲染
+    // Inline rendering
     std::string RenderInline(const std::string& text, int depth) const;
 
-    // 工具函数
+    // Helpers
     static std::string Trim(const std::string& s);
     static std::string RTrim(const std::string& s);
     static std::string EscapeHtml(const std::string& text, bool inAttribute = false);
@@ -106,7 +106,7 @@ private:
     bool m_enableAutolink = false;
     int m_maxNesting = 64;
 
-    std::map<std::string, LinkRef> m_refs; // 引用式链接表
+    std::map<std::string, LinkRef> m_refs; // Reference link table
 };
 
 } // namespace Kit

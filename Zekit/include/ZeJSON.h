@@ -1,4 +1,4 @@
-// ZeJSON.h - 零依赖 JSON 库
+// ZeJSON.h - dependency-free JSON library
 #pragma once
 
 #include <string>
@@ -24,7 +24,7 @@ class Json;
 
 using JsonArray = std::vector<Json>;
 
-// 有序键值容器，接口兼容 std::vector<std::pair<std::string, Json>>
+// Ordered key-value container with a std::vector-compatible interface
 class JsonObject {
 public:
     using value_type      = std::pair<std::string, Json>;
@@ -42,7 +42,7 @@ public:
     JsonObject& operator=(JsonObject&& other) noexcept;
     ~JsonObject();
 
-    // 容器接口
+    // Container interface
     iterator       begin()        noexcept;
     iterator       end()          noexcept;
     const_iterator begin()  const noexcept;
@@ -79,11 +79,11 @@ public:
         return v_.back();
     }
 
-    // 查找
+    // Lookup
     const value_type* find(std::string_view key) const noexcept;
     value_type*       find(std::string_view key)       noexcept;
 
-    // 索引状态
+    // Index state
     bool              hasIndex()  const noexcept { return idx_ != nullptr; }
     void              buildIndex() const;
     const value_type* lookupIndexed(std::string_view key) const noexcept;
@@ -96,39 +96,39 @@ private:
     mutable std::unique_ptr<detail::ObjIndex> idx_;
 };
 
-// 重复键处理策略
+// Duplicate key policy
 enum class DuplicateKeyPolicy {
     Allow,
     KeepLast,
     Reject
 };
 
-// 解析选项
+// Parse options
 struct ParseOptions {
-    int      maxDepth            = 512;    // 嵌套深度上限
-    bool     allowComments       = true;   // 允许 // 与 /* */ 注释
-    bool     allowTrailingCommas = true;   // 允许尾逗号
-    bool     allowBom            = true;   // 允许 UTF-8 BOM
-    bool     allowBigNumbers     = false;  // 允许超大数字降级为 double
-    bool     allowNonFinite      = false;  // 允许 NaN / Infinity
+    int      maxDepth            = 512;    // Maximum nesting depth
+    bool     allowComments       = true;   // Allow // and /* */ comments
+    bool     allowTrailingCommas = true;   // Allow trailing commas
+    bool     allowBom            = true;   // Allow UTF-8 BOM
+    bool     allowBigNumbers     = false;  // Allow oversized numbers to degrade to double
+    bool     allowNonFinite      = false;  // Allow NaN / Infinity
     DuplicateKeyPolicy duplicateKeys = DuplicateKeyPolicy::Allow;
-    std::size_t maxInputBytes    = 0;      // 输入字节上限，0 为不限
-    std::size_t maxStringBytes   = 0;      // 单个字符串上限，0 为不限
-    std::size_t maxNumberDigits  = 4096;   // 单个数字最大字符数
-    bool     allowInvalidUtf8    = false;  // 允许非法 UTF-8
+    std::size_t maxInputBytes    = 0;      // Input byte limit, 0 = unlimited
+    std::size_t maxStringBytes   = 0;      // Per-string byte limit, 0 = unlimited
+    std::size_t maxNumberDigits  = 4096;   // Maximum characters per number
+    bool     allowInvalidUtf8    = false;  // Allow invalid UTF-8
 };
 
-// 序列化选项
+// Serialization options
 struct WriteOptions {
-    int  indent           = -1;     // < 0 紧凑输出
-    bool escapeNonAscii   = false;  // 非 ASCII 转 \uXXXX
-    bool escapeU2028      = true;   // 转义 U+2028 / U+2029
-    bool trailingNewline  = false;  // 末尾追加换行
-    int  maxDepth         = 4096;   // 序列化深度上限
-    bool allowNonFinite   = false;  // 输出 NaN / Infinity 字面量
+    int  indent           = -1;     // < 0 = compact output
+    bool escapeNonAscii   = false;  // Escape non-ASCII as \uXXXX
+    bool escapeU2028      = true;   // Escape U+2028 / U+2029
+    bool trailingNewline  = false;  // Append a trailing newline
+    int  maxDepth         = 4096;   // Maximum serialization depth
+    bool allowNonFinite   = false;  // Emit NaN / Infinity literals
 };
 
-// 统一异常
+// Unified exception type
 class Exception : public std::runtime_error {
 public:
     enum class Code {
@@ -160,12 +160,12 @@ public:
     using Array  = JsonArray;
     using Object = JsonObject;
 
-    // 类型，顺序与内部 variant 一致
+    // Type tags, order must match the internal variant
     enum class Type : std::uint8_t {
         Null = 0, Bool, Int, UInt, Float, String, Array, Object
     };
 
-    // 构造
+    // Construction
     Json();
     Json(std::nullptr_t);
     Json(bool v);
@@ -188,7 +188,7 @@ public:
     Json& operator=(Json&& other) noexcept;
     ~Json();
 
-    // 解析与文件入口
+    // Parsing and file entry points
     static Json parse(const std::string& text,
                       const ParseOptions& opt = ParseOptions());
     static Json parse(const char* text,
@@ -196,7 +196,7 @@ public:
     static Json fromFile(const std::string& path,
                          const ParseOptions& opt = ParseOptions());
 
-    // 类型判断
+    // Type queries
     Type type() const noexcept;
     const char* typeName() const noexcept;
 
@@ -211,7 +211,7 @@ public:
     bool isArray()   const noexcept;
     bool isObject()  const noexcept;
 
-    // 取值
+    // Value access
     bool               asBool()   const;
     std::int64_t       asInt64()  const;
     std::uint64_t      asUInt64() const;
@@ -225,13 +225,13 @@ public:
     Object&       asObject();
     const Object& asObject() const;
 
-    // 对象访问
+    // Object access
     Json& operator[](const std::string& key);
     Json& operator[](const char* key);
     const Json& operator[](const std::string& key) const;
     const Json& operator[](const char* key) const;
 
-    // 数组访问
+    // Array access
     Json& operator[](std::size_t idx);
     Json& operator[](int idx);
     Json& operator[](unsigned int idx);
@@ -239,7 +239,7 @@ public:
     const Json& operator[](int idx) const;
     const Json& operator[](unsigned int idx) const;
 
-    // 其它整数下标
+    // Other integer index types
     template <typename I,
               typename = std::enable_if_t<std::is_integral<I>::value &&
                                           !std::is_same<std::remove_cv_t<I>, bool>::value &&
@@ -267,7 +267,7 @@ public:
     const Json* find(const std::string& key) const noexcept;
     bool        contains(const std::string& key) const noexcept;
 
-    // 修改，均返回自身以支持链式调用
+    // Mutation, all return *this for chaining
     Json& set(const std::string& key, Json value);
     Json& addMember(const std::string& key, Json value);
     Json& push_back(Json value);
@@ -282,11 +282,11 @@ public:
     void   reserveObject(std::size_t n);
     Json&  merge(const Json& other);
 
-    // 元素个数
+    // Element count
     std::size_t size() const noexcept;
     bool        empty() const noexcept;
 
-    // 序列化
+    // Serialization
     std::string dump(const WriteOptions& opt = WriteOptions()) const;
     std::string dump(int indent) const;
 
@@ -300,7 +300,7 @@ public:
                 const WriteOptions& opt = WriteOptions(),
                 bool atomic = true) const;
 
-    // 比较
+    // Comparison
     bool operator==(const Json& other) const;
     bool operator!=(const Json& other) const;
 
@@ -319,7 +319,7 @@ private:
     const Json& atIndexUnsigned(std::uint64_t idx) const;
 };
 
-// JsonObject 内联实现
+// JsonObject inline implementations
 inline JsonObject::iterator       JsonObject::begin()        noexcept { return v_.begin(); }
 inline JsonObject::iterator       JsonObject::end()          noexcept { return v_.end(); }
 inline JsonObject::const_iterator JsonObject::begin()  const noexcept { return v_.begin(); }
@@ -347,7 +347,7 @@ inline void JsonObject::push_back(value_type v) {
     if (idx_) onAppend();
 }
 
-// 只读索引，适合建好后多线程并发查询
+// Read-only index for concurrent queries after construction
 class JsonIndex {
 public:
     explicit JsonIndex(const Json& object);
@@ -358,7 +358,7 @@ public:
     JsonIndex(const JsonIndex&) = delete;
     JsonIndex& operator=(const JsonIndex&) = delete;
 
-    // 键不存在返回 nullptr
+    // Returns nullptr when the key is absent
     const Json* find(const std::string& key) const noexcept;
     bool contains(const std::string& key) const noexcept;
     std::size_t size() const noexcept;
@@ -368,7 +368,7 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-// 大对象构建器，摊还 O(1) 插入
+// Large-object builder with amortized O(1) insertion
 class ObjectBuilder {
 public:
     ObjectBuilder();
@@ -386,7 +386,7 @@ public:
     std::size_t size() const noexcept;
     void reserve(std::size_t n);
 
-    // 交出对象并清空构建器
+    // Hand over the object and reset the builder
     Json build() &&;
 
 private:
@@ -394,11 +394,11 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-// 文件工具
+// File utilities
 bool appendJsonLine(const std::string& path, const Json& value,
                     const WriteOptions& opt = WriteOptions());
 
-// NDJSON 追加器
+// NDJSON appender
 class JsonLineWriter {
 public:
     explicit JsonLineWriter(const std::string& path, bool truncate = false);
@@ -418,7 +418,7 @@ private:
     void* impl_;
 };
 
-// 统计 NDJSON 文件中的合法行数
+// Count valid lines in an NDJSON file
 std::size_t countJsonLines(const std::string& path,
                            const ParseOptions& opt = ParseOptions());
 

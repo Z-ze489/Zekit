@@ -1,5 +1,5 @@
 #pragma once
-// Mat4.h - 4x4 矩阵
+// Mat4.h - 4x4 matrix
 #include <cstring>
 
 struct Mat4 {
@@ -9,7 +9,7 @@ struct Mat4 {
     float*       data()       { return m; }
 };
 
-// 列主序正交投影矩阵
+// Column-major orthographic projection matrix
 inline Mat4 Ortho(float left, float right, float bottom, float top,
                   float zNear, float zFar) {
     Mat4 r;
