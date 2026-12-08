@@ -1,4 +1,3 @@
-// ZeJSON.h - dependency-free JSON library
 #pragma once
 
 #include <string>

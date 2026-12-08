@@ -1,4 +1,3 @@
-// ZeMarkdown.h - Markdown to HTML
 #pragma once
 
 #include <map>
