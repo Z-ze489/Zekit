@@ -20,8 +20,9 @@ namespace Vk {
         // All three fields are opaque handles; this header does not interpret them.
         struct NativeWindow {
             void*              instance = nullptr;   // Win32: HINSTANCE; X11 / Android: unused
-            void*              display  = nullptr;   // X11: Display*; Win32 / Android: unused
+            void*              display  = nullptr;   // X11: Display*; Wayland: wl_display*; Win32 / Android: unused
             unsigned long long window   = 0;         // Win32: HWND; X11: XID; Android: ANativeWindow* (cast)
+            void*              surface  = nullptr;   // Wayland: wl_surface* (non-null selects the Wayland path)
         };
 
         // Per-frame context handed to the frame callback: where to draw and how large.

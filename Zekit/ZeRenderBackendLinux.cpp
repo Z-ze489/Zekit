@@ -4,6 +4,9 @@
 #include "ZeRhiBackend.h"
 
 #include "ZeWindowX11.h"
+#if defined(ZEKIT_HAS_WAYLAND)
+#  include "ZeWindowwayland.h"
+#endif
 
 #include "ZeVulkanContext.h"
 #include "ZeEglContext.h"
@@ -23,9 +26,24 @@ namespace Rhi {
 
     namespace {
 
+        bool IsWayland(void* nativeHandle) {
+#if defined(ZEKIT_HAS_WAYLAND)
+            return Plat::IsWaylandSurface(nativeHandle);
+#else
+            (void)nativeHandle; return false;
+#endif
+        }
+
         Vk::VulkanContext::NativeWindow MakeVkNativeWindow(void* nativeHandle) {
             Vk::VulkanContext::NativeWindow nw;
             nw.instance = nullptr;
+#if defined(ZEKIT_HAS_WAYLAND)
+            if (IsWayland(nativeHandle)) {
+                nw.display = Plat::WaylandDisplayHandle();
+                nw.surface = nativeHandle;   // wl_surface*
+                return nw;
+            }
+#endif
             nw.display  = Plat::X11DisplayHandle();
             nw.window   = Plat::X11WindowId(nativeHandle);
             return nw;
@@ -162,13 +180,23 @@ namespace Rhi {
             if (!nativeHandle) return false;
             if (IsReady()) { Resize(width, height); return true; }
 
-            if (!m_gl.Create(Plat::X11DisplayHandle(),
-                             Plat::X11WindowId(nativeHandle),
-                              4,  6,  true,
-                             m_gpu,
-                             Plat::X11VisualId(nativeHandle))) {
-                return false;
+            bool created = false;
+            (void)created;
+#if defined(ZEKIT_HAS_WAYLAND)
+            m_wayland = IsWayland(nativeHandle);
+            if (m_wayland) {
+                created = m_gl.CreateWayland(Plat::WaylandDisplayHandle(),
+                                             nativeHandle, width, height,
+                                             4, 6, true, m_gpu);
             }
+#endif
+            if (!created && !IsWayland(nativeHandle)) {
+                created = m_gl.Create(Plat::X11DisplayHandle(),
+                                      Plat::X11WindowId(nativeHandle),
+                                      4, 6, true, m_gpu,
+                                      Plat::X11VisualId(nativeHandle));
+            }
+            if (!created) return false;
 
             m_gl.MakeCurrent();
             if (!m_ui.Init()) {
@@ -197,6 +225,9 @@ namespace Rhi {
         }
 
         bool Resize(int width, int height) override {
+#if defined(ZEKIT_HAS_WAYLAND)
+            if (m_wayland) m_gl.ResizeWayland(width, height);
+#endif
             m_w = width;
             m_h = height;
             return IsReady();
@@ -284,6 +315,9 @@ namespace Rhi {
         Kit::UIRenderer  m_ui;
         GlTextureSink    m_sink;
         Rhi::Gpu         m_gpu = Rhi::Gpu::Auto;
+#if defined(ZEKIT_HAS_WAYLAND)
+        bool             m_wayland = false;
+#endif
         bool             m_uiReady = false;
         int              m_w = 0;
         int              m_h = 0;

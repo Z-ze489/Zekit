@@ -1,4 +1,3 @@
-
 #include "pch.h"
 
 #include "ZePlatformWindow.h"
@@ -16,6 +15,11 @@
 #  include "ZeMobileWindow.h"
 #elif defined(__linux__)
 #  include "ZeWindowX11.h"
+#  if defined(ZEKIT_HAS_WAYLAND)
+#    include "ZeWindowwayland.h"
+#    include <cstdlib>   // std::getenv
+#    include <cstring>   // std::strcmp
+#  endif
 #endif
 
 namespace Plat {
@@ -34,6 +38,16 @@ namespace Plat {
 		return CreateAppleDesktopWindow();
 #endif
 #elif defined(__linux__)
+#  if defined(ZEKIT_HAS_WAYLAND)
+		{
+			bool useWayland = (std::getenv("WAYLAND_DISPLAY") != nullptr);
+			if (const char* forced = std::getenv("ZEKIT_WINDOW_BACKEND")) {
+				if (std::strcmp(forced, "x11") == 0)          useWayland = false;
+				else if (std::strcmp(forced, "wayland") == 0) useWayland = true;
+			}
+			if (useWayland) return new WaylandWindow();
+		}
+#  endif
 		return new X11Window();
 #else
 		namespace {

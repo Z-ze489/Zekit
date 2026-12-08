@@ -77,6 +77,16 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug"
       }
+    },
+    {
+      "name": "linux-wayland",
+      "displayName": "Linux / GCC - Wayland",
+      "description": "Needs libwayland-dev libwayland-egl-backend-dev libxkbcommon-dev wayland-protocols",
+      "inherits": "linux-release",
+      "binaryDir": "${sourceDir}/build/linux-wayland",
+      "cacheVariables": {
+        "ZEKIT_HAS_WAYLAND": "ON"
+      }
     }
   ],
   "buildPresets": [
@@ -128,6 +138,10 @@
     {
       "name": "linux-debug",
       "configurePreset": "linux-debug"
+    },
+    {
+      "name": "linux-wayland",
+      "configurePreset": "linux-wayland"
     }
   ]
 }

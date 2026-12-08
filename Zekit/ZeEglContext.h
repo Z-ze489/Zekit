@@ -27,6 +27,23 @@ namespace GL {
                     Rhi::Gpu gpu = Rhi::Gpu::Auto,
                     unsigned long nativeVisualId = 0);
 
+#if defined(ZEKIT_HAS_WAYLAND)
+        /// @brief [Wayland] Creates a desktop GL context bound to a wl_surface
+        /// @param waylandDisplay `wl_display*` obtained from `Plat::WaylandDisplayHandle()`
+        /// @param waylandSurface `wl_surface*` obtained from `IWindow::NativeHandle()`
+        /// @param width,height initial surface size in pixels
+        /// @note Uses `wl_egl_window` + `EGL_PLATFORM_WAYLAND_EXT`; unlike the X11
+        ///       path there is no native visual id to match (the compositor owns
+        ///       the pixel format), so config selection is by attributes only.
+        bool CreateWayland(void* waylandDisplay, void* waylandSurface,
+                           int width, int height,
+                           int major = 4, int minor = 6, bool coreProfile = true,
+                           Rhi::Gpu gpu = Rhi::Gpu::Auto);
+
+        /// @brief [Wayland] Resizes the wl_egl_window backing the surface
+        void ResizeWayland(int width, int height);
+#endif
+
         /// @brief Creates a child-window context on the same EGLDisplay/EGLConfig as `share` and shares device resources with it.
         /// @param x11Display must be the same connection as `share`; @param share must be an already-created parent context.
         /// @return false = shared creation failed; caller should fall back to an independent context.
@@ -93,6 +110,9 @@ namespace GL {
         void* m_ctx    = nullptr;
         void* m_surf   = nullptr;
         void* m_config = nullptr;
+#if defined(ZEKIT_HAS_WAYLAND)
+        void* m_wlWindow = nullptr;   /// < wl_egl_window* (owned; destroyed with the context)
+#endif
 
         /// Actual device description (filled after successful Create; `glGetString` is the final truth)
         Rhi::DeviceInfo m_deviceInfo{};
