@@ -1,23 +1,20 @@
 # =====================================================================
 #  Zekit Wayland support (Linux only)
 # =====================================================================
-#  Why this module exists
-#  ----------------------
-#  ZeWindow.cpp selects Wayland at run time behind `ZEKIT_HAS_WAYLAND`,
-#  but nothing in the build ever defined that macro, generated the five
-#  wayland-scanner protocol headers the .cpp includes, or linked the
-#  client libraries. The Wayland window therefore never compiled -- it
-#  was dead code: the glob picked up ZeWindowwayland.cpp, the very first
-#  include (`ZeWindowWayland.h`, wrong case) failed, and the whole file
-#  was otherwise compiled away by the guard.
+#  Enables ZEKIT_HAS_WAYLAND, generates the wayland-scanner protocol
+#  headers/sources into build/generated/wayland, compiles them into the zekit
+#  target, and links wayland-client / wayland-egl / wayland-cursor / xkbcommon.
 #
-#  Usage
-#  -----
-#  Configured automatically on Linux when the dev packages are present:
-#    cmake --preset linux-release -DZEKIT_HAS_WAYLAND=ON
+#  Protocol availability is per distro, so the tables below are split:
+#    required -- missing means FATAL_ERROR (no xdg-shell = no window)
+#    optional -- missing only disables that feature; the matching
+#               ZEKIT_HAS_* macro stays undefined and the .cpp compiles its
+#               degraded branch (wayland-protocols 1.25 has no
+#               fractional-scale, 1.30+ does)
+#
 #  Dev packages (Debian/Ubuntu):
 #    libwayland-dev libwayland-egl-backend-dev libxkbcommon-dev
-#    wayland-protocols
+#    wayland-protocols libwayland-bin
 # =====================================================================
 
 function(zekit_setup_wayland)
@@ -39,30 +36,52 @@ function(zekit_setup_wayland)
         set(_proto_root "/usr/share/wayland-protocols")
     endif()
 
-    # (xml path, generated stem) -- the stems match the #includes in
-    # ZeWindowwayland.cpp exactly.
+    # (xml path, generated stem, feature macro) -- the stems match the
+    # #includes in ZeWindowwayland.cpp exactly.
     # Use '|' as the field separator: CMake list() treats ';' as an element
     # boundary, which would collapse each "xml;stem" pair into two entries.
-    set(_protos
-        "stable/xdg-shell/xdg-shell.xml|xdg-shell"
-        "unstable/xdg-decoration/xdg-decoration-unstable-v1.xml|xdg-decoration"
-        "unstable/text-input/text-input-unstable-v3.xml|text-input"
-        "unstable/primary-selection/primary-selection-unstable-v1.xml|primary-selection"
-        "staging/fractional-scale/fractional-scale-v1.xml|fractional-scale"
+    #
+    # Two tables, and the difference is a build contract, not a preference:
+    #   _protos_required -- the window cannot do its job without them. Missing
+    #     one is a hard error: silently dropping xdg-shell would produce a
+    #     library that cannot open a single window.
+    #   _protos_optional -- protocol-level improvements. Their absence must not
+    #     stop the build, because wayland-protocols is versioned per distro:
+    #     fractional-scale only exists since 1.30 while Ubuntu 22.04 ships 1.25.
+    #     When one is missing its feature macro stays undefined and the .cpp
+    #     compiles the degraded branch instead (see #if ZEKIT_HAS_* there).
+    # An empty feature macro means "required, no switch".
+    set(_protos_required
+        "stable/xdg-shell/xdg-shell.xml|xdg-shell|"
+        "unstable/text-input/text-input-unstable-v3.xml|text-input|"
+        "unstable/primary-selection/primary-selection-unstable-v1.xml|primary-selection|"
+    )
+    set(_protos_optional
+        "unstable/xdg-decoration/xdg-decoration-unstable-v1.xml|xdg-decoration|ZEKIT_HAS_XDG_DECORATION"
+        "staging/fractional-scale/fractional-scale-v1.xml|fractional-scale|ZEKIT_HAS_FRACTIONAL_SCALE"
+        "staging/xdg-activation/xdg-activation-v1.xml|xdg-activation|ZEKIT_HAS_XDG_ACTIVATION"
     )
 
     set(_gen_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/wayland")
     file(MAKE_DIRECTORY "${_gen_dir}")
     set(_headers "")
     set(_sources "")
+    set(_feature_defs "")
 
-    foreach(_entry IN LISTS _protos)
+    foreach(_entry IN LISTS _protos_required _protos_optional)
         string(REPLACE "|" ";" _fields "${_entry}")
         list(GET _fields 0 _rel)
         list(GET _fields 1 _stem)
+        list(GET _fields 2 _feature)
         set(_xml "${_proto_root}/${_rel}")
+
         if(NOT EXISTS "${_xml}")
-            message(FATAL_ERROR "Zekit Wayland: protocol XML not found: ${_xml}")
+            if(_feature STREQUAL "")
+                message(FATAL_ERROR
+                    "Zekit Wayland: required protocol XML not found: ${_xml}")
+            endif()
+            message(STATUS "Zekit Wayland: optional ${_stem} unavailable, feature disabled")
+            continue()
         endif()
 
         set(_h "${_gen_dir}/${_stem}-client-protocol.h")
@@ -76,12 +95,20 @@ function(zekit_setup_wayland)
             VERBATIM)
         list(APPEND _headers "${_h}")
         list(APPEND _sources "${_c}")
+        if(NOT _feature STREQUAL "")
+            list(APPEND _feature_defs "${_feature}=1")
+        endif()
     endforeach()
 
     target_sources(zekit PRIVATE ${_sources})
     target_include_directories(zekit PRIVATE "${_gen_dir}")
 
     target_compile_definitions(zekit PRIVATE ZEKIT_HAS_WAYLAND=1)
+    # Feature macros: one per optional protocol that this distro actually ships.
+    # Absent macro = the .cpp compiles the degraded branch for that feature.
+    if(_feature_defs)
+        target_compile_definitions(zekit PRIVATE ${_feature_defs})
+    endif()
     # vkCreateWaylandSurfaceKHR is only declared with this macro; keep it
     # local to this target instead of leaking X11 macros everywhere.
     target_compile_definitions(zekit PRIVATE VK_USE_PLATFORM_WAYLAND_KHR=1)

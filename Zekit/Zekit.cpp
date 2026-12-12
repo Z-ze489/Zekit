@@ -429,6 +429,13 @@ namespace Kit {
 
             m_renderBackend->AttachTextureSinks(&m_fontRenderer, &m_imageStore);
 
+            // Replay the clear alpha the window was configured with before the
+            // backend existed: SetClearAlpha only forwards to a live backend, and
+            // an overlay sets it during construction. Without this the backend
+            // kept its opaque default and cleared the surface to the theme canvas
+            // colour, covering whatever the mounted widget painted.
+            m_renderBackend->SetClearAlpha(m_clearAlpha);
+
             if (m_clearAlpha <= 0.0f && m_native && !m_native->IsClosed()) {
                 const bool perPixel = m_renderBackend->IsPerPixelTransparent();
                 m_native->SetPerPixelTransparent(perPixel);
@@ -1156,12 +1163,28 @@ namespace Kit {
                 return false;
 
             case Plat::EventKind::ImeCompose:
-                if (Widget* f = m_focused)
+                if (Widget* f = m_focused) {
+#if defined(_WIN32)
                     if (f->OnImeComposition(static_cast<uint32_t>(e.nativeData),
                         static_cast<uintptr_t>(e.nativeData2))) {
                         frameAfterInput();
                         return true;
                     }
+#else
+                    // No HIMC outside Windows, so the platform layer hands over
+                    // the decoded preedit: nativeData is a NUL-terminated UTF-8
+                    // string, nativeData2 its byte length, both valid only for
+                    // this dispatch.
+                    const char* raw = reinterpret_cast<const char*>(e.nativeData);
+                    std::string preedit = raw
+                        ? std::string(raw, static_cast<size_t>(e.nativeData2))
+                        : std::string();
+                    if (f->OnImeCompositionText(preedit)) {
+                        frameAfterInput();
+                        return true;
+                    }
+#endif
+                }
                 return false;
 
             case Plat::EventKind::ImeEnd:
@@ -1532,6 +1555,17 @@ namespace Kit {
 
             m_geometrySync = false;
             m_framePhase = 2;
+
+            // The render surface must follow the WINDOW size, not just the
+            // viewport. On X11/GLX the drawable is the window, so nothing is
+            // needed; on Wayland the EGL surface wraps a wl_egl_window that only
+            // resizes through wl_egl_window_resize, and the software path needs
+            // fresh wl_shm buffers. Both go through IBackend::Resize(), which was
+            // never called -- so the compositor kept showing the surface at its
+            // creation size while the layout was computed for the new one.
+            if (m_renderBackend && (W != m_lastPaintW || H != m_lastPaintH))
+                m_renderBackend->Resize(W, H);
+
             if (traceFrame) msFill = msSince(tFrame0) - msAuto;
             FrameCollector& fc = m_collector;
             fc.Clear();
@@ -3071,6 +3105,11 @@ namespace Kit {
             return;
         }
         m_impl->m_native->SetClientSize(w, h);
+        // Ask for a frame right away. X11 and Win32 echo the new size through
+        // ConfigureNotify / WM_SIZE and drive the next frame by themselves;
+        // Wayland has no such echo -- the new size only reaches the compositor
+        // when the next frame swaps a buffer of that size.
+        m_impl->m_native->RequestRedraw();
     }
 
     void Window::SetCenterOnResize(bool on) {

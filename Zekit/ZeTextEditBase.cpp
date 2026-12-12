@@ -1022,6 +1022,22 @@ namespace Kit {
         return true;
     }
 
+    // Platform-neutral preedit: shares imeCompText_ with the Windows path, which
+    // is the state Paint draws as the inline composition.
+    bool TextEditBase::OnImeCompositionText(const std::string& text) {
+        if (!hasFocus() || !isEnabled() || readOnly_) return true;
+
+        if (text.empty()) {
+            // Composition cleared; ImeEnd from the platform layer resets the flag.
+            imeCompText_.clear();
+        } else {
+            imeComposing_ = true;
+            imeCompText_ = Utf8ToUtf16(text);
+        }
+        RequestWindowRedraw();
+        return true;
+    }
+
     bool TextEditBase::OnImeChar(wchar_t ch) {
         if (!hasFocus() || !isEnabled() || readOnly_) return false;
         if (imeComposing_) return true;

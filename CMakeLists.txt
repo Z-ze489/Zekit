@@ -279,20 +279,49 @@ elseif(ZEKIT_PLATFORM STREQUAL "LINUX")
     # translation unit. Only ZeVulkanContext.cpp needs it and it defines it in
     # its own file header.
 
-    # ---- Wayland (optional) -------------------------------------------
-    # ZeWindow.cpp switches to the Wayland window at run time when
-    # WAYLAND_DISPLAY is set, but only if the build defines ZEKIT_HAS_WAYLAND.
-    # OFF by default so a plain X11 build needs no extra dev packages; pass
-    # -DZEKIT_HAS_WAYLAND=ON to enable it.
-    option(ZEKIT_HAS_WAYLAND "Build the Wayland window + renderer backends (Linux)" OFF)
+    # ---- Wayland (primary Linux backend, X11 is the fallback) ---------
+    # ZeWindow.cpp picks the backend at run time: WAYLAND_DISPLAY set -> Wayland,
+    # otherwise X11. Both backends are compiled into the same binary.
+    #
+    # ON by default: a build that silently excludes Wayland falls back to X11 on
+    # every Wayland session, which is the hardest failure mode to notice. A
+    # missing dev package degrades to an X11-only build with a warning instead of
+    # failing configure.
+    option(ZEKIT_HAS_WAYLAND
+        "Build the Wayland window + renderer backends (Linux); X11 stays as the runtime fallback" ON)
     if(ZEKIT_HAS_WAYLAND)
         if(NOT PKG_CONFIG_FOUND)
-            message(FATAL_ERROR "ZEKIT_HAS_WAYLAND=ON requires pkg-config (libwayland-dev etc.)")
+            message(WARNING
+                "Zekit Wayland: pkg-config not found -> building the X11 backend only. "
+                "Install pkg-config + libwayland-dev libwayland-bin libxkbcommon-dev "
+                "wayland-protocols to get the Wayland backend.")
+            set(ZEKIT_HAS_WAYLAND OFF)
+        else()
+            # Probe WITHOUT REQUIRED: a missing dev package downgrades the build
+            # rather than breaking it. zekit_setup_wayland() re-checks with
+            # REQUIRED once everything is known to be present.
+            pkg_check_modules(_ZK_WL_PROBE QUIET
+                wayland-client wayland-egl wayland-cursor xkbcommon wayland-protocols)
+            find_program(_ZK_WL_SCANNER NAMES wayland-scanner)
+            if(NOT _ZK_WL_PROBE_FOUND OR NOT _ZK_WL_SCANNER)
+                message(WARNING
+                    "Zekit Wayland: dev packages missing "
+                    "(wayland-client / wayland-egl / wayland-cursor / xkbcommon / "
+                    "wayland-protocols / wayland-scanner) -> building the X11 backend only. "
+                    "Debian/Ubuntu: apt install libwayland-dev libwayland-bin "
+                    "libwayland-egl-backend-dev libxkbcommon-dev wayland-protocols")
+                set(ZEKIT_HAS_WAYLAND OFF)
+            endif()
         endif()
-        include("${ZEKIT_ROOT}/cmake/ZekitWayland.cmake")
-        zekit_setup_wayland()
-    else()
-        message(STATUS "Zekit Wayland: OFF (add -DZEKIT_HAS_WAYLAND=ON to enable)")
+
+        if(ZEKIT_HAS_WAYLAND)
+            include("${ZEKIT_ROOT}/cmake/ZekitWayland.cmake")
+            zekit_setup_wayland()
+        endif()
+    endif()
+
+    if(NOT ZEKIT_HAS_WAYLAND)
+        message(STATUS "Zekit Wayland: OFF (X11 backend only; runtime stays on X11)")
     endif()
 
 elseif(ZEKIT_PLATFORM STREQUAL "ANDROID")

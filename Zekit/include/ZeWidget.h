@@ -639,6 +639,18 @@ namespace Kit {
 
         // IME (IMM32) message hooks; only InputBox overrides, other widgets ignore by default.
         // Window's WndProc sends IME messages directly to the focused widget; all processing logic lives inside InputBox.
+        //
+        // The two hooks below carry Win32's own payload (HIMC flags and lParam),
+        // so a widget that draws the preedit must call
+        // ImmGetCompositionStringW itself -- unreachable on other platforms,
+        // where there is no HIMC.
+        //
+        // OnImeCompositionText is the platform-neutral entry: the platform layer
+        // decodes the preedit, so the widget never speaks a native IME API.
+        // text: UTF-8 preedit; empty means the composition was cleared.
+        virtual bool OnImeCompositionText(const std::string& text) {
+            (void)text; return false;
+        }
 
         // IME started composition (WM_IME_STARTCOMPOSITION). true = handled
         // (focused widget is an input box); false = not handled, back to
@@ -647,6 +659,8 @@ namespace Kit {
 
         // IME composition update (WM_IME_COMPOSITION). flags = GCS_* bit flags (GCS_COMPSTR / GCS_RESULTSTR ...);
         // lParam = native lParam (some bits need the raw value).
+        // Windows-only; other platforms deliver the preedit through
+        // OnImeCompositionText instead.
         virtual bool OnImeComposition(uint32_t flags, uintptr_t lParam) {
             (void)flags; (void)lParam; return false;
         }

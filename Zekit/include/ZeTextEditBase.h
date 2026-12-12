@@ -261,8 +261,11 @@ namespace Kit {
         bool WantsSoftKeyboard() const override { return true; }
 
         // IME (IMM32) overrides: draws the composition string and positions the candidate window.
+        // OnImeCompositionText is the platform-neutral variant: the preedit
+        // arrives already decoded as UTF-8, so no native IME API is touched.
         bool OnImeStartComposition() override;
         bool OnImeComposition(uint32_t flags, uintptr_t lParam) override;
+        bool OnImeCompositionText(const std::string& text) override;
         bool OnImeEndComposition() override;
         bool OnImeChar(wchar_t ch) override;
 
