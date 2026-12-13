@@ -28,117 +28,143 @@ namespace Kit {
     }
 
     void TextWidget::SetTextAlign(TextHAlign h, TextVAlign v) {
-        markStyled();
+        alignCustom_ = true;
+        savedHAlign_ = h;
+        savedVAlign_ = v;
         textStyle_.hAlign = h;
         textStyle_.vAlign = v;
         RequestWindowRedraw();
     }
 
     void TextWidget::SetHorizontalAlign(TextHAlign h) {
-        markStyled();
+        alignCustom_ = true;
+        savedHAlign_ = h;
         textStyle_.hAlign = h;
         RequestWindowRedraw();
     }
 
     void TextWidget::SetVerticalAlign(TextVAlign v) {
-        markStyled();
+        alignCustom_ = true;
+        savedVAlign_ = v;
         textStyle_.vAlign = v;
         RequestWindowRedraw();
     }
 
     void TextWidget::SetTextDecoration(TextDecoration d) {
-        markStyled();
+        decorCustom_ = true;
+        savedDecor_ = d;
         textStyle_.decoration = d;
         RequestWindowRedraw();
     }
 
     void TextWidget::SetLineHeight(float lineHeight) {
-        markStyled();
-        textStyle_.lineHeight = (lineHeight > 0.0f) ? lineHeight : 0.0f;
+        lineHCustom_ = true;
+        savedLineHeight_ = (lineHeight > 0.0f) ? lineHeight : 0.0f;
+        textStyle_.lineHeight = savedLineHeight_;
         RequestWindowRedraw();
     }
 
     void TextWidget::SetLetterSpacing(float letterSpacing) {
-        markStyled();
+        letterCustom_ = true;
+        savedLetterSpacing_ = letterSpacing;
         textStyle_.letterSpacing = letterSpacing;
         RequestWindowRedraw();
     }
 
     void TextWidget::SetFontDesc(const FontDesc& font) {
-        markStyled();
+        fontCustom_ = true;
+        savedFont_ = font;
         textStyle_.font = font;
         RequestWindowRedraw();
     }
 
     void TextWidget::SetFontFile(std::string file) {
-        markStyled();
+        fontCustom_ = true;
+        savedFont_.file = file;
         textStyle_.font.file = std::move(file);
         RequestWindowRedraw();
     }
 
     void TextWidget::SetFontSize(unsigned int pixelSize) {
-        markStyled();
-        textStyle_.font.pixelSize = (pixelSize > 0u) ? pixelSize : 1u;
+        fontCustom_ = true;
+        savedFont_.pixelSize = (pixelSize > 0u) ? pixelSize : 1u;
+        textStyle_.font.pixelSize = savedFont_.pixelSize;
         RequestWindowRedraw();
     }
 
     void TextWidget::SetFontWeight(unsigned short weight) {
-        markStyled();
+        fontCustom_ = true;
+        savedFont_.weight = weight;
         textStyle_.font.weight = weight;
         RequestWindowRedraw();
     }
 
     void TextWidget::SetItalic(bool italic) {
-        markStyled();
+        fontCustom_ = true;
+        savedFont_.italic = italic;
         textStyle_.font.italic = italic;
         RequestWindowRedraw();
     }
 
     void TextWidget::SetBold(bool bold) {
-        markStyled();
+        fontCustom_ = true;
+        savedFont_.SetBold(bold);
         textStyle_.font.SetBold(bold);
         RequestWindowRedraw();
     }
 
+    void TextWidget::snapColors() {
+        savedColors_ = textStyle_.colors;
+        colorsCustom_ = true;
+    }
+
     void TextWidget::SetTextColor(const Color4f& c) {
-        markStyled();
+        snapColors();
         textStyle_.colors.get(WidgetState::Normal).text = c;
+        markStyled();
         RequestWindowRedraw();
     }
     void TextWidget::SetHoverTextColor(const Color4f& c) {
-        markStyled();
+        snapColors();
         textStyle_.colors.get(WidgetState::Hover).text = c;
+        markStyled();
         RequestWindowRedraw();
     }
     void TextWidget::SetPressedTextColor(const Color4f& c) {
-        markStyled();
+        snapColors();
         textStyle_.colors.get(WidgetState::Pressed).text = c;
+        markStyled();
         RequestWindowRedraw();
     }
     void TextWidget::SetDisabledTextColor(const Color4f& c) {
-        markStyled();
+        snapColors();
         textStyle_.colors.get(WidgetState::Disabled).text = c;
+        markStyled();
         RequestWindowRedraw();
     }
 
     void TextWidget::SetDecorationColor(const Color4f& c) {
-        markStyled();
+        snapColors();
         textStyle_.colors.get(WidgetState::Normal).decoration = c;
+        markStyled();
         RequestWindowRedraw();
     }
     void TextWidget::SetHoverDecorationColor(const Color4f& c) {
-        markStyled();
+        snapColors();
         textStyle_.colors.get(WidgetState::Hover).decoration = c;
+        markStyled();
         RequestWindowRedraw();
     }
     void TextWidget::SetPressedDecorationColor(const Color4f& c) {
-        markStyled();
+        snapColors();
         textStyle_.colors.get(WidgetState::Pressed).decoration = c;
+        markStyled();
         RequestWindowRedraw();
     }
     void TextWidget::SetDisabledDecorationColor(const Color4f& c) {
-        markStyled();
+        snapColors();
         textStyle_.colors.get(WidgetState::Disabled).decoration = c;
+        markStyled();
         RequestWindowRedraw();
     }
 
@@ -152,6 +178,7 @@ namespace Kit {
             box_.colors.get(s).border = border;
             textStyle_.colors.get(s).text = text;
         }
+        snapColors();
         markStyled();
         RequestWindowRedraw();
     }
@@ -161,6 +188,7 @@ namespace Kit {
         box_.colors.get(state).background = background;
         box_.colors.get(state).border = border;
         textStyle_.colors.get(state).text = text;
+        snapColors();
         markStyled();
         RequestWindowRedraw();
     }
@@ -169,7 +197,21 @@ namespace Kit {
 
     void TextWidget::ApplyTheme(const Theme& t) {
         BoxWidget::ApplyTheme(t);
-        textStyle_ = themeText(t);
+
+        TextStyle next = themeText(t);
+
+        // Restore fields the caller explicitly set; everything else follows the theme.
+        if (fontCustom_)       next.font = savedFont_;
+        if (alignCustom_) {
+            next.hAlign = savedHAlign_;
+            next.vAlign = savedVAlign_;
+        }
+        if (decorCustom_)      next.decoration = savedDecor_;
+        if (lineHCustom_)     next.lineHeight = savedLineHeight_;
+        if (letterCustom_)     next.letterSpacing = savedLetterSpacing_;
+        if (colorsCustom_)    next.colors = savedColors_;
+
+        textStyle_ = std::move(next);
     }
 
     void TextWidget::contentRect(float& ox, float& oy, float& ow, float& oh) const {

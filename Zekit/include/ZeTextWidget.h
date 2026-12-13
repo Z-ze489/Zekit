@@ -98,8 +98,12 @@ namespace Kit {
 
         // Theme injection
 
-        /// @brief Re-injects box + text style from Theme (overwrites fields manually changed by the user)
+        /// @brief Re-injects box + text style from Theme; explicitly set font/color fields are restored.
         void ApplyTheme(const Theme& t) override;
+
+    private:
+        /// @brief Snapshot the current per-state colors before an override, so theme injection can restore them.
+        void snapColors();
 
     protected:
         /// @brief Default content paint: draws one line of text in the content rect (aligned by hAlign/vAlign, including decoration line)
@@ -155,6 +159,25 @@ namespace Kit {
 
         std::string text_;        /// < Text content
         TextStyle   textStyle_;   /// < Text style
+
+        // ---- Manual override snapshots ----
+        // Theme injection (ApplyTheme) copies the theme section wholesale;
+        // fields explicitly set by the caller are snapshotted here and restored
+        // afterward, so a custom font/color survives a theme switch / attach
+        // injection instead of being reset to the theme value.
+        bool             fontCustom_ = false;
+        FontDesc         savedFont_;
+        bool             alignCustom_ = false;
+        TextHAlign       savedHAlign_ = TextHAlign::Center;
+        TextVAlign       savedVAlign_ = TextVAlign::Middle;
+        bool             decorCustom_ = false;
+        TextDecoration   savedDecor_ = TextDecoration::None;
+        bool             lineHCustom_ = false;
+        float            savedLineHeight_ = 0.0f;
+        bool             letterCustom_ = false;
+        float            savedLetterSpacing_ = 0.0f;
+        bool             colorsCustom_ = false;
+        MultiStateColors savedColors_;
     };
 
 } // namespace Kit
