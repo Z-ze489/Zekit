@@ -92,6 +92,7 @@ namespace Plat {
 		void RequestRedraw() override;
 		void RequestWakeup(int afterMs) override;
 		void CancelWakeup() override;
+		void PostWake() override;
 		void SetTimerPrecision(bool on) override;
 		void PostClose() override;
 

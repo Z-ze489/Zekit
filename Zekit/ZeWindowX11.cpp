@@ -34,7 +34,9 @@ namespace { enum { kXFocusIn = FocusIn, kXFocusOut = FocusOut }; }
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <fcntl.h>
 #include <iostream>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -94,6 +96,23 @@ namespace {
 	};
 
 	X11State& XS() { static X11State s; return s; }
+
+	// 跨线程自唤醒管道：后台线程写一端，UI 线程在 select 中监听读端，
+	// 避免阻塞在 X 连接的 select 上而无法被即时唤醒。
+	int g_wakeRead = -1;
+	int g_wakeWrite = -1;
+	std::mutex g_wakeMutex;
+
+	void EnsureWakePipe() {
+		std::lock_guard<std::mutex> lock(g_wakeMutex);
+		if (g_wakeWrite != -1) return;
+		int fds[2] = { -1, -1 };
+		if (::pipe(fds) != 0) return;
+		g_wakeRead = fds[0];
+		g_wakeWrite = fds[1];
+		::fcntl(g_wakeRead, F_SETFL, O_NONBLOCK);
+		::fcntl(g_wakeWrite, F_SETFL, O_NONBLOCK);
+	}
 
 	Atom Intern(Display* dpy, const char* name) {
 		return XInternAtom(dpy, name, False);
@@ -2385,9 +2404,15 @@ namespace Plat {
 		const int effective = ComputeWaitTimeoutMs(timeoutMs);
 
 		const int fd = XConnectionNumber(dpy);
+		EnsureWakePipe();
 		fd_set rfds;
 		FD_ZERO(&rfds);
 		FD_SET(fd, &rfds);
+		int nfds = fd + 1;
+		if (g_wakeRead >= 0) {
+			FD_SET(g_wakeRead, &rfds);
+			nfds = std::max(nfds, g_wakeRead + 1);
+		}
 
 		struct timeval tv{};
 		struct timeval* ptv = nullptr;
@@ -2397,7 +2422,7 @@ namespace Plat {
 			ptv = &tv;
 		}
 
-		const int r = ::select(fd + 1, &rfds, nullptr, nullptr, ptv);
+		const int r = ::select(nfds, &rfds, nullptr, nullptr, ptv);
 		if (r < 0 && errno != EINTR) {
 			std::cerr << "[Zekit] select on X connection failed: "
 				<< std::strerror(errno) << "\n";
@@ -2405,6 +2430,11 @@ namespace Plat {
 		}
 
 		if (r > 0) {
+			// 排空自唤醒管道中的字节，仅作唤醒提示，不携带数据。
+			if (g_wakeRead >= 0 && FD_ISSET(g_wakeRead, &rfds)) {
+				char drain[256];
+				while (::read(g_wakeRead, drain, sizeof drain) > 0) {}
+			}
 			XPending(dpy);
 			return;
 		}
@@ -2583,6 +2613,17 @@ namespace Plat {
 	void X11Window::CancelWakeup() {
 		m_impl->m_wakeDeadlineMs = 0;
 		m_impl->m_wakeExpired = false;
+	}
+
+	void X11Window::PostWake() {
+		EnsureWakePipe();
+		std::lock_guard<std::mutex> lock(g_wakeMutex);
+		if (g_wakeWrite < 0) return;
+		const char byte = 1;
+		// 管道非阻塞；已满（已处于唤醒态）或被关闭时直接忽略。
+		if (::write(g_wakeWrite, &byte, 1) < 0) {
+			// EAGAIN / EPIPE：无需处理。
+		}
 	}
 
 	void X11Window::SetTimerPrecision(bool ) {
