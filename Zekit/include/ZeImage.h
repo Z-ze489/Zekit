@@ -67,6 +67,11 @@ namespace Kit {
         void paintContent(FrameCollector& fc) const override;
 
     private:
+        /// @brief Drop the placeholder box chrome (fill / border / shadow / outline).
+        /// A sourced image is drawn on its own; the box frame belongs to the empty
+        /// placeholder state only.
+        void clearFrame();
+
         std::string     path_;
         BgImageDrawMode drawMode_ = BgImageDrawMode::Fit;
         BgImageHAlign   hAlign_ = BgImageHAlign::Center;

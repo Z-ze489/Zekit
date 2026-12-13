@@ -24,8 +24,16 @@ namespace Kit {
         SetDefaultSize(kDefaultW, kDefaultH);
     }
 
+    void Image::clearFrame() {
+        box_.colors = MultiStateColors{};
+        box_.border = Border{};
+        box_.shadow.enabled = false;
+        box_.outline.enabled = false;
+    }
+
     void Image::SetSource(std::string path) {
         path_ = std::move(path);
+        if (hasSource()) clearFrame();
         RequestWindowRedraw();
     }
 
@@ -73,6 +81,7 @@ namespace Kit {
         BoxWidget::ApplyTheme(t);
         if (!placeholderSet_) placeholderColor_ = t.image.placeholderColor;
         placeholderGlyph_ = t.image.placeholderGlyph;
+        if (hasSource()) clearFrame();
     }
 
     float Image::hintWidth() const {
