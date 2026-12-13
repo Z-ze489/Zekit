@@ -459,6 +459,10 @@ void UnfilterRow(int filter, uint8_t* cur, const uint8_t* in, const uint8_t* pre
 
 void UnfilterRowWide(int filter, uint8_t* cur, const uint8_t* in, const uint8_t* prev,
                      std::size_t n, std::size_t left) {
+    if (filter == 0) {
+        std::memcpy(cur, in, n);
+        return;
+    }
     for (std::size_t x = 0; x < n; ++x) {
         const int a = (x >= left) ? cur[x - left] : 0;
         const int b = prev ? prev[x] : 0;
