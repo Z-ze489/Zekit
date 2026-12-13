@@ -133,6 +133,10 @@ namespace Kit {
     Widget::~Widget() {
         delete paintCache_;
         paintCache_ = nullptr;
+        // 先清空窗口指向本控件的 hover / pressed / focus 弱指针，
+        // 避免子树销毁后指针复位流程解引用已释放内存。子控件 owner_ 为空，
+        // 沿父链取所属窗口。
+        if (Window* win = window()) win->DetachWidget(*this);
         if (parent_) parent_->RemoveWidget(*this);
         if (owner_)  owner_->RemoveWidget(*this);
 
@@ -326,6 +330,9 @@ namespace Kit {
         if (children_.empty() && owned_.empty()) return;
 
         if (Window* win = window()) {
+            // 子树销毁前 parent 链仍有效，先解绑窗口指向本子树的悬停/按压/焦点弱指针，
+            // 避免销毁后指针复位流程解引用已释放内存。
+            win->DetachSubtree(*this);
             for (Widget* c : children_) win->RemoveWidget(*c);
         }
 

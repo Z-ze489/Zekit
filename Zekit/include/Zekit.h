@@ -693,6 +693,14 @@ namespace Kit {
 		// Called automatically at widget destruction; manual calls usually unnecessary.
 		void RemoveWidget(Widget& widget);
 
+		// Releases any weak pointer the window holds to this widget (hover / pressed / focus)
+		// when the widget is being destroyed, so pointer resync cannot touch freed memory.
+		void DetachWidget(const Widget& widget);
+
+		// Releases any weak pointer the window holds to a widget inside the given subtree.
+		// Called before a whole subtree is torn down, while the parent chain is still valid.
+		void DetachSubtree(const Widget& root);
+
 		// Find or replace a widget by objectName; use this to update existing UI from event callbacks.
 		// FindWidget returns a reference without ownership;
 		// SetWidget replaces a same-name widget in place (old destroyed) or adds it.

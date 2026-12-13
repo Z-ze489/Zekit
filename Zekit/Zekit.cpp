@@ -2516,6 +2516,36 @@ namespace Kit {
         if (widget.owner_ == this) widget.setOwner(nullptr);
     }
 
+    void Window::DetachWidget(const Widget& widget) {
+        if (!m_impl) return;
+        if (m_impl->m_hover == &widget) m_impl->m_hover = nullptr;
+        if (m_impl->m_pressed == &widget) {
+            m_impl->m_pressed = nullptr;
+            m_impl->m_pressedButton = MouseButton::None;
+        }
+        if (m_impl->m_focused) {
+            for (Widget* f = m_impl->m_focused; f; f = f->parent()) {
+                if (f == &widget) { setFocusedWidget(nullptr); break; }
+            }
+        }
+    }
+
+    void Window::DetachSubtree(const Widget& root) {
+        if (!m_impl) return;
+        auto inSubtree = [&](const Widget* w) {
+            if (!w) return false;
+            for (const Widget* p = w; p; p = p->parent())
+                if (p == &root) return true;
+            return false;
+        };
+        if (m_impl->m_hover && inSubtree(m_impl->m_hover)) m_impl->m_hover = nullptr;
+        if (m_impl->m_pressed && inSubtree(m_impl->m_pressed)) {
+            m_impl->m_pressed = nullptr;
+            m_impl->m_pressedButton = MouseButton::None;
+        }
+        if (m_impl->m_focused && inSubtree(m_impl->m_focused)) setFocusedWidget(nullptr);
+    }
+
     void Window::destroyTop(Widget& w) {
         RemoveWidget(w);
 
