@@ -34,7 +34,6 @@ namespace Kit {
         Gif,
         Tga,
         Qoi,
-        WebP,
         Dds,
         Pnm,
         Hdr,

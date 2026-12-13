@@ -34,7 +34,6 @@ const char* FormatName(ImageFormat format) {
         case ImageFormat::Gif: return "gif";
         case ImageFormat::Tga: return "tga";
         case ImageFormat::Qoi: return "qoi";
-        case ImageFormat::WebP: return "webp";
         case ImageFormat::Dds: return "dds";
         case ImageFormat::Pnm: return "pnm";
         case ImageFormat::Hdr: return "hdr";
@@ -214,11 +213,6 @@ ImageFormat ImageDecoder::Sniff(const uint8_t* data, std::size_t size) {
         (data[2] == ' ' || data[2] == '\t' || data[2] == '\n' || data[2] == '\r')) {
         return ImageFormat::Pnm;
     }
-    if (size >= 12 && std::memcmp(data, "RIFF", 4) == 0 &&
-        std::memcmp(data + 8, "WEBP", 4) == 0) {
-        return ImageFormat::WebP;
-    }
-    
     if (size >= 26 && std::memcmp(data + size - 18, "TRUEVISION-XFILE", 16) == 0) {
         return ImageFormat::Tga;
     }
@@ -250,9 +244,6 @@ const Codec kCodecs[] = {
     {ImageFormat::Pnm, &Kit::detail::DecodePnm, &Kit::detail::ProbePnm},
     {ImageFormat::Hdr, &Kit::detail::DecodeHdr, &Kit::detail::ProbeHdr},
     {ImageFormat::Psd, &Kit::detail::DecodePsd, &Kit::detail::ProbePsd},
-    
-    
-    {ImageFormat::WebP, nullptr, nullptr},
 };
 
 const Codec* FindCodec(ImageFormat format) {

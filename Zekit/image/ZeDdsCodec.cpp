@@ -221,11 +221,20 @@ bool DecodeDds(const uint8_t* data, std::size_t size, const ImageDecodeOptions& 
     }
 
     
-    if (d.bitCount != 24 && d.bitCount != 32) {
-        err = "unsupported DDS bit count " + std::to_string(d.bitCount);
+    uint32_t bitCount = d.bitCount;
+    if (bitCount == 0) {
+        const uint64_t anyMask = uint64_t(d.maskR | d.maskG | d.maskB | d.maskA);
+        if (anyMask) {
+            unsigned top = 63;
+            while (top > 0 && ((anyMask >> top) & 1u) == 0) --top;
+            bitCount = uint32_t(((top + 1u + 7u) & ~7u) & 0xFFu);
+        }
+    }
+    if (bitCount != 24 && bitCount != 32) {
+        err = "unsupported DDS bit count " + std::to_string(bitCount);
         return false;
     }
-    const std::size_t srcBpp = d.bitCount / 8;
+    const std::size_t srcBpp = bitCount / 8;
     std::size_t rowPitch = std::size_t(d.width) * srcBpp;
     if (d.pitch >= rowPitch) rowPitch = d.pitch; 
     
