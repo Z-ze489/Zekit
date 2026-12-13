@@ -588,6 +588,15 @@ namespace Plat {
 		// EventKind::SurfaceChanged later triggers ensureBackend() and rendering resumes automatically.
 		virtual bool RenderBackendPending() const { return false; }
 
+		// Whether the native surface is ready to receive a rendered buffer this instant.
+		// On Wayland a surface must have completed its first xdg_surface.configure before
+		// any buffer may be attached/committed -- committing earlier is an xdg-shell
+		// protocol error that the compositor answers by killing the client. While this
+		// returns false the renderer must skip the frame; the platform layer requests a
+		// redraw via EventKind::Redraw once the configure arrives, so the skipped frame is
+		// painted then. X11/Windows/D3D12 surfaces are usable immediately (default true).
+		virtual bool SurfaceReady() const { return true; }
+
 		// ---- State ----
 		virtual void SetTitle(const std::string& utf8) = 0;
 		virtual bool IsClosed() const = 0;

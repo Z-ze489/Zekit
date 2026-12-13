@@ -28,6 +28,13 @@ namespace Plat {
 
 		bool Create(const WindowDesc& desc, IWindowHost& host) override;
 
+		/// @brief False until the first xdg_surface.configure has been acked.
+		/// @details A buffer committed before that is a protocol error, so the
+		///          renderer skips frames while this is false; the configure
+		///          handler emits EventKind::Redraw to paint the skipped frame.
+		///          A wl_subsurface (child) has no configure and is always ready.
+		bool SurfaceReady() const override;
+
 		/// @brief Wayland capability set -- honest about what the protocol
 		///        actually allows, not what X11 happens to provide.
 		///

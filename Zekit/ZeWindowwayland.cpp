@@ -404,6 +404,7 @@ namespace Plat {
 		// extern declaration at Plat scope would name a different entity from
 		// the definition and produce an ambiguous / undefined symbol at link.
 		extern const xdg_popup_listener kPopupListener;
+		extern const xdg_surface_listener kXdgSurfaceListener;
 		extern const zwp_text_input_v3_listener kTextInputListener;
 	}
 
@@ -433,6 +434,12 @@ namespace Plat {
 		int pendingWidth = 0, pendingHeight = 0;
 		bool configured = false;
 		uint32_t lastSerial = 0;
+		// Each window asks the seat for its own wl_pointer, so the compositor
+		// broadcasts every pointer event to all of them. Only the window whose
+		// surface is actually under the pointer may act on those events --
+		// otherwise a click inside a popup is also seen by the host, which reads
+		// it as a click outside and dismisses the popup that just got the click.
+		bool pointerFocus = false;
 
 		bool active = false;
 		bool mapped = false;
@@ -466,6 +473,12 @@ namespace Plat {
 		// A reposition asked for before the popup was mapped. Applied on the
 		// first configure, because reposition is illegal while unmapped.
 		bool popupReposPending = false;
+		// The xdg_popup role is created lazily, on the first Show(). Its
+		// positioner copies the anchor and size at creation time, and Kit builds
+		// an overlay window with a placeholder 16x16 first, calling SetSize /
+		// SetPositionRelativeToHost afterwards -- a role created inside Create()
+		// would therefore always carry the placeholder geometry.
+		bool popupRolePending = false;
 
 		bool titleBarVisible = true;
 		bool minBtnEnabled = true;
@@ -614,6 +627,10 @@ namespace Plat {
 		// whole client area.
 		void SetWindowGeometry() {
 			if (!xdg_surf) return;
+			// set_window_geometry is only legal after the xdg_surface has picked
+			// up its role (toplevel / popup). A popup whose role is still
+			// deferred would be a protocol violation here.
+			if (!toplevel && !popup) return;
 			int gw = width, gh = height;
 			if (shmBuffer.buffer) {
 				gw = std::min(gw, shmBuffer.width);
@@ -623,8 +640,19 @@ namespace Plat {
 			xdg_surface_set_window_geometry(xdg_surf, 0, 0, gw, gh);
 		}
 
-		// Builds the xdg_popup role. The positioner is consumed by
-		// xdg_surface_get_popup (its values are copied), so it is destroyed at once.
+		// Builds the xdg_popup role once, at the moment the surface is first
+		// shown: by then SetSize / SetPositionRelativeToHost have already run, so
+		// the positioner carries the real anchor and size instead of the 16x16
+		// placeholder Kit used to construct the overlay window with.
+		void EnsurePopupRole() {
+			if (popup || !popupRolePending) return;
+			if (!xdg_surf || !parentXdg) return;
+			popupRolePending = false;
+			CreatePopupRole(std::max(width, 1), std::max(height, 1));
+		}
+
+		// The positioner is consumed by xdg_surface_get_popup (its values are
+		// copied), so it is destroyed at once.
 		void CreatePopupRole(int w, int h) {
 			WaylandState& s = WS();
 			if (!s.wm_base || !xdg_surf || !parentXdg) return;
@@ -1089,8 +1117,10 @@ namespace Plat {
 
 		// ---------- pointer listener ----------
 		void PointerEnter(void* data, wl_pointer*, uint32_t serial,
-			wl_surface*, wl_fixed_t sx, wl_fixed_t sy) {
+			wl_surface* surface, wl_fixed_t sx, wl_fixed_t sy) {
 			auto* im = static_cast<WaylandWindow::Impl*>(data);
+			im->pointerFocus = (surface == im->surface);
+			if (!im->pointerFocus) return;
 			im->lastPointerSerial = serial;
 			WS().lastInputSerial = serial;
 			im->lastMouseX = wl_fixed_to_int(sx);
@@ -1108,8 +1138,14 @@ namespace Plat {
 		}
 
 		void PointerLeave(void* data, wl_pointer*, uint32_t serial,
-			wl_surface*) {
+			wl_surface* surface) {
 			auto* im = static_cast<WaylandWindow::Impl*>(data);
+			// Every window's wl_pointer receives this, including the leave of a
+			// surface that belongs to another window. Clearing the flag for those
+			// would silence this window for good: the pointer is still inside it,
+			// so no new enter ever arrives to set the flag back.
+			if (surface != im->surface) return;
+			im->pointerFocus = false;
 			im->lastPointerSerial = serial;
 			im->lastMouseX = im->lastMouseY = -1;
 			im->Emit(EventKind::MouseLeave);
@@ -1118,7 +1154,7 @@ namespace Plat {
 		void PointerMotion(void* data, wl_pointer*, uint32_t time,
 			wl_fixed_t sx, wl_fixed_t sy) {
 			auto* im = static_cast<WaylandWindow::Impl*>(data);
-			if (im->disabled) return;
+			if (im->disabled || !im->pointerFocus) return;
 			im->lastMouseX = wl_fixed_to_int(sx);
 			im->lastMouseY = wl_fixed_to_int(sy);
 			Event e;
@@ -1134,7 +1170,7 @@ namespace Plat {
 			auto* im = static_cast<WaylandWindow::Impl*>(data);
 			im->lastPointerSerial = serial;
 			WS().lastInputSerial = serial;
-			if (im->disabled) return;
+			if (im->disabled || !im->pointerFocus) return;
 
 			Event e;
 			e.kind = (state == WL_POINTER_BUTTON_STATE_PRESSED)
@@ -1172,7 +1208,7 @@ namespace Plat {
 		void PointerAxis(void* data, wl_pointer*, uint32_t time,
 			uint32_t axis, wl_fixed_t value) {
 			auto* im = static_cast<WaylandWindow::Impl*>(data);
-			if (im->disabled) return;
+			if (im->disabled || !im->pointerFocus) return;
 			if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL) return;
 			Event e;
 			e.kind = EventKind::MouseWheel;
@@ -1256,14 +1292,13 @@ namespace Plat {
 			int32_t, int32_t) {
 			auto* im = static_cast<WaylandWindow::Impl*>(data);
 			if (!im) return;
-			bool changed = false;
-			if (w > 0 && w != im->width) {
-				im->width = w; im->pendingWidth = w; changed = true;
-			}
-			if (h > 0 && h != im->height) {
-				im->height = h; im->pendingHeight = h; changed = true;
-			}
-			if (changed) im->Emit(EventKind::Resize);
+			// The size echoed here is the positioner's suggestion, not a
+			// constraint: an xdg_popup ends up as large as the buffer its client
+			// commits. Adopting the reply would shrink a content-sized overlay
+			// back to whatever geometry the positioner was built with and, since
+			// Kit creates overlay windows at a 16x16 placeholder size, blank the
+			// first frame of every popup.
+			(void)w; (void)h;
 		}
 
 		// Dismissed by the compositor (parent unmapped, or grab lost). A
@@ -1579,6 +1614,17 @@ namespace Plat {
 		int w = std::max(desc.width, 1);
 		int h = std::max(desc.height, 1);
 
+		// Position must be known BEFORE the popup role is built: an xdg_popup
+		// takes its placement from the positioner at creation time (the anchor
+		// rect is copied when xdg_surface_get_popup runs), and a later
+		// xdg_popup_reposition only takes effect once the popup is already
+		// mapped -- which is too late for the very first frame. Assigning here
+		// keeps the initial positioner in sync with the coordinates the caller
+		// handed to the Window/Popup constructor.
+		m_impl->posX = desc.x;
+		m_impl->posY = desc.y;
+		m_impl->hasExplicitPos = (desc.x != 0 || desc.y != 0);
+
 		// ---------- create surface ----------
 		m_impl->surface = wl_compositor_create_surface(s.compositor);
 		if (!m_impl->surface) {
@@ -1659,11 +1705,9 @@ namespace Plat {
 					m_impl->DestroyNative();
 					return false;
 				}
-				m_impl->CreatePopupRole(w, h);
-				if (!m_impl->popup) {
-					m_impl->DestroyNative();
-					return false;
-				}
+				// Deferred: the positioner snapshot must be taken after
+				// SetSize / SetPositionRelativeToHost, i.e. in Show().
+				m_impl->popupRolePending = true;
 			}
 			else {
 				// ---- Normal window (top-level or owned) ----
@@ -1696,14 +1740,12 @@ namespace Plat {
 			xdg_toplevel_set_app_id(m_impl->toplevel, "zekit");
 		}
 
-		// ---------- size / position ----------
+		// ---------- size ----------
+		// (position was assigned above, before the popup role was built)
 		m_impl->width = w;
 		m_impl->height = h;
 		m_impl->pendingWidth = w;
 		m_impl->pendingHeight = h;
-		m_impl->posX = desc.x;
-		m_impl->posY = desc.y;
-		m_impl->hasExplicitPos = (desc.x != 0 || desc.y != 0);
 		if (m_impl->toplevel) {
 			m_impl->ApplySizeConstraints();
 			if (desc.resizable == false) m_impl->resizable = false;
@@ -1767,8 +1809,13 @@ namespace Plat {
 					m_impl->width, m_impl->height);
 			}
 		}
-		wl_surface_commit(m_impl->surface);
-		wl_display_flush(s.dpy);
+		// A popup with a deferred role has no xdg_popup yet; committing an
+		// xdg_surface that carries no role would be pointless, so the first
+		// commit happens inside Show() right after the role is created.
+		if (!(m_impl->isPopup && m_impl->popupRolePending)) {
+			wl_surface_commit(m_impl->surface);
+			wl_display_flush(s.dpy);
+		}
 
 		return true;
 	}
@@ -1781,6 +1828,18 @@ namespace Plat {
 	// self-painting. ChildWindow / PopupWindow are therefore unconditional:
 	// wl_subcompositor and xdg-shell are core Wayland. Whether one particular
 	// window IS a child is decided by WindowDesc::relation.
+	bool WaylandWindow::SurfaceReady() const {
+		if (!m_impl || !m_impl->surface) return false;
+		// A wl_subsurface has no xdg_surface.configure; it is mapped as soon
+		// as its parent is, so a child is always free to commit.
+		if (m_impl->isChild) return true;
+		// `configured` only says the first configure arrived (a popup keeps it
+		// across hide/show); `mapped` says the window is currently on screen.
+		// Painting a hidden window would re-attach a buffer and bring it back,
+		// which is exactly how a dismissed popup used to reappear.
+		return m_impl->configured && m_impl->mapped;
+	}
+
 	Cap WaylandWindow::Capabilities() const {
 		Cap c = Cap::WindowMinimize | Cap::WindowMaximize | Cap::Fullscreen |
 			Cap::WindowResize | Cap::WindowTitle | Cap::WindowDrag |
@@ -1818,6 +1877,11 @@ namespace Plat {
 
 	void WaylandWindow::Show() {
 		if (!m_impl->surface) return;
+		// The popup role is built here, not in Create(): by now SetSize and
+		// SetPositionRelativeToHost have run, so the positioner gets the real
+		// geometry instead of the placeholder the window was constructed with.
+		m_impl->EnsurePopupRole();
+		if (m_impl->isPopup && !m_impl->popup) return;
 		// Hide() cleared the buffer, and a commit with no buffer maps nothing, so
 		// re-mapping needs a buffer again. The shm placeholder is all this layer
 		// has; the renderer paints over it on the next frame. The very first Show
@@ -1830,23 +1894,35 @@ namespace Plat {
 		}
 		wl_surface_commit(m_impl->surface);
 		wl_display_flush(m_impl->dpy);
+		// No buffer may be attached before the first xdg_surface.configure.
+		// Wait for it here (a roundtrip) so the first RenderFrame after Show()
+		// is already legal; the renderer's SurfaceReady() gate is a second
+		// safety net for any path that shows a surface without passing here.
+		if (!m_impl->isChild && !m_impl->configured) {
+			wl_display_roundtrip(m_impl->dpy);
+		}
 		m_impl->mapped = true;
 	}
 
 	void WaylandWindow::Hide() {
 		if (!m_impl->surface) return;
+		// A popup whose role was never built has nothing to unmap, and a commit
+		// on an xdg_surface without a role is a protocol error.
+		if (m_impl->isPopup && m_impl->popupRolePending) {
+			m_impl->mapped = false;
+			return;
+		}
 		wl_surface_attach(m_impl->surface, nullptr, 0, 0);
 		wl_surface_commit(m_impl->surface);
 		wl_display_flush(m_impl->dpy);
 		m_impl->mapped = false;
-		// An unmapped xdg surface gets a fresh configure when shown again, and a
-		// reposition while unmapped is a protocol error -- clear the flag so the
-		// configure replays any pending move. A subsurface has no configure.
-		if (!m_impl->isChild) {
+		// A toplevel gets a fresh configure when it is shown again, so the flag
+		// has to drop. A popup does not: its xdg_surface is configured exactly
+		// once, detaching the buffer only unmaps it, and keeping the flag is what
+		// lets the next Show() paint immediately instead of waiting for a
+		// configure the compositor will never send.
+		if (!m_impl->isChild && !m_impl->isPopup) {
 			m_impl->configured = false;
-			// The host may have moved while the popup was hidden, so the
-			// positioner values from creation are stale.
-			if (m_impl->isPopup) m_impl->popupReposPending = true;
 		}
 	}
 

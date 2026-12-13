@@ -1001,8 +1001,14 @@ namespace Kit {
             }
         }
 
+        // Wayland has no global window coordinates: SetPosition is a no-op for
+        // a popup there, and the only meaningful placement is relative to the
+        // host's client area -- which is exactly what the fallback above
+        // computed. Route it through the host-relative request instead.
+        const bool relative = !win_->Supports(Capability::WindowPosition);
         if (ax != lastX_ || ay != lastY_) {
-            win_->SetPosition(ax, ay);
+            if (relative) win_->SetPositionRelativeToHost(ax, ay);
+            else win_->SetPosition(ax, ay);
             lastX_ = ax;
             lastY_ = ay;
         }
@@ -1029,9 +1035,12 @@ namespace Kit {
         }
 
         if (!visible_) {
+            // Geometry first: on Wayland the popup's positioner is snapshotted
+            // the moment the surface is shown, so a Show() before SetSize /
+            // placement would map it with the placeholder geometry.
+            applyGeometry();
             visible_ = true;
             win_->Show();
-            applyGeometry();
         }
 
         win_->RequestRedraw();

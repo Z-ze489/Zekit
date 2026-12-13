@@ -1453,6 +1453,12 @@ namespace Kit {
             if (m_inFrame) return;
             if (!m_native || m_native->IsClosed()) return;
             if (!m_renderEnabled) return;
+            // A Wayland surface must not receive a buffer before its first
+            // xdg_surface.configure; committing one early is a protocol error.
+            // Skip the frame until it is ready -- the platform layer emits
+            // EventKind::Redraw when the configure lands, so the frame is
+            // painted right after instead of being lost.
+            if (!m_native->SurfaceReady()) return;
             if (!ensureBackend()) return;
 
             const bool traceFrame = Plat::TraceFrame();
@@ -2918,7 +2924,14 @@ namespace Kit {
 
         if (autoPos) CenterInHost();
 
-        if (owned || popup) m_impl->m_native->Show();
+        // Owned windows map with their parent and are shown immediately. Popups
+        // and overlays are NOT shown here: their owner sets the final size and
+        // anchor first and calls Show() itself. Showing at construction time
+        // would map the surface with the placeholder geometry it was built from
+        // (16x16), and on Wayland the popup's positioner is snapshotted at that
+        // very moment -- there is no second chance to correct it before the
+        // first frame.
+        if (owned) m_impl->m_native->Show();
 
         m_impl->m_userHidden = false;
 
