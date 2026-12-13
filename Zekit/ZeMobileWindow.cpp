@@ -2,6 +2,7 @@
 #include "pch.h"
 
 #include "ZeMobileWindow.h"
+#include "ZeActivationTracker.h"
 
 #include <chrono>
 #include <cstring>
@@ -160,8 +161,14 @@ namespace Plat {
 			break;
 		}
 
-		case MobileEventKind::FocusGained: EmitSimple(EventKind::FocusIn);  break;
-		case MobileEventKind::FocusLost:   EmitSimple(EventKind::FocusOut); break;
+		case MobileEventKind::FocusGained:
+			if (NoteWindowActivated() == ActivationEdge::Gained)
+				EmitSimple(EventKind::Activated);
+			break;
+		case MobileEventKind::FocusLost:
+			if (NoteWindowDeactivated() == ActivationEdge::Lost)
+				EmitSimple(EventKind::Deactivated);
+			break;
 
 		case MobileEventKind::KeyDown:
 		case MobileEventKind::KeyUp: {

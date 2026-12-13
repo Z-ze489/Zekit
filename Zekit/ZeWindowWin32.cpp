@@ -2,6 +2,7 @@
 #include "pch.h"
 
 #include "ZeWindowWin32.h"
+#include "ZeActivationTracker.h"
 
 #include <Windows.h>
 #include <Shlwapi.h>
@@ -839,27 +840,31 @@ namespace Plat {
 		}
 
 		case WM_KILLFOCUS:
-			self->m_active = false;
 			self->m_trackingLeave = false;
-			{
-				Event e;
-				e.kind = EventKind::FocusOut;
-				host.OnPlatformEvent(e);
-			}
 			return 0;
 
 		case WM_SETFOCUS:
-			self->m_active = true;
-			{
-				Event e;
-				e.kind = EventKind::FocusIn;
-				host.OnPlatformEvent(e);
-			}
 			return 0;
 
-		case WM_ACTIVATE:
-			self->m_active = (LOWORD(wParam) != WA_INACTIVE);
+		case WM_ACTIVATE: {
+			const bool nowActive = (LOWORD(wParam) != WA_INACTIVE);
+			if (nowActive == self->m_active) return 0;
+			self->m_active = nowActive;
+			Event e;
+			if (nowActive) {
+				if (NoteWindowActivated() == ActivationEdge::Gained) {
+					e.kind = EventKind::Activated;
+					host.OnPlatformEvent(e);
+				}
+			}
+			else {
+				if (NoteWindowDeactivated() == ActivationEdge::Lost) {
+					e.kind = EventKind::Deactivated;
+					host.OnPlatformEvent(e);
+				}
+			}
 			return 0;
+		}
 
 		case WM_IME_SETCONTEXT: {
 			if (wParam && lParam) {
@@ -948,6 +953,10 @@ namespace Plat {
 			}
 
 		case WM_DESTROY:
+			if (self->m_active) {
+				self->m_active = false;
+				NoteWindowForgotten(true);
+			}
 			SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
 			self->m_hwnd = nullptr;
 			host.OnNativeClosed();

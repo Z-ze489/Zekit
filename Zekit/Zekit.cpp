@@ -14,6 +14,7 @@
 #include "include/ZeLayoutBase.h"
 #include "include/ZeTooltip.h"
 #include "include/ZeCanvasView.h"
+#include "include/ZePopupHost.h"
 #include "ZeOverlayHost.h"
 #include "ZeSubWindow.h"
 
@@ -64,6 +65,14 @@ namespace {
     inline bool TracePaint() {
         static const bool on = EnvFlag("ZEKIT_TRACE_PAINT");
         return on;
+    }
+
+    void DismissWindowPopups(Kit::Window& w) {
+        w.VisitTree([](Kit::Widget& wd, int) {
+            if (auto* ph = dynamic_cast<Kit::PopupHostWidget*>(&wd))
+                ph->CollapsePopup();
+        });
+        Kit::OverlayHost::Dismiss(w);
     }
 
     std::string ThemeHex(const Kit::Color4f& c) {
@@ -1142,11 +1151,12 @@ namespace Kit {
                 frameAfterInput();
                 return true;
 
-            case Plat::EventKind::FocusIn:
+            case Plat::EventKind::Activated:
                 frameAfterInput();
                 return true;
 
-            case Plat::EventKind::FocusOut:
+            case Plat::EventKind::Deactivated:
+                DismissWindowPopups(*win);
                 WindowAccess::ClearMouse(*win);
                 m_keyDownTarget.fill(nullptr);
                 frameAfterInput();

@@ -90,6 +90,13 @@ namespace Kit {
         /// the carrier is a shared window whose background and corner radius must follow the host theme.
         OverlayWindow* popupOverlay() const { return popupOverlay_.get(); }
 
+        /// @brief Collapses the open popup through the widget's own state machine; no-op when closed.
+        /// @note Called by Window on Plat::EventKind::Deactivated.
+    public:
+        void CollapsePopup();
+
+    protected:
+
         /// @brief Creates the carrier (first time), wires it up, places it by `popupRect()` and shows it.
         /// @note Returns silently when capability is insufficient or the window is not ready;
         /// the caller then still paints on the standard `paintsOnTop()` path.

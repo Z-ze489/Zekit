@@ -1,6 +1,7 @@
 #include "pch.h"
 
 #include "ZeWindowwayland.h"
+#include "ZeActivationTracker.h"
 
 #if defined(__linux__) && !defined(__OHOS__) && defined(ZEKIT_HAS_WAYLAND)
 
@@ -815,6 +816,11 @@ namespace Plat {
 		void DestroyNative() {
 			if (!surface) return;
 
+			if (active) {
+				active = false;
+				NoteWindowForgotten(true);
+			}
+
 			if (textInput) {
 				zwp_text_input_v3_destroy(textInput);
 				textInput = nullptr;
@@ -1049,19 +1055,25 @@ namespace Plat {
 		void KeyboardEnter(void* data, wl_keyboard*, uint32_t serial,
 			wl_surface*, wl_array*) {
 			auto* im = static_cast<WaylandWindow::Impl*>(data);
-			im->active = true;
 			im->lastKeyboardSerial = serial;
 			WS().lastInputSerial = serial;
-			im->Emit(EventKind::FocusIn);
+			if (!im->active) {
+				im->active = true;
+				if (NoteWindowActivated() == ActivationEdge::Gained)
+					im->Emit(EventKind::Activated);
+			}
 			im->EnsureTextInput();
 		}
 
 		void KeyboardLeave(void* data, wl_keyboard*, uint32_t serial,
 			wl_surface*) {
 			auto* im = static_cast<WaylandWindow::Impl*>(data);
-			im->active = false;
 			im->lastKeyboardSerial = serial;
-			im->Emit(EventKind::FocusOut);
+			if (im->active) {
+				im->active = false;
+				if (NoteWindowDeactivated() == ActivationEdge::Lost)
+					im->Emit(EventKind::Deactivated);
+			}
 			im->DisableTextInput();
 		}
 

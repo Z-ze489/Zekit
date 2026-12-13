@@ -2,6 +2,7 @@
 #include "pch.h"
 
 #include "ZeWindowX11.h"
+#include "ZeActivationTracker.h"
 #include "include/ZeEmbeddedRes.h"
 
 #if defined(__linux__) && !defined(__OHOS__)
@@ -1027,6 +1028,10 @@ namespace Plat {
 		}
 
 		void NativeGone(::Window xid) {
+			if (m_active) {
+				m_active = false;
+				NoteWindowForgotten(true);
+			}
 			if (xid) {
 				XS().windows.erase(xid);
 				if (XS().refs > 0) --XS().refs;
@@ -1237,18 +1242,31 @@ namespace Plat {
 
 		case kXFocusIn:
 			if (ev.xfocus.detail == NotifyInferior) break;
-			if (ev.xfocus.mode == NotifyGrab || ev.xfocus.mode == NotifyUngrab) break;
-			m_active = true;
+			if (ev.xfocus.mode == NotifyGrab || ev.xfocus.mode == NotifyUngrab ||
+				ev.xfocus.mode == NotifyWhileGrabbed) break;
 			if (m_ic) XSetICFocus(m_ic);
-			Emit(EventKind::FocusIn);
+			if (!m_active) {
+				m_active = true;
+				if (NoteWindowActivated() == ActivationEdge::Gained)
+					Emit(EventKind::Activated);
+			}
 			break;
 
 		case kXFocusOut:
 			if (ev.xfocus.detail == NotifyInferior) break;
-			if (ev.xfocus.mode == NotifyGrab || ev.xfocus.mode == NotifyUngrab) break;
-			m_active = false;
+			if (ev.xfocus.mode == NotifyGrab || ev.xfocus.mode == NotifyUngrab ||
+				ev.xfocus.mode == NotifyWhileGrabbed) break;
 			if (m_ic) XUnsetICFocus(m_ic);
-			Emit(EventKind::FocusOut);
+			m_active = false;
+			{
+				::Window focus = 0;
+				int revert = 0;
+				XGetInputFocus(XS().dpy, &focus, &revert);
+				if (focus && focus != PointerRoot && XS().windows.count(focus) != 0)
+					break;
+			}
+			if (NoteWindowDeactivated() == ActivationEdge::Lost)
+				Emit(EventKind::Deactivated);
 			break;
 
 		case MapNotify:

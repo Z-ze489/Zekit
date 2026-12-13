@@ -113,6 +113,11 @@ namespace Kit {
         return popupOverlay_ && popupOverlay_->isVisible();
     }
 
+    void PopupHostWidget::CollapsePopup() {
+        if (!open_) return;
+        dismissPopup();
+    }
+
     void PopupHostWidget::showPopupOverlay() {
         Window* w = window();
         if (!w || w->IsClosed()) return;

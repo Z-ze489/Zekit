@@ -76,8 +76,10 @@ namespace Plat {
 		KeyDown,
 		KeyUp,
 		CharInput,       // Character after IME/case processing (UTF-32 codepoint)
-		FocusIn,
-		FocusOut,
+
+		// Application-scope activation edges (process-wide, not per window).
+		Activated,
+		Deactivated,
 		ImeStart,        // Composition started
 		ImeCompose,      // Composition string / candidates changed
 		ImeEnd,          // Composition ended
