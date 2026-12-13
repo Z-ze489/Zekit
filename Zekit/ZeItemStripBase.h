@@ -77,7 +77,8 @@ namespace Kit {
 
         // Current item
 
-        /// @brief Sets the current item programmatically (does NOT fire callbacks; out of range is silently ignored)
+        /// @brief Sets the current item programmatically (does NOT fire callbacks; out of range is silently ignored).
+        /// Pass -1 to clear the selection (no active item).
         void SetCurrentIndex(int index);
         /// @brief Current item index (-1 when there are no items)
         int currentIndex() const { return current_; }

@@ -129,7 +129,8 @@ namespace Kit {
     }
 
     void ItemStripBase::SetCurrentIndex(int index) {
-        if (index < 0 || index >= static_cast<int>(items_.size())) return;
+        // -1 表示“无选中项”；其余越界下标静默忽略。
+        if (index < -1 || index >= static_cast<int>(items_.size())) return;
         if (index == current_) return;
 
         current_ = index;
