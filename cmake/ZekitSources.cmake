@@ -35,9 +35,8 @@ set(ZEKIT_FT   "${ZEKIT_SRC}/third_party/freetype-2.14.1")
 # ---------------------------------------------------------------------
 #  A given feature has exactly one implementation per platform, so these files
 #  belong to one platform each.
-#  ZeEglContext / ZeSoilCompat belong to both Linux and Android (EGL is their
-#  common window system, and ZeSoilCompat replaces SOIL2.c on both - the same
-#  symbols cannot be compiled twice).
+#  ZeEglContext belongs to both Linux and Android (EGL is their common window
+#  system). Image decoding is platform-independent and lives in image/.
 set(ZEKIT_PLATFORM_FILES_WINDOWS
     ZeWindowWin32.cpp
     ZeGLContext.cpp
@@ -49,14 +48,12 @@ set(ZEKIT_PLATFORM_FILES_LINUX
     ZeWindowX11.cpp
     ZeWindowwayland.cpp
     ZeEglContext.cpp
-    ZeSoilCompat.cpp
     ZeRenderBackendLinux.cpp
 )
 set(ZEKIT_PLATFORM_FILES_ANDROID
     ZeWindowAndroid.cpp
     ZeRenderBackendAndroid.cpp
     ZeEglContext.cpp
-    ZeSoilCompat.cpp
 )
 set(ZEKIT_PLATFORM_FILES_HARMONY
     ZeWindowHarmony.cpp
@@ -95,6 +92,10 @@ function(zekit_collect_sources PLATFORM out_var)
     endif()
 
     file(GLOB _cpp CONFIGURE_DEPENDS "${ZEKIT_SRC}/*.cpp")
+    # The built-in image decoder lives in its own subdirectory to keep the
+    # module self-contained; every codec is cross-platform, so all builds take it.
+    file(GLOB _image_cpp CONFIGURE_DEPENDS "${ZEKIT_SRC}/image/*.cpp")
+    list(APPEND _cpp ${_image_cpp})
 
     set(_result "")
     foreach(_f IN LISTS _cpp)

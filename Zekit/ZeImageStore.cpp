@@ -1,10 +1,10 @@
 #include "pch.h"
 #include "ZeImageStore.h"
 #include "include/ZeEmbeddedRes.h"
-
-#include <SOIL2/SOIL2.h>
+#include "include/ZeImageDecoder.h"
 
 #include <iostream>
+#include <string>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -20,48 +20,47 @@ namespace Kit {
 
     ImageStore::~ImageStore() { Shutdown(); }
 
+    ImageHandle ImageStore::Commit(const std::string& key, Bitmap& bmp) {
+        uint32_t tex = 0;
+        if (sink_) {
+            tex = sink_->CreateRGBA(static_cast<int>(bmp.width),
+                                    static_cast<int>(bmp.height),
+                                    bmp.data(), static_cast<int>(bmp.stride), false);
+        }
+        if (!tex) {
+            std::cerr << "[ImageStore] no texture sink; cannot upload: " << key << "\n";
+            byPath_[key] = 0;
+            return 0;
+        }
+
+        const ImageHandle handle = next_++;
+        entries_.push_back(Entry{
+            BackgroundImage{ tex, static_cast<int>(bmp.width), static_cast<int>(bmp.height) },
+            key });
+        byPath_[key] = handle;
+        return handle;
+    }
+
     ImageHandle ImageStore::Load(std::string_view path) {
         if (path.empty()) return 0;
 
         std::string key(path);
-
         auto it = byPath_.find(key);
         if (it != byPath_.end()) return it->second;
 
-        int w = 0, h = 0, channels = 0;
-        unsigned char* pixels = SOIL_load_image(key.c_str(), &w, &h, &channels, SOIL_LOAD_RGBA);
-        if (!pixels || w <= 0 || h <= 0) {
-            const char* why = SOIL_last_result();
+        ImageDecodeOptions opts;
+        opts.want = PixelFormat::RGBA8888;
+
+        Bitmap bmp;
+        std::string err;
+        if (!ImageDecoder::DecodeFile(key, opts, bmp, &err) || bmp.empty()) {
             std::cerr << "[ImageStore] failed to load: " << key
-                << " (" << (why ? why : "unknown") << ")\n";
-            if (pixels) SOIL_free_image_data(pixels);
-
+                      << " (" << (err.empty() ? "unknown" : err.c_str()) << ")\n";
             byPath_[key] = 0;
             return 0;
         }
 
-        return Commit(key, w, h, pixels);
-    }
-
-    ImageHandle ImageStore::Commit(const std::string& key, int w, int h,
-        unsigned char* pixels) {
-        uint32_t tex = 0;
-        if (sink_) {
-            tex = sink_->CreateRGBA(w, h, pixels, w * 4, false);
-        }
-        if (!tex) {
-            std::cerr << "[ImageStore] no texture sink; cannot upload: " << key << "\n";
-            SOIL_free_image_data(pixels);
-            byPath_[key] = 0;
-            return 0;
-        }
-
-        SOIL_free_image_data(pixels);
-
-        const ImageHandle handle = next_++;
-        entries_.push_back(Entry{ BackgroundImage{ tex, w, h }, key });
-        byPath_[key] = handle;
-        return handle;
+        return Commit(key, bmp);
     }
 
     ImageHandle ImageStore::LoadFromMemory(const std::string& key,
@@ -71,20 +70,19 @@ namespace Kit {
         auto it = byPath_.find(key);
         if (it != byPath_.end()) return it->second;
 
-        int w = 0, h = 0, channels = 0;
-        unsigned char* pixels = SOIL_load_image_from_memory(
-            data, static_cast<int>(size), &w, &h, &channels, SOIL_LOAD_RGBA);
-        if (!pixels || w <= 0 || h <= 0) {
-            const char* why = SOIL_last_result();
-            std::cerr << "[ImageStore] failed to decode memory image: " << key
-                << " (" << (why ? why : "unknown") << ")\n";
-            if (pixels) SOIL_free_image_data(pixels);
+        ImageDecodeOptions opts;
+        opts.want = PixelFormat::RGBA8888;
 
+        Bitmap bmp;
+        std::string err;
+        if (!ImageDecoder::Decode(data, size, opts, bmp, &err) || bmp.empty()) {
+            std::cerr << "[ImageStore] failed to decode memory image: " << key
+                      << " (" << (err.empty() ? "unknown" : err.c_str()) << ")\n";
             byPath_[key] = 0;
             return 0;
         }
 
-        return Commit(key, w, h, pixels);
+        return Commit(key, bmp);
     }
 
     ImageHandle ImageStore::LoadFromResource(int resId) {

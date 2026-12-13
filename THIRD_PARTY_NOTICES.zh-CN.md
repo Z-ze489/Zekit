@@ -30,44 +30,6 @@ FTL 同时要求，未经书面许可不得使用 FreeType 的名义为衍生产
 
 ---
 
----
-
-## SOIL2
-
-版权归 Martín Lucas Golini 所有，年份 2020。
-
-采用 MIT No Attribution（MIT-0）。这是 MIT 最宽松的变体，不要求保留版权声明。
-该项目基于 Jonathan Dummer 于 2007 年发布的 SOIL 库，原库已进入公有领域。
-
-```
-MIT No Attribution
-
-Copyright 2020 Martín Lucas Golini
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of this
-software and associated documentation files (the "Software"), to deal in the Software
-without restriction, including without limitation the rights to use, copy, modify,
-merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
-permit persons to whom the Software is furnished to do so.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
-INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
-HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF
-CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE
-OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-```
-
----
-
-## stb_image 2.30
-
-作者 Sean Barrett。公有领域，也可选择 MIT 许可证。
-
-涉及文件：`inc/SOIL2/stb_image.h`、`inc/SOIL2/stb_image_write.h`，以及同目录下由 stb 派生的相关头文件。
-
----
-
 ## glad 0.1.36
 
 由 glad（https://glad.dav1d.de）生成的 OpenGL 加载器。该项目将生成的代码置于公有领域、WTFPL 或 CC0 之下。

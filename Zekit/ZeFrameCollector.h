@@ -138,7 +138,7 @@ namespace Kit {
 
         // Append an image by RCDATA resource ID, cached by ImageStore under ":res:<id>".
         // Returns false when no image cache is injected or the resource is missing or fails to decode.
-        // The resource must be RCDATA, not ICON; SOIL2 cannot read .ico containers.
+        // The resource must be RCDATA, not ICON; the image decoder cannot read .ico containers.
         bool AddImageResource(int resId,
             float x, float y, float w, float h,
             BgImageDrawMode mode = BgImageDrawMode::Stretch,

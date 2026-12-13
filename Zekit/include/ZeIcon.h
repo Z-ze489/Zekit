@@ -55,7 +55,7 @@ namespace Kit {
 
         /// @brief Sets the image icon from an embedded resource of the executable (cross-platform)
         /// @param resId Resource ID pointing to image bytes (embedded PNG/JPG);
-        /// not a Windows ICON resource, SOIL2 cannot decode .ico.
+        /// not a Windows ICON resource; .ico is not decoded by the built-in decoder.
         /// Mutually exclusive with SetImage / SetGlyph;
         void SetImageFromResource(int resId);
         void ClearImageResource();

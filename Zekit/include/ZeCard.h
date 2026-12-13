@@ -75,7 +75,7 @@ namespace Kit {
         // Painted inside the border, above the background color, below the title.
 
         /// @brief Sets the background image (pass an empty string = clear)
-        /// @param path Image file path (PNG / JPG / BMP / TGA / DDS..., supported by SOIL2)
+        /// @param path Image file path (PNG / JPG / BMP / TGA / DDS..., supported by the built-in decoder)
         /// @note Only records the path;
         /// decoding/texture upload happens in the render layer, so this can be called before AddWidget.
         void SetBackgroundImage(std::string path);

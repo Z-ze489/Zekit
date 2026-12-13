@@ -86,7 +86,7 @@ namespace Kit {
         // Paint passes the path to FrameCollector.
 
         /// @brief Sets the icon (foreground image)
-        /// @param path image file path (PNG / JPG / BMP / TGA / DDS..., supported by SOIL2); empty string = remove the icon
+        /// @param path image file path (PNG / JPG / BMP / TGA / DDS..., supported by the built-in decoder); empty string = remove the icon
         /// @note Only records the path, does not load; actual loading is done by the render layer at paint time.
         /// @note If the path does not exist, the button still paints the text (the icon is silently skipped);
         void SetImage(std::string path);

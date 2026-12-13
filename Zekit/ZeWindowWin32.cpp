@@ -12,7 +12,7 @@
 #include <ole2.h>
 #include <timeapi.h>
 
-#include <SOIL2/SOIL2.h>
+#include "include/ZeImageDecoder.h"
 
 #include <algorithm>
 #include <chrono>
@@ -1954,12 +1954,12 @@ namespace Plat {
 		}
 
 		if (!hBig) {
-			const std::string pathA = utf8Path;
-			int w = 0, h = 0, ch = 0;
-			unsigned char* data = SOIL_load_image(pathA.c_str(), &w, &h, &ch, SOIL_LOAD_RGBA);
-			if (data) {
-				hBig = CreateIconFromRGBA(data, w, h);
-				SOIL_free_image_data(data);
+			Kit::ImageDecodeOptions opts;
+			opts.want = Kit::PixelFormat::RGBA8888;
+			Kit::Bitmap bmp;
+			if (Kit::ImageDecoder::DecodeFile(utf8Path, opts, bmp, nullptr) && !bmp.empty()) {
+				hBig = CreateIconFromRGBA(bmp.data(), static_cast<int>(bmp.width),
+				                          static_cast<int>(bmp.height));
 			}
 			if (hBig) hSmall = hBig;
 		}

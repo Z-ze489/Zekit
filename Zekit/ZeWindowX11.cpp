@@ -20,7 +20,7 @@ namespace { enum { kXFocusIn = FocusIn, kXFocusOut = FocusOut }; }
 #undef FocusOut
 #undef None
 
-#include <SOIL2/SOIL2.h>
+#include "include/ZeImageDecoder.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -3262,18 +3262,18 @@ namespace Plat {
 	void X11Window::SetIconFromFile(const std::string& utf8Path) {
 		if (!m_impl->Alive() || utf8Path.empty()) return;
 
-		int w = 0, h = 0, ch = 0;
-		unsigned char* px = SOIL_load_image(utf8Path.c_str(), &w, &h, &ch, SOIL_LOAD_RGBA);
-		if (!px || w <= 0 || h <= 0) {
-			const char* why = SOIL_last_result();
+		Kit::ImageDecodeOptions opts;
+		opts.want = Kit::PixelFormat::RGBA8888;
+		Kit::Bitmap bmp;
+		std::string err;
+		if (!Kit::ImageDecoder::DecodeFile(utf8Path, opts, bmp, &err) || bmp.empty()) {
 			std::cerr << "[Zekit] SetWindowIcon failed: " << utf8Path
-				<< " (" << (why ? why : "unknown") << ")\n";
-			if (px) SOIL_free_image_data(px);
+				<< " (" << (err.empty() ? "unknown" : err.c_str()) << ")\n";
 			return;
 		}
 
-		WriteNetWmIcon(m_impl->m_dpy, m_impl->m_win, XS().netWmIcon, px, w, h, utf8Path);
-		SOIL_free_image_data(px);
+		WriteNetWmIcon(m_impl->m_dpy, m_impl->m_win, XS().netWmIcon, bmp.data(),
+		               static_cast<int>(bmp.width), static_cast<int>(bmp.height), utf8Path);
 	}
 
 	void X11Window::SetIconFromResource(int resId) {
@@ -3286,21 +3286,20 @@ namespace Plat {
 			return;
 		}
 
-		int w = 0, h = 0, ch = 0;
-		unsigned char* px = SOIL_load_image_from_memory(
-			static_cast<const unsigned char*>(res.data), static_cast<int>(res.size),
-			&w, &h, &ch, SOIL_LOAD_RGBA);
-		if (!px || w <= 0 || h <= 0) {
-			const char* why = SOIL_last_result();
+		Kit::ImageDecodeOptions opts;
+		opts.want = Kit::PixelFormat::RGBA8888;
+		Kit::Bitmap bmp;
+		std::string err;
+		if (!Kit::ImageDecoder::Decode(static_cast<const unsigned char*>(res.data), res.size,
+		                           opts, bmp, &err) || bmp.empty()) {
 			std::cerr << "[Zekit] SetWindowIconFromResource(" << resId << ") 解码失败"
-				<< " (" << (why ? why : "unknown") << ")\n";
-			if (px) SOIL_free_image_data(px);
+				<< " (" << (err.empty() ? "unknown" : err.c_str()) << ")\n";
 			return;
 		}
 
-		WriteNetWmIcon(m_impl->m_dpy, m_impl->m_win, XS().netWmIcon, px, w, h,
-			"res:" + std::to_string(resId));
-		SOIL_free_image_data(px);
+		WriteNetWmIcon(m_impl->m_dpy, m_impl->m_win, XS().netWmIcon, bmp.data(),
+		               static_cast<int>(bmp.width), static_cast<int>(bmp.height),
+		               "res:" + std::to_string(resId));
 	}
 
 	void X11Window::SetIconFromHandle(void* hIcon) {

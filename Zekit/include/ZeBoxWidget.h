@@ -55,7 +55,7 @@ namespace Kit {
         // The image is drawn over the background color inside the border;
 
         /// @brief Sets the background image (empty string = clear)
-        /// @param path image file path (PNG / JPG / BMP / TGA / DDS..., supported by SOIL2)
+        /// @param path image file path (PNG / JPG / BMP / TGA / DDS..., supported by the built-in decoder)
         /// @note Only records the path;
         /// actual loading happens at paint time in the render layer. Missing paths are skipped silently, error reported once on first load.
         void SetBackgroundImage(std::string path);

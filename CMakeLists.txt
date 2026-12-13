@@ -1,8 +1,8 @@
 # =====================================================================
 #  Zekit - unified CMake build
 # =====================================================================
-#  What comes out: ONE self-contained static library. FreeType, SOIL2 and glad
-#  are compiled into it, so downstream links a single file and needs neither a
+#  What comes out: ONE self-contained static library. FreeType, the built-in
+#  image decoder and glad are compiled into it, so downstream links a single file and needs neither a
 #  Vulkan SDK nor a FreeType install:
 #      Windows : x64/<Config>/Zekit.lib      (path kept identical to the old VS project)
 #      Linux   : build/<dir>/libZekit.a
@@ -103,7 +103,7 @@ if(MSVC)
 endif()
 
 # =====================================================================
-#  Third party: FreeType / SOIL2 / glad
+#  Third party: FreeType / glad
 # =====================================================================
 #  All three are built as OBJECT libraries and their objects are spliced into
 #  the zekit static library itself. That is how "downstream links one
@@ -128,26 +128,6 @@ else()
     target_compile_options(zekit_freetype PRIVATE -w)
 endif()
 
-# SOIL2: image decoding. WARNING: this is an either/or with ZeSoilCompat.cpp -
-# both define the same symbols. Linux builds only ZeSoilCompat (compiling
-# SOIL2.c there would need GLX headers, while ImageStore only uses three pure
-# CPU functions); every other platform compiles SOIL2.c.
-if(NOT ZEKIT_PLATFORM STREQUAL "LINUX")
-    add_library(zekit_soil2 OBJECT
-        "${ZEKIT_INC}/SOIL2/SOIL2.c"
-        "${ZEKIT_INC}/SOIL2/image_DXT.c"
-        "${ZEKIT_INC}/SOIL2/image_helper.c"
-        "${ZEKIT_INC}/SOIL2/image_array.c"
-        "${ZEKIT_INC}/SOIL2/wfETC.c")
-    target_include_directories(zekit_soil2 PRIVATE "${ZEKIT_INC}")
-    if(MSVC)
-        target_compile_definitions(zekit_soil2 PRIVATE _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_WARNINGS)
-        target_compile_options(zekit_soil2 PRIVATE /w)
-    else()
-        target_compile_options(zekit_soil2 PRIVATE -w)
-    endif()
-endif()
-
 # =====================================================================
 #  Zekit itself: Plat window layer + Kit widget layer + Rhi render layer
 # =====================================================================
@@ -161,9 +141,6 @@ set_target_properties(zekit PROPERTIES
     POSITION_INDEPENDENT_CODE ON)        # must be usable from shared libraries on Linux
 
 target_sources(zekit PRIVATE $<TARGET_OBJECTS:zekit_freetype>)
-if(TARGET zekit_soil2)
-    target_sources(zekit PRIVATE $<TARGET_OBJECTS:zekit_soil2>)
-endif()
 
 # glad.c is C, not C++ (it relies on implicit void* conversions that are illegal
 # in C++). CMake picks the compiler by extension, so it can go straight into the
@@ -179,7 +156,7 @@ endif()
 # PUBLIC: downstream only needs -I Zekit/include to #include <Zekit.h>
 # PRIVATE: the implementation needs (1) the internal header directory, which is
 #          the base for "include/xxx.h" style includes, (2) the third-party
-#          headers (SOIL2 / glad / vulkan), and (3) FreeType's headers,
+#          headers (glad / vulkan), and (3) FreeType's headers,
 #          which the wrappers include as <ft2build.h>.
 target_include_directories(zekit PUBLIC
     "${ZEKIT_SRC}/include")

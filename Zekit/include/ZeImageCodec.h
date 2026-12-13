@@ -1,0 +1,75 @@
+// ZeImageCodec.h
+
+#pragma once
+
+#include "ZeImageDecoder.h"
+
+namespace Kit {
+namespace detail {
+
+// A codec always writes RGBA8888 and knows nothing about ImageDecodeOptions::want
+
+bool DecodePng(const uint8_t* data, std::size_t size, const ImageDecodeOptions& options,
+               Bitmap& out, std::string& error);
+bool ProbePng(const uint8_t* data, std::size_t size, ImageInfo& info);
+
+bool DecodeJpeg(const uint8_t* data, std::size_t size, const ImageDecodeOptions& options,
+                Bitmap& out, std::string& error);
+bool ProbeJpeg(const uint8_t* data, std::size_t size, ImageInfo& info);
+
+bool DecodeBmp(const uint8_t* data, std::size_t size, const ImageDecodeOptions& options,
+               Bitmap& out, std::string& error);
+bool ProbeBmp(const uint8_t* data, std::size_t size, ImageInfo& info);
+
+bool DecodeTga(const uint8_t* data, std::size_t size, const ImageDecodeOptions& options,
+               Bitmap& out, std::string& error);
+// TGA has no header signature; this probe validates the header strictly enough to
+bool ProbeTga(const uint8_t* data, std::size_t size, ImageInfo& info);
+
+bool DecodeGif(const uint8_t* data, std::size_t size, const ImageDecodeOptions& options,
+               Bitmap& out, std::string& error);
+bool ProbeGif(const uint8_t* data, std::size_t size, ImageInfo& info);
+
+bool DecodeQoi(const uint8_t* data, std::size_t size, const ImageDecodeOptions& options,
+               Bitmap& out, std::string& error);
+bool ProbeQoi(const uint8_t* data, std::size_t size, ImageInfo& info);
+
+bool DecodeDds(const uint8_t* data, std::size_t size, const ImageDecodeOptions& options,
+               Bitmap& out, std::string& error);
+bool ProbeDds(const uint8_t* data, std::size_t size, ImageInfo& info);
+
+bool DecodePnm(const uint8_t* data, std::size_t size, const ImageDecodeOptions& options,
+               Bitmap& out, std::string& error);
+bool ProbePnm(const uint8_t* data, std::size_t size, ImageInfo& info);
+
+bool DecodeHdr(const uint8_t* data, std::size_t size, const ImageDecodeOptions& options,
+               Bitmap& out, std::string& error);
+bool ProbeHdr(const uint8_t* data, std::size_t size, ImageInfo& info);
+
+bool DecodePsd(const uint8_t* data, std::size_t size, const ImageDecodeOptions& options,
+               Bitmap& out, std::string& error);
+bool ProbePsd(const uint8_t* data, std::size_t size, ImageInfo& info);
+
+// ---- shared helpers ----
+
+// Allocates `out` as an RGBA8888 bitmap and fills it with opaque black, applying
+bool AllocateRgba(Bitmap& out, uint32_t width, uint32_t height,
+                  const ImageDecodeOptions& options, std::string& error);
+
+inline uint16_t ReadLE16(const uint8_t* p) {
+    return uint16_t(uint16_t(p[0]) | (uint16_t(p[1]) << 8));
+}
+inline uint32_t ReadLE32(const uint8_t* p) {
+    return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) |
+           (uint32_t(p[3]) << 24);
+}
+inline uint16_t ReadBE16Img(const uint8_t* p) {
+    return uint16_t((uint16_t(p[0]) << 8) | uint16_t(p[1]));
+}
+inline uint32_t ReadBE32Img(const uint8_t* p) {
+    return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) |
+           uint32_t(p[3]);
+}
+
+} // namespace detail
+} // namespace Kit

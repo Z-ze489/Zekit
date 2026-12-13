@@ -15,6 +15,8 @@
 
 namespace Kit {
 
+    struct Bitmap;
+
     /// @brief Image resource cache: caches "texture handle + original size" by path
     /// One ImageStore serves one GL context (owned by one Window); not thread-safe, use only on the render thread.
     /// No Init() needed;
@@ -88,8 +90,8 @@ namespace Kit {
         /// @brief Backend that creates image textures (nullptr = built-in GL path)
         ITextureSink* sink_ = nullptr;
 
-        /// @brief Unified ingestion of decoded RGBA: uploads the texture + records the cache (on failure frees pixels and negatively caches)
-        ImageHandle Commit(const std::string& key, int w, int h, unsigned char* pixels);
+        /// @brief Uploads decoded RGBA + records the cache (negative-caches on failure)
+        ImageHandle Commit(const std::string& key, Bitmap& bmp);
     };
 
 } // namespace Kit
