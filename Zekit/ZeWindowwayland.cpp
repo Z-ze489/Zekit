@@ -1512,8 +1512,15 @@ namespace Plat {
 
 		void DataOfferSourceActions(void*, wl_data_offer*, uint32_t) {}
 
+		// wl_data_offer_listener 的 action 成员必须给回调：合成器在拖放协商中
+		// （set_actions / 修饰键变化 / drop 之后）会持续发送 wl_data_offer.action。
+		// 聚合初始化漏掉这一项时它是空函数指针，libwayland 照样无条件派发，
+		// 结果就是 drag-and-drop 途中的空指针调用。当前实现不参与动作协商，
+		// 因此这里只做接收，不再转发。
+		void DataOfferAction(void*, wl_data_offer*, uint32_t) {}
+
 		const wl_data_offer_listener kDataOfferListener = {
-			DataOfferOffer, DataOfferSourceActions
+			DataOfferOffer, DataOfferSourceActions, DataOfferAction
 		};
 
 		void DataDeviceDataOffer(void*, wl_data_device*,

@@ -21,6 +21,14 @@ namespace Kit {
         , prefW_(other.prefW_), prefH_(other.prefH_)
         , minW_(other.minW_), minH_(other.minH_)
         , maxW_(other.maxW_), maxH_(other.maxH_)
+        // geoBase* / geoOverridden_ are declared before defaultW_ and the size-policy
+        // block in ZeWidget.h, so they come first here too. The list used to be written
+        // in a different order than the declarations (-Wreorder): harmless as written
+        // (every initializer reads `other`) but the ordering must match to stay honest.
+        , geoBaseW_(other.geoBaseW_), geoBaseH_(other.geoBaseH_)
+        , geoBaseMinW_(other.geoBaseMinW_), geoBaseMinH_(other.geoBaseMinH_)
+        , geoBaseMaxW_(other.geoBaseMaxW_), geoBaseMaxH_(other.geoBaseMaxH_)
+        , geoOverridden_(other.geoOverridden_)
         , defaultW_(other.defaultW_)
         , defaultH_(other.defaultH_)
         , hPolicy_(other.hPolicy_)
@@ -38,10 +46,6 @@ namespace Kit {
         , styled_(other.styled_)
         , useGlobalStyle_(other.useGlobalStyle_)
         , styleTag_(other.styleTag_)
-        , geoBaseW_(other.geoBaseW_), geoBaseH_(other.geoBaseH_)
-        , geoBaseMinW_(other.geoBaseMinW_), geoBaseMinH_(other.geoBaseMinH_)
-        , geoBaseMaxW_(other.geoBaseMaxW_), geoBaseMaxH_(other.geoBaseMaxH_)
-        , geoOverridden_(other.geoOverridden_)
         , margin_(other.margin_)
         , flexGrow_(other.flexGrow_)
         , alignSelf_(other.alignSelf_)
