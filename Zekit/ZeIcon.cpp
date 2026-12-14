@@ -118,6 +118,17 @@ namespace Kit {
                 break;
             }
 
+            case IconGlyph::Maximize: {
+                // 空心方框：四条边、方角帽，线宽与 Minus/Close 一致。
+                const float r = h * 0.50f;
+                const bool squareCaps = false;
+                drawutil::PaintThickSegment(fc, cx - r, cy - r, cx + r, cy - r, th, c, squareCaps);
+                drawutil::PaintThickSegment(fc, cx + r, cy - r, cx + r, cy + r, th, c, squareCaps);
+                drawutil::PaintThickSegment(fc, cx + r, cy + r, cx - r, cy + r, th, c, squareCaps);
+                drawutil::PaintThickSegment(fc, cx - r, cy + r, cx - r, cy - r, th, c, squareCaps);
+                break;
+            }
+
             default:
                 break;
             }

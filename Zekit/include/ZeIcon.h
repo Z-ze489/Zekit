@@ -27,7 +27,8 @@ namespace Kit {
         Search,        /// < Magnifier
         More,          /// < Three dots (more)
         Info,          /// < Info (circle + i)
-        Warning        /// < Warning (triangle + !)
+        Warning,       /// < Warning (triangle + !)
+        Maximize       /// < Hollow square (maximize)
     };
 
     /// @brief Icon widget
