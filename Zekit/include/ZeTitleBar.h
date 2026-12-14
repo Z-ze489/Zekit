@@ -74,6 +74,18 @@ namespace Kit {
         /// @brief Overrides the close action; pass empty to fall back to the default
         void SetOnClose(Action cb);
 
+        // ---- Externally triggered actions --------------------------------
+        // These run the same wiring as the built-in buttons (custom callback when set,
+        // otherwise the owning window's action). Useful for closing a window from code
+        // even when the close button is hidden, or for driving the bar from other UI.
+
+        /// @brief Fires the minimize action (callback or default window minimize)
+        void RequestMinimize();
+        /// @brief Fires the maximize/restore toggle (callback or default)
+        void RequestToggleMaximize();
+        /// @brief Fires the close action (callback or default window close)
+        void RequestClose();
+
         // ---- Widget protocol ----------------------------------------------
 
         void ApplyTheme(const Theme& t) override;
@@ -125,6 +137,16 @@ namespace Kit {
         Action  onMaximize_;
         Action  onClose_;
         TitleBarStyle style_;
+
+        // Internal action wiring shared by the built-in buttons, double-click, and Request* entry points.
+        void fireMinimize();
+        void fireToggleMaximize();
+        void fireClose();
+
+        // Double-click detection on the empty bar area (timestamp + small move threshold).
+        long long lastPressMs_ = 0;
+        float     lastPressX_ = 0.0f;
+        float     lastPressY_ = 0.0f;
     };
 
 } // namespace Kit

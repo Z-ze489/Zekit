@@ -1,6 +1,7 @@
 
 #include "pch.h"
 
+#include <cmath>
 #include <utility>
 
 #include "include/ZeTitleBar.h"
@@ -9,11 +10,14 @@
 
 #include "ZeDrawUtil.h"
 #include "ZeFrameCollector.h"
+#include "ZeValueAnim.h"
 
 namespace Kit {
 
     namespace {
         constexpr float kFallbackBarHeight = 40.0f;
+        constexpr long long kDoubleClickMs = 400LL;
+        constexpr float kDoubleClickSlop = 4.0f;
         const Color4f kTransparent{ 0.0f, 0.0f, 0.0f, 0.0f };
     }
 
@@ -117,25 +121,35 @@ namespace Kit {
         maxBtn_ = &buttons_->AddChild(Button(IconGlyph::Maximize, false));
         closeBtn_ = &buttons_->AddChild(Button(IconGlyph::Close, true));
 
-        minBtn_->SetOnClick([this] {
-            if (onMinimize_) { onMinimize_(); return; }
-            if (Window* w = window()) w->Minimize();
-        });
-        maxBtn_->SetOnClick([this] {
-            if (onMaximize_) { onMaximize_(); return; }
-            Window* w = window();
-            if (!w) return;
-            maximized_ = !maximized_;
-            if (maximized_) w->Maximize(); else w->Restore();
-            maxBtn_->SetGlyph(maximized_ ? IconGlyph::Restore : IconGlyph::Maximize);
-        });
-        closeBtn_->SetOnClick([this] {
-            if (onClose_) { onClose_(); return; }
-            if (Window* w = window()) w->Close();
-        });
+        minBtn_->SetOnClick([this] { fireMinimize(); });
+        maxBtn_->SetOnClick([this] { fireToggleMaximize(); });
+        closeBtn_->SetOnClick([this] { fireClose(); });
 
         ApplyTheme(Themes::Light());
     }
+
+    void TitleBar::fireMinimize() {
+        if (onMinimize_) { onMinimize_(); return; }
+        if (Window* w = window()) w->Minimize();
+    }
+
+    void TitleBar::fireToggleMaximize() {
+        if (onMaximize_) { onMaximize_(); return; }
+        Window* w = window();
+        if (!w) return;
+        maximized_ = !maximized_;
+        if (maximized_) w->Maximize(); else w->Restore();
+        maxBtn_->SetGlyph(maximized_ ? IconGlyph::Restore : IconGlyph::Maximize);
+    }
+
+    void TitleBar::fireClose() {
+        if (onClose_) { onClose_(); return; }
+        if (Window* w = window()) w->Close();
+    }
+
+    void TitleBar::RequestMinimize()        { fireMinimize(); }
+    void TitleBar::RequestToggleMaximize()  { fireToggleMaximize(); }
+    void TitleBar::RequestClose()          { fireClose(); }
 
     void TitleBar::SetTitle(std::string text) {
         if (text.empty()) {
@@ -188,6 +202,22 @@ namespace Kit {
 
     bool TitleBar::OnMousePress(MouseEvent& e) {
         if (e.button != MouseButton::Left) return false;
+
+        const long long now = detail::NowMs();
+        const bool isDouble = maxBtn_->isVisible() &&
+            (now - lastPressMs_) <= kDoubleClickMs &&
+            std::fabs(e.x - lastPressX_) < kDoubleClickSlop &&
+            std::fabs(e.y - lastPressY_) < kDoubleClickSlop;
+        lastPressMs_ = now;
+        lastPressX_ = e.x;
+        lastPressY_ = e.y;
+
+        // Double-click on the empty bar toggles maximize/restore; disabled-maximize bars ignore it.
+        if (isDouble) {
+            fireToggleMaximize();
+            return true;
+        }
+
         if (Window* w = window()) {
             w->StartWindowDrag();
             return true;
