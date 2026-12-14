@@ -30,8 +30,10 @@ namespace Kit {
     void ToolBar::Strip::ApplyTheme(const Theme& t) {
         SetThickness((t.toolbar.dividerWidth > 0.0f) ? t.toolbar.dividerWidth : 1.0f);
 
-        if (vertical_) { SetDefaultSize(thickness_, kSpacerBase); SetAlignSelf(AlignItems::Center); }
-        else           { SetDefaultSize(kSpacerBase, thickness_); SetAlignSelf(AlignItems::Center); }
+        // 竖直分隔线拉伸填满工具栏交叉轴高度（长度由 ratio_ 在 Paint 时收窄）；
+        // 水平分隔线同理填满主轴方向。
+        if (vertical_) { SetDefaultSize(thickness_, 0.0f); SetAlignSelf(AlignItems::Stretch); }
+        else           { SetDefaultSize(0.0f, thickness_); SetAlignSelf(AlignItems::Stretch); }
     }
 
     void ToolBar::Strip::Paint(FrameCollector& fc) const {

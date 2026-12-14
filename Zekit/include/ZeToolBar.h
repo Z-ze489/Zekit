@@ -71,7 +71,7 @@ namespace Kit {
         private:
             bool  vertical_ = true;
             float thickness_ = 1.0f;
-            float ratio_ = 0.62f;      /// < ratio of line length to cross-axis length (blank at both ends)
+            float ratio_ = 0.85f;      /// < ratio of line length to cross-axis length (blank at both ends)
         };
 
         /// @brief Flexible blank: draws nothing, only contributes `flexGrow`
