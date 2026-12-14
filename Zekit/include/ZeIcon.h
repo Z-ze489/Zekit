@@ -28,7 +28,8 @@ namespace Kit {
         More,          /// < Three dots (more)
         Info,          /// < Info (circle + i)
         Warning,       /// < Warning (triangle + !)
-        Maximize       /// < Hollow square (maximize)
+        Maximize,      /// < Hollow square (maximize)
+        Restore        /// < Overlapped squares (restore down)
     };
 
     /// @brief Icon widget

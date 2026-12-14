@@ -129,6 +129,22 @@ namespace Kit {
                 break;
             }
 
+            case IconGlyph::Restore: {
+                // 还原：两个错位叠层方框。后框（右上）只露顶边与右边，前框（左下）完整四边。
+                const bool squareCaps = false;
+                const float r = h * 0.36f;
+                const float dx = h * 0.16f;
+                const float bx = cx + dx, by = cy - dx;
+                drawutil::PaintThickSegment(fc, bx - r, by - r, bx + r, by - r, th, c, squareCaps);
+                drawutil::PaintThickSegment(fc, bx + r, by - r, bx + r, by + r, th, c, squareCaps);
+                const float fx = cx - dx * 0.75f, fy = cy + dx * 0.75f;
+                drawutil::PaintThickSegment(fc, fx - r, fy - r, fx + r, fy - r, th, c, squareCaps);
+                drawutil::PaintThickSegment(fc, fx + r, fy - r, fx + r, fy + r, th, c, squareCaps);
+                drawutil::PaintThickSegment(fc, fx + r, fy + r, fx - r, fy + r, th, c, squareCaps);
+                drawutil::PaintThickSegment(fc, fx - r, fy + r, fx - r, fy - r, th, c, squareCaps);
+                break;
+            }
+
             default:
                 break;
             }
