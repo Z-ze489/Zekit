@@ -919,8 +919,15 @@ namespace Kit {
             // ---- Label ----
             // Pure text: only the text set needs configuring; the box set stays all default (no background, border, or padding).
             t.label.text.font.pixelSize = t.fontM;
-            t.label.text.colors.get(WidgetState::Normal).text = t.text;
+            // Every text-carrying state must be filled in: ColorSet's default text is opaque
+            // BLACK, so any state left untouched here renders black on hover. That is invisible
+            // on the dark theme (and on any custom dark scheme built with Derive).
+            for (WidgetState s : { WidgetState::Normal, WidgetState::Hover,
+                                   WidgetState::Pressed, WidgetState::Focused }) {
+                t.label.text.colors.get(s).text = t.text;
+            }
             t.label.text.colors.get(WidgetState::Disabled).text = t.muted;   // Grayed out when disabled
+            t.label.text.colors.get(WidgetState::Loading).text = t.muted;
             t.label.text.hAlign = TextHAlign::Left;
             t.label.text.vAlign = TextVAlign::Middle;
 
@@ -943,8 +950,14 @@ namespace Kit {
             t.input.box.radiusMode = RadiusMode::Normal;
             t.input.box.padding = { 8.0f, 6.0f, 8.0f, 6.0f };   // left, top, right, bottom
             t.input.text.font.pixelSize = t.fontM;
-            t.input.text.colors.get(WidgetState::Normal).text = t.text;
+            // Same rule as the label: hover/pressed/focused must carry a text color, or the
+            // opaque black default shows through and the field turns unreadable on hover.
+            for (WidgetState s : { WidgetState::Normal, WidgetState::Hover,
+                                   WidgetState::Pressed, WidgetState::Focused }) {
+                t.input.text.colors.get(s).text = t.text;
+            }
             t.input.text.colors.get(WidgetState::Disabled).text = t.muted;
+            t.input.text.colors.get(WidgetState::Loading).text = t.muted;
             t.input.text.hAlign = TextHAlign::Left;
             t.input.text.vAlign = TextVAlign::Middle;
 
