@@ -199,6 +199,25 @@ namespace Kit {
         float   barHeight{ 38.0f };                    // Bar height (0 = widget default 38)
     };
 
+    // Title bar style (ZeTitleBar.h): the top control strip of a borderless window.
+    // Holds the leading brand area, an optional centered title, and the window control
+    // buttons (minimize / maximize·restore / close). Geometry is listed here so the
+    // button hit area and glyph size can be tuned together with the bar height.
+    struct TitleBarStyle {
+        Color4f barBackground{ 0.0f, 0.0f, 0.0f, 0.0f };       // Bar body background
+        Color4f barBorder{ 0.0f, 0.0f, 0.0f, 0.0f };           // Bottom divider line color
+        Color4f titleText{ 0.0f, 0.0f, 0.0f, 1.0f };            // Centered title text color
+        float   titleSize{ 14.0f };                            // Title font pixel size
+        Color4f glyph{ 0.0f, 0.0f, 0.0f, 1.0f };                // Button glyph resting color
+        Color4f glyphHover{ 1.0f, 1.0f, 1.0f, 1.0f };           // Button glyph color on hover
+        Color4f hoverBg{ 0.0f, 0.0f, 0.0f, 0.0f };             // Non-close button hover background
+        Color4f closeHoverBg{ 0.910f, 0.067f, 0.137f, 1.0f };  // Close button hover background (semantic red)
+        float   barHeight{ 40.0f };
+        float   buttonWidth{ 44.0f };
+        float   buttonHeight{ 40.0f };
+        float   iconSize{ 14.0f };
+    };
+
     // Splitter style (ZeSplitter.h).
     // Handle is the draggable strip between panels; only colors and radius are themed.
     // Thickness is a layout parameter (Splitter::SetHandleWidth), not part of the theme.
@@ -778,6 +797,7 @@ namespace Kit {
         TooltipStyle  tooltip;  // Tooltip (hover bubble)
         ToastStyle    toast;    // Toast (floating strip + semantic color bar)
         MenuBarStyle  menubar;  // Menu bar (VS-style custom menu bar)
+        TitleBarStyle titleBar; // Title bar (borderless window control strip)
         SplitterStyle splitter; // Splitter (draggable handle)
         ListStyle     list;     // List (rows + container skeleton)
         TabStyle      tab;      // Tabs (tab bar + tab state colors)
@@ -1257,6 +1277,23 @@ namespace Kit {
             t.menubar.titlePadX = 10.0f;
             t.menubar.titleRadius = 5.0f;
             t.menubar.barHeight = 38.0f;
+
+            // ---- TitleBar ----
+            // Body = surface; a 1px bottom divider separates it from the content (same VS style as the menu bar).
+            t.titleBar.barBackground = t.surface;
+            t.titleBar.barBorder = t.border;
+            t.titleBar.titleText = t.text;
+            t.titleBar.titleSize = t.fontM;
+            t.titleBar.glyph = t.muted;
+            t.titleBar.glyphHover = Color4f::White();
+            // Hover background: 8% of the text token, polarity follows the theme (faint black light / faint white dark).
+            t.titleBar.hoverBg = Color4f{ t.text.r, t.text.g, t.text.b, 0.08f };
+            // Close hover stays the fixed semantic red; glyph turns white on hover.
+            t.titleBar.closeHoverBg = Color4f::FromHex(0xE81123);
+            t.titleBar.barHeight = 40.0f;
+            t.titleBar.buttonWidth = 44.0f;
+            t.titleBar.buttonHeight = 40.0f;
+            t.titleBar.iconSize = 14.0f;
 
             // ---- Splitter ----
             // Handle uses border color at rest and primary on hover or drag.
