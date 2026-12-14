@@ -67,6 +67,7 @@ namespace Plat {
 		None = 0,
 		Quit,            // Window requests close (user clicked ✕ / system demands)
 		Resize,          // Client size changed
+		StateChanged,    // Maximized/restore state changed; Event::stateMaximized carries the new value
 		Redraw,          // System requests a redraw
 		MouseMove,
 		MouseLeave,      // Cursor left the client area
@@ -225,6 +226,9 @@ namespace Plat {
 
 		// ---- App lifecycle (AppLifecycleEvent only) ----
 		AppLifecycle  lifecycle = AppLifecycle::None;
+
+		// ---- Window state (StateChanged only) ----
+		bool           stateMaximized = false;   // true = maximized, false = restored to normal
 
 		// ---- File drag-and-drop (FileDragEnter / FileDrop guaranteed non-empty) ----
 		// Absolute UTF-8 paths of the dragged files/directories;

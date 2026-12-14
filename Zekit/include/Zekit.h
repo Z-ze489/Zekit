@@ -431,6 +431,10 @@ namespace Kit {
 		// Restores from maximized / minimized to normal size.
 		void Restore();
 
+		// Whether the window is currently maximized (restored = false).
+		// Reflects the native state; subscribe to SetOnStateChanged for change notifications.
+		bool IsMaximized() const;
+
 		// Topmost (true) / cancel topmost (false).
 		// Toggling does not steal focus (NOACTIVATE).
 		void SetTopmost(bool on);
@@ -506,6 +510,16 @@ namespace Kit {
 		// Returns the current close-request hook (empty if none installed).
 		// Callers that temporarily take over close confirmation must save this value, install their own hook, then restore it on exit.
 		std::function<bool(Window&)> OnCloseRequest() const;
+
+		// Fires when the window's maximized/restore state changes (system menu, WM title-bar double-click, external resize included).
+		// cb parameter: true = maximized, false = restored to normal. Empty clears it.
+		void SetOnStateChanged(std::function<void(bool maximized)> cb);
+
+		// Widget-scoped state observer: used by built-in chrome (e.g. TitleBar) that must follow the native state.
+		// The slot is removed automatically when `owner` is detached/destroyed. Returns a non-zero id, or 0 on failure.
+		int AddStateObserver(const Widget& owner, std::function<void(bool maximized)> fn);
+		// Removes a state observer by id (no-op for 0 / already removed).
+		void RemoveStateObserver(int id);
 
 		// Starts one window drag (companion of a drawn title bar); sends the cursor position as a system caption press
 		// (WM_NCLBUTTONDOWN + HTCAPTION) and the system takes over dragging. Call from OnMousePress in your title bar area.

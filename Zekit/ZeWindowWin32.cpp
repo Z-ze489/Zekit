@@ -345,6 +345,8 @@ namespace Plat {
 
 		bool m_inFrame = false;
 
+		bool m_lastMaximized = false;
+
 		bool m_centerOnResize = true;
 
 		bool m_borderless = false;
@@ -641,6 +643,14 @@ namespace Plat {
 
 		case WM_WINDOWPOSCHANGED: {
 			const auto* wp = reinterpret_cast<const WINDOWPOS*>(lParam);
+			const bool nowMax = ::IsZoomed(self->m_hwnd) != FALSE;
+			if (nowMax != self->m_lastMaximized) {
+				self->m_lastMaximized = nowMax;
+				Event e;
+				e.kind = EventKind::StateChanged;
+				e.stateMaximized = nowMax;
+				host.OnPlatformEvent(e);
+			}
 			const bool moved = wp && !(wp->flags & SWP_NOMOVE);
 			const bool sized = wp && !(wp->flags & SWP_NOSIZE);
 			if (!wp || moved || sized)

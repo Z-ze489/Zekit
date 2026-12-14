@@ -128,6 +128,17 @@ namespace Kit {
         ApplyTheme(Themes::Light());
     }
 
+    void TitleBar::bindStateObserver() {
+        if (stateSlotId_ != 0) return;  // already subscribed
+        Window* w = window();
+        if (!w) return;                // not attached yet; retried on the next ApplyTheme
+        stateSlotId_ = w->AddStateObserver(*this, [this](bool maximized) {
+            SetMaximized(maximized);
+        });
+        // Pull the native state now so the glyph matches the window before the first event.
+        SetMaximized(w->IsMaximized());
+    }
+
     void TitleBar::fireMinimize() {
         if (onMinimize_) { onMinimize_(); return; }
         if (Window* w = window()) w->Minimize();
@@ -190,6 +201,8 @@ namespace Kit {
         title_->ApplyTheme(t);
         title_->SetTextColor(style_.titleText);
         title_->SetFontSize(static_cast<unsigned int>(style_.titleSize));
+
+        bindStateObserver();
 
         Invalidate();
         RequestWindowRedraw();

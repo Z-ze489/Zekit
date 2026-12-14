@@ -836,6 +836,12 @@ namespace Kit {
 
         std::function<bool(Window&)> m_onCloseRequest;
 
+        // Window maximized/restore state: single app callback + widget-scoped observer slots.
+        std::function<void(bool)> m_onStateChanged;
+        struct StateSlot { const Widget* owner = nullptr; int id = 0; std::function<void(bool)> fn; };
+        std::vector<StateSlot> m_stateSlots;
+        int m_nextStateSlotId = 1;
+
         int m_lastMouseX = -1;
         int m_lastMouseY = -1;
 
@@ -959,6 +965,24 @@ namespace Kit {
                     if (m_safeAreaFn) m_safeAreaFn(l, t, r, b);
                 }
                 RenderFrame();
+                return true;
+            }
+
+            case Plat::EventKind::StateChanged: {
+                const bool maximized = e.stateMaximized;
+                if (m_onStateChanged) {
+                    std::function<void(bool)> cb = m_onStateChanged;
+                    cb(maximized);
+                }
+                // Snapshot the observer list: a slot callback may rebuild the widget subtree and detach slots.
+                std::vector<std::pair<int, std::function<void(bool)>>> snap;
+                snap.reserve(m_stateSlots.size());
+                for (const auto& s : m_stateSlots) snap.emplace_back(s.id, s.fn);
+                for (const auto& [id, fn] : snap) {
+                    const bool alive = std::any_of(m_stateSlots.begin(), m_stateSlots.end(),
+                        [id](const auto& x) { return x.id == id; });
+                    if (alive && fn) fn(maximized);
+                }
                 return true;
             }
 
@@ -2528,6 +2552,10 @@ namespace Kit {
                 if (f == &widget) { setFocusedWidget(nullptr); break; }
             }
         }
+        // Drop any state observer owned by this widget (it is being detached / destroyed).
+        auto& slots = m_impl->m_stateSlots;
+        slots.erase(std::remove_if(slots.begin(), slots.end(),
+            [&widget](const auto& s) { return s.owner == &widget; }), slots.end());
     }
 
     void Window::DetachSubtree(const Widget& root) {
@@ -3492,6 +3520,12 @@ namespace Kit {
         m_impl->m_native->Restore();
     }
 
+    bool Window::IsMaximized() const {
+        if (IsClosed()) return false;
+        if (m_impl->m_emulated) return false;
+        return m_impl->m_native->IsMaximized();
+    }
+
     void Window::SetTopmost(bool on) {
         if (IsClosed()) return;
         if (m_impl->m_emulated) return;
@@ -3625,6 +3659,24 @@ namespace Kit {
 
     std::function<bool(Window&)> Window::OnCloseRequest() const {
         return m_impl->m_onCloseRequest;
+    }
+
+    void Window::SetOnStateChanged(std::function<void(bool)> cb) {
+        m_impl->m_onStateChanged = std::move(cb);
+    }
+
+    int Window::AddStateObserver(const Widget& owner, std::function<void(bool)> fn) {
+        if (!m_impl || !fn) return 0;
+        const int id = m_impl->m_nextStateSlotId++;
+        m_impl->m_stateSlots.emplace_back(&owner, id, std::move(fn));
+        return id;
+    }
+
+    void Window::RemoveStateObserver(int id) {
+        if (!m_impl || id == 0) return;
+        auto& v = m_impl->m_stateSlots;
+        v.erase(std::remove_if(v.begin(), v.end(),
+            [id](const auto& s) { return s.id == id; }), v.end());
     }
 
     void Window::StartWindowDrag() const {

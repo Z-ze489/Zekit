@@ -1357,11 +1357,18 @@ namespace Plat {
 				default: break;
 				}
 			}
+			const bool wasMax = im->maximized;
 			im->maximized = max;
 			im->fullscreen = full;
 			im->suspended = susp;
 			im->active = act;
 			im->minimized = susp;
+			if (wasMax != max) {
+				Event e;
+				e.kind = EventKind::StateChanged;
+				e.stateMaximized = max;
+				im->Emit(e);
+			}
 		}
 
 		void ToplevelClose(void* data, xdg_toplevel*) {

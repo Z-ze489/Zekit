@@ -1299,8 +1299,15 @@ namespace Plat {
 		case PropertyNotify:
 			if (ev.xproperty.window == m_win &&
 				ev.xproperty.atom == XS().netWmState) {
+				const bool wasMax = m_maximized;
 				RefreshMaximized();
 				RefreshMinimized();
+				if (wasMax != m_maximized) {
+					Event ev;
+					ev.kind = EventKind::StateChanged;
+					ev.stateMaximized = m_maximized;
+					Emit(ev);
+				}
 			} else if (ev.xproperty.window == m_win &&
 				ev.xproperty.atom == XS().iccWmState) {
 				RefreshMinimized();

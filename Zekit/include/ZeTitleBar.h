@@ -138,10 +138,16 @@ namespace Kit {
         Action  onClose_;
         TitleBarStyle style_;
 
+        // Window-state observer slot id (0 = not registered); cleared by the window when this widget detaches.
+        int     stateSlotId_ = 0;
+
         // Internal action wiring shared by the built-in buttons, double-click, and Request* entry points.
         void fireMinimize();
         void fireToggleMaximize();
         void fireClose();
+
+        // Lazily subscribes to the owning window's state-change events and pulls the current maximized state.
+        void bindStateObserver();
 
         // Double-click detection on the empty bar area (timestamp + small move threshold).
         long long lastPressMs_ = 0;
