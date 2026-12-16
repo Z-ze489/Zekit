@@ -582,15 +582,31 @@ namespace Kit {
 		// Query this instead of pairing SetFullscreen with separate state.
 		bool IsFullscreen() const;
 
-		// Sets whether the window's four corners are rounded (SYSTEM-level corners, Win11+ DWM).
-		// on: true = force rounded;
-		// false = force square. Call SetBorderless(true) before SetRoundedCorners(true) for borderless windows.
-		// Win10 and below or mobile: silent no-op. The attribute persists on the HWND across frame-style switches.
+		// Sets whether the window's four corners are rounded.
+		// Win32: DWM rounding (Win11+); older systems fall back to a rounded window region.
+		// X11: XShape rounded bounding + input region (clicks at the cut corners pass through).
+		// Wayland: rounded input + opaque regions (xdg-shell cannot clip painted pixels, so
+		// the corners are not visually cut without renderer margins).
+		// on: true = rounded; false = square. Call SetBorderless(true) before
+		// SetRoundedCorners(true) for borderless windows. Maximized / fullscreen windows
+		// stay square until restored. Default off.
 		void SetRoundedCorners(bool on);
 
-		// Whether the window currently shows rounded corners (DWM's stored preference;
-		// always false on Win10 / unimplemented).
+		// Whether the window currently asks for rounded corners (default false).
 		bool IsRoundedCorners() const;
+
+		// Enables / disables the system drop shadow around the window.
+		// Win32: DWM shadow; borderless top-level windows borrow WS_THICKFRAME while on
+		// (hit testing still reports HTCLIENT unless borderless resizing is enabled).
+		// X11: a compositor-blended ARGB shadow window kept directly below the window
+		// (needs a running compositing manager; ignored without one).
+		// Wayland: xdg-shell provides no server-side shadow, so the request is recorded
+		// and reported by IsShadow() but has no visual effect.
+		// Wayland / mobile: no-op besides recording the state.
+		void SetShadow(bool on);
+
+		// Whether the window currently asks for the system drop shadow.
+		bool IsShadow() const;
 
 		// Client-area coordinates of the last mouse event ((-1, -1) if no mouse message ever).
 		// Under event-driven mode this reads the cached "last WM_MOUSEMOVE";

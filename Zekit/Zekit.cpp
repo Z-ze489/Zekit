@@ -3739,6 +3739,18 @@ namespace Kit {
         return m_impl->m_native->IsRoundedCorners();
     }
 
+    void Window::SetShadow(bool on) {
+        if (IsClosed()) return;
+        if (m_impl->m_emulated) return;
+        m_impl->m_native->SetShadow(on);
+    }
+
+    bool Window::IsShadow() const {
+        if (IsClosed()) return false;
+        if (m_impl->m_emulated) return false;
+        return m_impl->m_native->IsShadow();
+    }
+
     void Window::SetClickThrough(bool on) {
         if (IsClosed()) return;
         if (m_impl->m_emulated) return;

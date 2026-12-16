@@ -452,6 +452,8 @@ namespace Plat {
 		bool fullscreen = false;
 		bool borderless = false;
 		bool borderlessResize = false;
+		bool rounded = false;
+		bool shadow = false;
 		bool dark = false;
 		unsigned int backdrop = 0;
 
@@ -660,6 +662,66 @@ namespace Plat {
 			// SetBorderless / SetTitleBarVisible(false) cannot be honoured --
 			// which is why Borderless is only claimed when the protocol exists.
 #endif
+		}
+
+		// ---- Rounded corners / surface regions ------------------------------
+		// xdg-shell has no window-shape request: the compositor never clips the
+		// buffer we commit. What the protocol does offer is the opaque and input
+		// regions, so rounded corners here mean (a) the opaque region reports the
+		// rounded silhouette (letting a compositor that honours it blend the
+		// corners), and (b) the input region cuts the arcs so clicks there pass
+		// through to whatever is behind the window.
+		static void AddRoundedRegion(wl_region* region, int w, int h, int r) {
+			if (!region || w <= 0 || h <= 0) return;
+			r = std::clamp(r, 0, std::min(w, h) / 2);
+			if (r <= 0) { wl_region_add(region, 0, 0, w, h); return; }
+			for (int y = 0; y < r; ++y) {
+				const double dy = static_cast<double>(r - y) - 0.5;
+				const double dx = static_cast<double>(r) -
+					std::sqrt(std::max(0.0, static_cast<double>(r) * r - dy * dy));
+				const int inset = static_cast<int>(std::lround(dx));
+				const int iw = std::max(0, w - 2 * inset);
+				if (iw <= 0) continue;
+				wl_region_add(region, inset, y, iw, 1);
+				const int y2 = h - 1 - y;
+				if (y2 != y) wl_region_add(region, inset, y2, iw, 1);
+			}
+			const int midH = h - 2 * r;
+			if (midH > 0) wl_region_add(region, 0, r, w, midH);
+		}
+
+		void ApplySurfaceRegions() {
+			if (!surface) return;
+			WaylandState& s = WS();
+			if (!s.compositor) return;
+			const int w = std::max(width, 1);
+			const int h = std::max(height, 1);
+			const int radius = rounded ? 8 : 0;
+
+			if (transparent) {
+				// No opaque region at all = every pixel may be translucent.
+				wl_surface_set_opaque_region(surface, nullptr);
+			} else {
+				wl_region* region = wl_compositor_create_region(s.compositor);
+				if (region) {
+					if (radius > 0) AddRoundedRegion(region, w, h, radius);
+					else wl_region_add(region, 0, 0, w, h);
+					wl_surface_set_opaque_region(surface, region);
+					wl_region_destroy(region);
+				}
+			}
+
+			if (radius > 0) {
+				wl_region* input = wl_compositor_create_region(s.compositor);
+				if (input) {
+					AddRoundedRegion(input, w, h, radius);
+					wl_surface_set_input_region(surface, input);
+					wl_region_destroy(input);
+				}
+			} else {
+				wl_surface_set_input_region(surface, nullptr);
+			}
+			if (dpy) wl_display_flush(dpy);
 		}
 
 		// Tells the compositor which part of the buffer is the window body.
@@ -2158,6 +2220,8 @@ namespace Plat {
 		// Geometry must follow the new size; setting it is enough, it lands with
 		// the next commit.
 		m_impl->SetWindowGeometry();
+		// Opaque / input regions are size-dependent.
+		m_impl->ApplySurfaceRegions();
 		// Deliberately does NOT commit. A Wayland window's size IS the size of
 		// the buffer it commits, and the compositor answers a commit carrying
 		// the old buffer by configuring the window back to that old size --
@@ -2322,25 +2386,32 @@ namespace Plat {
 	// is meaningful is what gives rounded popups black corners.
 	void WaylandWindow::SetPerPixelTransparent(bool on) {
 		if (!m_impl->surface) return;
-		WaylandState& s = WS();
-		if (!s.compositor) return;
-		if (on) {
-			// No opaque region at all = every pixel may be translucent.
-			wl_surface_set_opaque_region(m_impl->surface, nullptr);
-		}
-		else {
-			// Fully opaque: tell the compositor it may skip blending.
-			wl_region* region = wl_compositor_create_region(s.compositor);
-			if (region) {
-				wl_region_add(region, 0, 0,
-					std::max(m_impl->width, 1), std::max(m_impl->height, 1));
-				wl_surface_set_opaque_region(m_impl->surface, region);
-				wl_region_destroy(region);
-			}
-		}
 		m_impl->transparent = on;
+		m_impl->ApplySurfaceRegions();
 		wl_surface_commit(m_impl->surface);
 		if (m_impl->dpy) wl_display_flush(m_impl->dpy);
+	}
+
+	void WaylandWindow::SetRoundedCorners(bool on) {
+		if (m_impl->rounded == on) return;
+		m_impl->rounded = on;
+		m_impl->ApplySurfaceRegions();
+	}
+
+	bool WaylandWindow::IsRoundedCorners() const {
+		return m_impl->rounded;
+	}
+
+	void WaylandWindow::SetShadow(bool on) {
+		// xdg-shell defines no server-side shadow and the renderer owns the
+		// buffer (a client-side shadow would need transparent margins outside
+		// the window geometry, which the renderer does not paint). Record the
+		// request so IsShadow() answers consistently with the other backends.
+		m_impl->shadow = on;
+	}
+
+	bool WaylandWindow::IsShadow() const {
+		return m_impl->shadow;
 	}
 	void WaylandWindow::SetClickThrough(bool) {
 		// wl_surface_set_input_region can make THIS surface ignore input, but

@@ -60,6 +60,12 @@ namespace Plat {
 		void SetBorderlessResizable(bool on) override;
   /// @brief Returns whether borderless edge resizing is enabled
 		bool IsBorderlessResizable() const override;
+  /// @brief Rounded window corners via XShape (bounding + input shape; clicks pass through the cut corners)
+		void SetRoundedCorners(bool on) override;
+		bool IsRoundedCorners() const override;
+  /// @brief Soft drop shadow drawn by a compositor-backed ARGB helper window below this window
+		void SetShadow(bool on) override;
+		bool IsShadow() const override;
 		void ApplyTitleBar(bool titleBarVisible,
 			bool minBtn, bool maxBtn, bool closeBtn) override;
 		void SetIconFromFile(const std::string& utf8Path) override;

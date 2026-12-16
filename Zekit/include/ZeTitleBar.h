@@ -106,6 +106,29 @@ namespace Kit {
         /// @brief Returns whether the bar currently grants borderless edge-resize
         bool isWindowResizeEnabled() const { return windowResizeEnabled_; }
 
+        // ---- Window shadow / rounded corners ------------------------------
+        // Opt-in window-level appearance. Both stay unset until the first setter
+        // call, so attaching a TitleBar never changes a window whose shadow /
+        // corner state the application already chose. The choice is remembered
+        // across theme/attach cycles and works before or after attach (like
+        // SetWindowResizeEnabled).
+
+        /// @brief Turns the system drop shadow of the owning window on / off.
+        /// Win32: DWM shadow (borderless windows gain the frame shadow while on).
+        /// X11: compositor-drawn ARGB shadow under the window (needs a compositing manager).
+        /// Wayland: xdg-shell has no server-side shadow; recorded and reported, no visual effect.
+        void SetWindowShadowEnabled(bool on);
+        /// @brief Whether the bar currently asks for the owning window's shadow (default false)
+        bool isWindowShadowEnabled() const { return windowShadowEnabled_; }
+
+        /// @brief Turns rounded corners of the owning window on / off.
+        /// Win32: DWM rounding (Win11+) or a rounded window region fallback (Win10).
+        /// X11: XShape rounded bounding / input region.
+        /// Wayland: rounded input / opaque regions (the protocol cannot clip painted pixels).
+        void SetWindowRoundedCornersEnabled(bool on);
+        /// @brief Whether the bar currently asks for the owning window's rounded corners (default false)
+        bool isWindowRoundedCornersEnabled() const { return windowRoundedCornersEnabled_; }
+
         // ---- Embedded bar drag hooks --------------------------------------
         // Optional handlers for pressing / dragging / releasing the bar's empty area.
         // When a press handler consumes the press, the bar no longer calls
@@ -198,6 +221,13 @@ namespace Kit {
         // Whether attaching this bar grants the owning window borderless edge-resize.
         bool    windowResizeEnabled_ = true;
 
+        // Shadow / rounded-corner choices: tri-state (Set flag = user explicitly
+        // configured; unset = leave the owning window untouched).
+        bool    windowShadowSet_ = false;
+        bool    windowShadowEnabled_ = false;
+        bool    windowRoundedSet_ = false;
+        bool    windowRoundedCornersEnabled_ = false;
+
         // Internal action wiring shared by the built-in buttons, double-click, and Request* entry points.
         void fireMinimize();
         void fireToggleMaximize();
@@ -208,6 +238,8 @@ namespace Kit {
 
         // Applies windowResizeEnabled_ to the owning window; no-op when unattached.
         void syncWindowResize();
+        // Applies the explicit shadow / rounded-corner choices to the owning window; no-op when unattached.
+        void syncWindowChrome();
 
         // Double-click detection on the empty bar area (timestamp + small move threshold).
         long long lastPressMs_ = 0;

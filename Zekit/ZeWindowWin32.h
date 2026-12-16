@@ -75,6 +75,8 @@ namespace Plat {
 		bool IsBorderlessResizable() const override;
 		void SetRoundedCorners(bool on) override;
 		bool IsRoundedCorners() const override;
+		void SetShadow(bool on) override;
+		bool IsShadow() const override;
 		void ApplyTitleBar(bool titleBarVisible,
 			bool minBtn, bool maxBtn, bool closeBtn) override;
 		void SetIconFromFile(const std::string& utf8Path) override;

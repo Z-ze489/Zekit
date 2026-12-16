@@ -126,6 +126,63 @@ namespace {
 
 	}
 
+	// ---- Shadow / rounded-corner helpers (Win10 fallback + DWM policy) ----
+
+	bool IsWindows11OrGreater() {
+		// RtlGetVersion is the only reliable build check: GetVersionEx lies without a manifest.
+		struct OsVersion {
+			DWORD dwOSVersionInfoSize;
+			DWORD dwMajorVersion;
+			DWORD dwMinorVersion;
+			DWORD dwBuildNumber;
+			DWORD dwPlatformId;
+			WCHAR szCSDVersion[128];
+		};
+		using RtlGetVersion_t = LONG(WINAPI*)(OsVersion*);
+		static const bool win11 = [] {
+			HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+			RtlGetVersion_t fn = ntdll ? reinterpret_cast<RtlGetVersion_t>(
+				GetProcAddress(ntdll, "RtlGetVersion")) : nullptr;
+			if (!fn) return false;
+			OsVersion v{};
+			v.dwOSVersionInfoSize = sizeof(v);
+			if (fn(&v) != 0) return false;
+			return v.dwMajorVersion > 10 ||
+				(v.dwMajorVersion == 10 && v.dwBuildNumber >= 22000);
+		}();
+		return win11;
+	}
+
+	bool DwmSetNcRendering(HWND hwnd, bool enabled) {
+		if (!hwnd) return false;
+		using DwmSetAttr_t = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+		static DwmSetAttr_t fn = []() -> DwmSetAttr_t {
+			HMODULE dll = LoadLibraryW(L"dwmapi.dll");
+			return dll ? reinterpret_cast<DwmSetAttr_t>(
+				GetProcAddress(dll, "DwmSetWindowAttribute")) : nullptr;
+		}();
+		if (!fn) return false;
+		const DWORD policy = enabled ? 1u : 2u;   // DWMNCRP_ENABLED / DWMNCRP_DISABLED
+		return SUCCEEDED(fn(hwnd, 2 /*DWMWA_NCRENDERING_POLICY*/, &policy, sizeof(policy)));
+	}
+
+	// Logical 8px window radius scaled to the window's monitor DPI (the value
+	// the Win11 DWM uses at 100%; the region fallback matches that look).
+	int WindowCornerRadiusPx(HWND hwnd) {
+		UINT dpi = 96;
+		using GetDpiForWindow_t = UINT(WINAPI*)(HWND);
+		static GetDpiForWindow_t fn = []() -> GetDpiForWindow_t {
+			HMODULE user32 = GetModuleHandleW(L"user32.dll");
+			return user32 ? reinterpret_cast<GetDpiForWindow_t>(
+				GetProcAddress(user32, "GetDpiForWindow")) : nullptr;
+		}();
+		if (fn && hwnd) {
+			const UINT d = fn(hwnd);
+			if (d) dpi = d;
+		}
+		return std::max(1, MulDiv(8, static_cast<int>(dpi), 96));
+	}
+
 	UINT QueryCornerPreference(HWND hwnd) {
 		if (!hwnd) return 0;
 		using DwmGetAttr_t = HRESULT(WINAPI*)(HWND, DWORD, PVOID, DWORD);
@@ -353,6 +410,9 @@ namespace Plat {
 		DWORD m_borderlessSavedStyle = 0;
 		DWORD m_borderlessSavedExStyle = 0;
 		bool m_borderlessResize = false;
+		bool m_shadow = true;          // System drop-shadow request (creation default = desc.systemShadow)
+		bool m_rounded = false;        // Rounded-corners request
+		bool m_roundRegion = false;    // Win10 fallback: a rounded window region is installed
 		bool m_fullscreen = false;
 		DWORD m_fullscreenSavedStyle = 0;
 		RECT  m_fullscreenSavedRect{};
@@ -368,6 +428,36 @@ namespace Plat {
 		bool m_closeBtnEnabled = true;
 
 		void ApplyTitleBarImpl();
+
+		// Keeps the Win10 rounded-region fallback in sync with the window state:
+		// maximized / fullscreen / minimized windows stay square; DWM rounds on Win11.
+		void ReapplyRoundedRegion() {
+			if (!m_hwnd) return;
+			if (!m_rounded || IsWindows11OrGreater()) {
+				if (m_roundRegion) {
+					SetWindowRgn(m_hwnd, nullptr, TRUE);
+					m_roundRegion = false;
+				}
+				return;
+			}
+			if (IsZoomed(m_hwnd) || IsIconic(m_hwnd) || m_fullscreen) {
+				if (m_roundRegion) {
+					SetWindowRgn(m_hwnd, nullptr, TRUE);
+					m_roundRegion = false;
+				}
+				return;
+			}
+			RECT rc{};
+			if (!GetWindowRect(m_hwnd, &rc)) return;
+			const int w = rc.right - rc.left;
+			const int h = rc.bottom - rc.top;
+			if (w <= 0 || h <= 0) return;
+			const int d = WindowCornerRadiusPx(m_hwnd) * 2;
+			HRGN rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, d, d);
+			if (!rgn) return;
+			if (SetWindowRgn(m_hwnd, rgn, TRUE) == 0) DeleteObject(rgn);
+			else m_roundRegion = true;
+		}
 
 		void SetIconsCore(HICON hBig, HICON hSmall);
 
@@ -577,7 +667,12 @@ namespace Plat {
 				}
 			}
 
-			if (self->m_borderless && self->m_borderlessResize) {
+			if (self->m_borderless) {
+				// A borderless window can carry WS_THICKFRAME for its DWM shadow
+				// (m_shadow) while borderless resizing is off; never let the
+				// system turn that invisible frame into a resize band.
+				if (!self->m_borderlessResize)
+					return HTCLIENT;
 				if (IsZoomed(hwnd) || self->m_fullscreen)
 					return HTCLIENT;
 				const POINT pt{ static_cast<short>(LOWORD(lParam)),
@@ -653,6 +748,7 @@ namespace Plat {
 			if (Plat::TraceFrame())
 				std::cerr << "[win32] WM_SIZE 触发重绘 " << LOWORD(lParam)
 				<< "x" << HIWORD(lParam) << "\n";
+			self->ReapplyRoundedRegion();
 			self->RequestRedraw();
 			return 0;
 
@@ -668,6 +764,8 @@ namespace Plat {
 			}
 			const bool moved = wp && !(wp->flags & SWP_NOMOVE);
 			const bool sized = wp && !(wp->flags & SWP_NOSIZE);
+			if (self->m_rounded && (moved || sized))
+				self->ReapplyRoundedRegion();
 			if (!wp || moved || sized)
 				host.OnHostGeometryChanged();
 			break;
@@ -1053,6 +1151,7 @@ namespace Plat {
 		m_impl->m_isOwned = isOwned || isPopup || isFree;
 		m_impl->m_popup = isPopup;
 		m_impl->m_hostHwnd = static_cast<HWND>(desc.parent);
+		m_impl->m_shadow = desc.systemShadow;
 
 		int w = desc.width;
 		int h = desc.height;
@@ -1157,7 +1256,10 @@ namespace Plat {
 
 		if (m_impl->m_noRedirection
 			|| (isPopup && !desc.systemShadow))   DisableSystemFrame(m_impl->m_hwnd);
-		else if (isPopup)                    ApplyCornerPreference(m_impl->m_hwnd, 2 );
+		else if (isPopup) {
+			ApplyCornerPreference(m_impl->m_hwnd, 2);
+			m_impl->m_rounded = true;
+		}
 
 		{
 			const HRESULT hr = ::OleInitialize(nullptr);
@@ -1691,7 +1793,10 @@ namespace Plat {
 				(m_impl->m_borderlessSavedStyle & ~WS_OVERLAPPEDWINDOW) | WS_POPUP;
 			// WS_THICKFRAME lets DefWindowProc run the system resize loop for the edge
 			// hit-test codes returned by WM_NCHITTEST; WM_NCCALCSIZE keeps it invisible.
-			if (m_impl->m_borderlessResize) borderlessStyle |= WS_THICKFRAME;
+			// Shadow on borderless top-level windows reuses the same invisible frame:
+			// DWM only draws its drop shadow while a frame bit is present.
+			const bool shadowFrame = m_impl->m_shadow && !m_impl->m_isChild && !m_impl->m_popup;
+			if (m_impl->m_borderlessResize || shadowFrame) borderlessStyle |= WS_THICKFRAME;
 			SetWindowLongPtrW(m_impl->m_hwnd, GWL_STYLE,
 				static_cast<LONG_PTR>(borderlessStyle));
 			const DWORD addAppWindow = m_impl->m_popup ? 0u : WS_EX_APPWINDOW;
@@ -1717,8 +1822,12 @@ namespace Plat {
 		// DefWindowProc only turns WM_NCHITTEST sizing codes (HTLEFT/HTTOP/...)
 		// into the system resize loop when WS_THICKFRAME is set. WM_NCCALCSIZE
 		// returns 0 for borderless windows, so the frame stays invisible.
+		// Borderless top-level shadow also holds WS_THICKFRAME, so keep the bit
+		// while either reason is active.
 		const DWORD style = static_cast<DWORD>(GetWindowLongPtrW(m_impl->m_hwnd, GWL_STYLE));
-		const DWORD want = on ? (style | WS_THICKFRAME) : (style & ~WS_THICKFRAME);
+		const bool shadowFrame = m_impl->m_shadow && !m_impl->m_isChild && !m_impl->m_popup;
+		const bool wantThick = on || shadowFrame;
+		const DWORD want = wantThick ? (style | WS_THICKFRAME) : (style & ~WS_THICKFRAME);
 		if (want == style) return;
 		SetWindowLongPtrW(m_impl->m_hwnd, GWL_STYLE, static_cast<LONG_PTR>(want));
 		SetWindowPos(m_impl->m_hwnd, nullptr, 0, 0, 0, 0,
@@ -1731,11 +1840,58 @@ namespace Plat {
 
 	void Win32Window::SetRoundedCorners(bool on) {
 		if (!m_impl->m_hwnd) return;
-		ApplyCornerPreference(m_impl->m_hwnd, on ? 2 : 1);
+		m_impl->m_rounded = on;
+		if (!on) {
+			ApplyCornerPreference(m_impl->m_hwnd, 1);   // DWMWCP_DONOTROUND
+			if (m_impl->m_roundRegion) {
+				SetWindowRgn(m_impl->m_hwnd, nullptr, TRUE);
+				m_impl->m_roundRegion = false;
+			}
+		} else {
+			ApplyCornerPreference(m_impl->m_hwnd, 2);   // DWMWCP_ROUND
+			// Win11 DWM rounds the frame itself; Win10 and older get a rounded
+			// window region (no anti-aliasing, but corners are really cut).
+			m_impl->ReapplyRoundedRegion();
+		}
+		SetWindowPos(m_impl->m_hwnd, nullptr, 0, 0, 0, 0,
+			SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 	}
 
 	bool Win32Window::IsRoundedCorners() const {
-		return QueryCornerPreference(m_impl->m_hwnd) == 2;
+		return m_impl->m_rounded;
+	}
+
+	void Win32Window::SetShadow(bool on) {
+		if (!m_impl->m_hwnd) return;
+		if (m_impl->m_shadow == on) return;
+		m_impl->m_shadow = on;
+		HWND hwnd = m_impl->m_hwnd;
+
+		if (m_impl->m_borderless) {
+			// Borderless top-level windows keep the DWM drop shadow through the
+			// invisible WS_THICKFRAME (WM_NCCALCSIZE -> 0, WM_NCHITTEST -> HTCLIENT
+			// unless borderless resizing is enabled).
+			const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+			const bool topLevel = !m_impl->m_isChild && !m_impl->m_popup;
+			const bool wantThick = m_impl->m_borderlessResize || (on && topLevel);
+			const LONG_PTR next = wantThick
+				? (style | static_cast<LONG_PTR>(WS_THICKFRAME))
+				: (style & ~static_cast<LONG_PTR>(WS_THICKFRAME));
+			if (next != style) SetWindowLongPtrW(hwnd, GWL_STYLE, next);
+			DwmSetNcRendering(hwnd, true);
+		} else if (!m_impl->m_isChild && !m_impl->m_popup) {
+			// Framed top-level: DWM non-client rendering is what draws the shadow.
+			DwmSetNcRendering(hwnd, on);
+		}
+		// Popups created with systemShadow=false use a separate class; their
+		// shadow is fixed at creation and this runtime toggle is a no-op for them.
+
+		SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+			SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+	}
+
+	bool Win32Window::IsShadow() const {
+		return m_impl->m_shadow;
 	}
 
 	void Win32Window::SetFullscreen(bool on) {

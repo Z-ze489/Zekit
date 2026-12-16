@@ -88,6 +88,12 @@ namespace Plat {
 		void SetBorderlessResizable(bool on) override;
 		/// @brief Returns whether borderless edge resizing is enabled
 		bool IsBorderlessResizable() const override;
+		/// @brief Rounded corners via opaque/input regions (xdg-shell cannot clip painted pixels)
+		void SetRoundedCorners(bool on) override;
+		bool IsRoundedCorners() const override;
+		/// @brief Records the shadow request; xdg-shell has no server-side shadow
+		void SetShadow(bool on) override;
+		bool IsShadow() const override;
 		void ApplyTitleBar(bool titleBarVisible,
 			bool minBtn, bool maxBtn, bool closeBtn) override;
 		void SetIconFromFile(const std::string& utf8Path) override;

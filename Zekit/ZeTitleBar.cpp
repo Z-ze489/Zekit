@@ -181,6 +181,28 @@ namespace Kit {
         syncWindowResize();
     }
 
+    void TitleBar::syncWindowChrome() {
+        Window* w = window();
+        if (!w) return;
+        // Only push choices the application actually made: attaching a TitleBar
+        // must not reset a window whose shadow / corner state was configured
+        // before or independently of the bar.
+        if (windowShadowSet_) w->SetShadow(windowShadowEnabled_);
+        if (windowRoundedSet_) w->SetRoundedCorners(windowRoundedCornersEnabled_);
+    }
+
+    void TitleBar::SetWindowShadowEnabled(bool on) {
+        windowShadowSet_ = true;
+        windowShadowEnabled_ = on;
+        syncWindowChrome();
+    }
+
+    void TitleBar::SetWindowRoundedCornersEnabled(bool on) {
+        windowRoundedSet_ = true;
+        windowRoundedCornersEnabled_ = on;
+        syncWindowChrome();
+    }
+
     void TitleBar::bindStateObserver() {
         if (stateSlotId_ != 0) return;  // already subscribed
         Window* w = window();
@@ -300,6 +322,7 @@ namespace Kit {
 
         bindStateObserver();
         syncWindowResize();
+        syncWindowChrome();
 
         Invalidate();
         RequestWindowRedraw();

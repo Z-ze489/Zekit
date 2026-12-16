@@ -473,8 +473,15 @@ namespace Plat {
 		// Frameless (WS_POPUP) windows default to square, so they need this call to enable rounding.
 		// Default is a no-op when unsupported; developer calls never crash.
 		virtual void SetRoundedCorners(bool on) { (void)on; }
-		// Returns whether window rounding is on (default false; unimplemented platforms always false).
+		// Returns whether rounded corners are requested (default false; unimplemented platforms always false).
 		virtual bool IsRoundedCorners() const { return false; }
+		// Enables / disables the system drop shadow around the window.
+		// Win32: DWM shadow; X11: compositor-backed ARGB shadow window; Wayland: no protocol
+		// for server-side shadows (state is still recorded by the backend for IsShadow()).
+		// Default is a no-op so platforms without a shadow concept need no code.
+		virtual void SetShadow(bool on) { (void)on; }
+		// Returns whether the window currently asks for a drop shadow (default false).
+		virtual bool IsShadow() const { return false; }
 		// Title bar visibility + system button switches, sent in one call; each platform translates into its style bits.
 		// titleBarVisible: title bar (with title text) shown or not.
 		// minBtn,maxBtn,closeBtn: whether the three system buttons are enabled.

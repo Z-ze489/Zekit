@@ -3,14 +3,19 @@
 
 #include <algorithm>
 #include <cmath>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
 #include "include/ZeDockPanel.h"
 #include "include/ZeTitleBar.h"
 #include "include/Zekit.h"
+#include "include/ZeJSON.h"
 
 #include "ZeDrawUtil.h"
 #include "ZeFrameCollector.h"
@@ -375,6 +380,130 @@ namespace Kit {
         dropBorderWidth_ = t.dockPanel.dropBorderWidth;
     }
 
+    // =====================================================================
+    //  Keyboard accessibility: focusable splitter handles
+    // =====================================================================
+
+    void DockPanel::SplitterHandle::Paint(FrameCollector& fc) const {
+        if (!owner_ || !hasFocus()) return;
+        if (nodeIdx_ < 0 || nodeIdx_ >= static_cast<int>(owner_->nodes_.size())) return;
+        const Node& n = owner_->nodes_[static_cast<std::size_t>(nodeIdx_)];
+        if (n.leaf || n.hw <= 0.0f || n.hh <= 0.0f) return;
+
+        // Focus ring: outline the whole splitter track. At rest the track is
+        // invisible, so the ring doubles as the "keyboard focus is here" cue.
+        Color4f c = owner_->handleActiveColor_;
+        if (c.a <= 0.0f) c = owner_->handleColor_;
+        if (c.a <= 0.0f) c = Color4f{ 0.35f, 0.55f, 0.95f, 0.9f };
+        c.a = std::min(1.0f, c.a * 1.25f + 0.20f);
+
+        const float inset = 1.0f;
+        const float w = n.hw - inset * 2.0f;
+        const float h = n.hh - inset * 2.0f;
+        if (w <= 0.0f || h <= 0.0f) return;
+        const float rad = std::min(4.0f, std::min(w, h) * 0.5f);
+        const Color4f clear{ c.r, c.g, c.b, 0.0f };
+        drawutil::PaintBox(fc, n.hx + inset, n.hy + inset, w, h, rad, 2.0f, c, clear);
+    }
+
+    bool DockPanel::SplitterHandle::OnKeyPress(KeyEvent& e) {
+        if (!owner_) return false;
+        return owner_->handleSplitterKey(nodeIdx_, e);
+    }
+
+    void DockPanel::syncSplitterHandles() {
+        std::size_t splitCount = 0;
+        for (const Node& n : nodes_) {
+            if (!n.leaf) ++splitCount;
+        }
+        // New handles are appended after the panes: Tab visits them last and
+        // their Paint (focus ring) runs over the pane cards.
+        while (splitterHandles_.size() < splitCount) {
+            SplitterHandle& h = AddChild(SplitterHandle(this));
+            h.SetVisible(false);
+            splitterHandles_.push_back(&h);
+        }
+
+        std::size_t used = 0;
+        for (std::size_t i = 0; i < nodes_.size(); ++i) {
+            const Node& n = nodes_[i];
+            if (n.leaf) continue;
+            SplitterHandle* h = splitterHandles_[used++];
+            if (!h) continue;
+            h->nodeIdx_ = static_cast<int>(i);
+            const bool vis = n.hw > 0.5f && n.hh > 0.5f;
+            h->SetVisible(vis);
+            if (vis) {
+                h->SetPosition(n.hx, n.hy);
+                // Actual size only (never the user-intent pref): this runs inside
+                // DoLayout, and RestorePref on the next round must not fight it.
+                LayoutAccess::SetActual(*h, std::max(1.0f, n.hw), std::max(1.0f, n.hh));
+            }
+        }
+        // Extra handles left over from a deeper tree: hide (and drop focus via SetVisible).
+        for (std::size_t k = used; k < splitterHandles_.size(); ++k) {
+            if (SplitterHandle* h = splitterHandles_[k]) {
+                h->nodeIdx_ = -1;
+                h->SetVisible(false);
+            }
+        }
+    }
+
+    void DockPanel::focusSplitterHandle(int nodeIdx) {
+        for (SplitterHandle* h : splitterHandles_) {
+            if (h && h->nodeIdx_ == nodeIdx && h->isVisible()) {
+                h->focusFromMouse();
+                return;
+            }
+        }
+    }
+
+    bool DockPanel::handleSplitterKey(int nodeIdx, KeyEvent& e) {
+        if (nodeIdx < 0 || nodeIdx >= static_cast<int>(nodes_.size())) return false;
+        Node& n = nodes_[static_cast<std::size_t>(nodeIdx)];
+        if (n.leaf) return false;
+
+        const bool horiz = n.horizontal;
+        bool absolute = false;
+        float dir = 0.0f;
+        float target = 0.0f;
+        switch (e.key) {
+        case Key::LeftArrow:  if (!horiz) return false; dir = -1.0f; break;
+        case Key::RightArrow: if (!horiz) return false; dir = +1.0f; break;
+        case Key::UpArrow:    if (horiz)  return false; dir = -1.0f; break;
+        case Key::DownArrow:  if (horiz)  return false; dir = +1.0f; break;
+        case Key::Home:       absolute = true; target = 0.0f; break;
+        case Key::End:        absolute = true; target = 1.0f; break;
+        default: return false;
+        }
+
+        // Same bounds layoutNode applies: keep both cells at least minPane*.
+        const float avail = std::max(0.0f, (horiz ? n.aw : n.ah) - splitterW_);
+        const float minAxis = horiz ? minPaneW_ : minPaneH_;
+        float lo = 0.0f, hi = 1.0f;
+        if (avail > 0.0f) {
+            const float m = std::min(0.5f, minAxis / avail);
+            lo = m;
+            hi = 1.0f - m;
+        }
+        float ratio = n.ratio;
+        if (absolute) {
+            ratio = target;
+        } else {
+            const float step = hasModifier(e.modifiers, KeyboardModifiers::Shift)
+                ? 0.10f : 0.02f;
+            ratio += dir * step;
+        }
+        ratio = std::clamp(ratio, lo, hi);
+        if (std::fabs(ratio - n.ratio) > 1e-6f) {
+            n.ratio = ratio;
+            Invalidate();
+            RequestWindowRedraw();
+        }
+        e.accept();
+        return true;
+    }
+
     DockPanel::DockPanel() {
         AddChild(DropIndicator());
 
@@ -439,6 +568,243 @@ namespace Kit {
                 return true;
         }
         return false;
+    }
+
+    // =====================================================================
+    //  Layout persistence
+    // =====================================================================
+
+    void DockPanel::SetPaneKey(Widget& content, std::string key) {
+        if (DockPane* p = paneOf(&content)) {
+            p->key_ = std::move(key);
+            RequestWindowRedraw();
+        }
+    }
+
+    const std::string& DockPanel::paneKey(const Widget& content) const {
+        static const std::string kEmpty;
+        DockPane* p = paneOf(&content);
+        if (!p) return kEmpty;
+        return p->key_.empty() ? p->title_ : p->key_;
+    }
+
+    std::string DockPanel::SaveLayout() const {
+        std::function<Json(int)> dump = [&](int idx) -> Json {
+            Json out(Json::Object{});
+            if (idx < 0 || idx >= static_cast<int>(nodes_.size())) {
+                out.set("type", "empty");
+                return out;
+            }
+            const Node& n = nodes_[static_cast<std::size_t>(idx)];
+            if (n.leaf) {
+                out.set("type", "leaf");
+                Json arr(Json::Array{});
+                for (std::size_t i = 0; i < n.panes.size(); ++i) {
+                    DockPane* p = n.panes[i];
+                    if (!p) continue;
+                    Json pj(Json::Object{});
+                    // Effective identity: explicit key, or the title when unset.
+                    pj.set("key", p->key_.empty() ? p->title_ : p->key_);
+                    pj.set("title", p->title_);
+                    pj.set("hidden", p->hidden_);
+                    pj.set("active", static_cast<int>(i) == n.active);
+                    arr.push_back(std::move(pj));
+                }
+                out.set("panes", std::move(arr));
+            } else {
+                out.set("type", "split");
+                out.set("horizontal", n.horizontal);
+                out.set("ratio", static_cast<double>(n.ratio));
+                out.set("first", dump(n.first));
+                out.set("second", dump(n.second));
+            }
+            return out;
+        };
+
+        Json doc(Json::Object{});
+        doc.set("version", 1);
+        doc.set("empty", root_ < 0);
+        doc.set("tree", dump(root_));
+        return doc.dump(2);
+    }
+
+    bool DockPanel::LoadLayout(const std::string& json) {
+        Json doc;
+        try {
+            doc = Json::parse(json);
+        } catch (const std::exception&) {
+            return false;
+        }
+        if (!doc.isObject()) return false;
+        const Json* tree = doc.find("tree");
+        if (!tree || !tree->isObject()) return false;
+        const Json* type = tree->find("type");
+        if (!type || !type->isString()) return false;
+        if (type->asString() == "empty") {
+            // Only an empty dock can adopt an empty tree; existing panes would be lost.
+            if (!panes_.empty()) return false;
+            nodes_.clear();
+            root_ = -1;
+            syncSplitterHandles();
+            Invalidate();
+            RequestWindowRedraw();
+            return true;
+        }
+
+        // Identity maps: explicit key / effective key, plus title fallback for
+        // layouts saved before a key was assigned.
+        std::unordered_map<std::string, DockPane*> byKey;
+        std::unordered_map<std::string, DockPane*> byTitle;
+        for (DockPane* p : panes_) {
+            if (!p) continue;
+            const std::string& eff = p->key_.empty() ? p->title_ : p->key_;
+            byKey.emplace(eff, p);
+            byTitle.emplace(p->title_, p);
+        }
+
+        std::vector<Node> built;
+        built.reserve(nodes_.size() + 1);
+        std::unordered_set<DockPane*> placed;
+        bool ok = true;
+
+        // Builds a fresh node table bottom-up. A leaf that matches no pane is
+        // pruned (returns -1) and its parent collapses to the surviving child.
+        std::function<int(const Json&, int)> build = [&](const Json& j, int depth) -> int {
+            if (!ok) return -1;
+            if (depth > 64 || !j.isObject()) { ok = false; return -1; }
+            const Json* jt = j.find("type");
+            if (!jt || !jt->isString()) { ok = false; return -1; }
+            const std::string& t = jt->asString();
+
+            if (t == "leaf") {
+                const Json* arr = j.find("panes");
+                if (!arr || !arr->isArray()) { ok = false; return -1; }
+                Node n;
+                n.leaf = true;
+                int activePos = -1;
+                for (const Json& pj : arr->asArray()) {
+                    if (!pj.isObject()) { ok = false; return -1; }
+                    DockPane* p = nullptr;
+                    if (const Json* k = pj.find("key"); k && k->isString()) {
+                        auto it = byKey.find(k->asString());
+                        if (it != byKey.end()) p = it->second;
+                    }
+                    if (!p) {
+                        if (const Json* ti = pj.find("title"); ti && ti->isString()) {
+                            auto it = byTitle.find(ti->asString());
+                            if (it != byTitle.end()) p = it->second;
+                        }
+                    }
+                    if (!p) continue;                 // pane gone: skip
+                    if (placed.count(p)) continue;    // duplicate entry: keep first
+                    placed.insert(p);
+                    if (const Json* h = pj.find("hidden"); h && h->isBool())
+                        p->hidden_ = h->asBool();
+                    n.panes.push_back(p);
+                    if (const Json* a = pj.find("active"); a && a->isBool() && a->asBool())
+                        activePos = static_cast<int>(n.panes.size()) - 1;
+                }
+                if (n.panes.empty()) return -1;
+                n.active = (activePos >= 0) ? activePos : 0;
+                built.push_back(std::move(n));
+                return static_cast<int>(built.size()) - 1;
+            }
+
+            if (t == "split") {
+                const Json* jf = j.find("first");
+                const Json* js = j.find("second");
+                if (!jf || !js) { ok = false; return -1; }
+                const int a = build(*jf, depth + 1);
+                if (!ok) return -1;
+                const int b = build(*js, depth + 1);
+                if (!ok) return -1;
+                if (a < 0 && b < 0) return -1;
+                if (a < 0) return b;
+                if (b < 0) return a;
+                Node n;
+                n.leaf = false;
+                if (const Json* h = j.find("horizontal"); h && h->isBool())
+                    n.horizontal = h->asBool();
+                if (const Json* r = j.find("ratio"); r && r->isNumber())
+                    n.ratio = std::clamp(static_cast<float>(r->asDouble()), 0.0f, 1.0f);
+                n.first = a;
+                n.second = b;
+                built.push_back(std::move(n));
+                return static_cast<int>(built.size()) - 1;
+            }
+
+            ok = false;
+            return -1;
+        };
+
+        const int newRoot = build(*tree, 0);
+        if (!ok || newRoot < 0 || built.empty() || placed.empty())
+            return false;
+
+        // Panes this dock has but the JSON never mentioned (newly added since
+        // the layout was saved): append them as tabs of the first leaf so no
+        // widget is dropped from the tree.
+        std::vector<DockPane*> leftovers;
+        for (DockPane* p : panes_) {
+            if (p && !placed.count(p)) leftovers.push_back(p);
+        }
+        if (!leftovers.empty()) {
+            std::function<int(int)> firstLeaf = [&](int idx) -> int {
+                const Node& n = built[static_cast<std::size_t>(idx)];
+                if (n.leaf) return idx;
+                const int l = firstLeaf(n.first);
+                return l >= 0 ? l : firstLeaf(n.second);
+            };
+            const int li = firstLeaf(newRoot);
+            if (li >= 0) {
+                Node& leaf = built[static_cast<std::size_t>(li)];
+                for (DockPane* p : leftovers) {
+                    leaf.panes.push_back(p);
+                    placed.insert(p);
+                }
+            }
+        }
+
+        nodes_.swap(built);
+        root_ = newRoot;
+        // Clear per-frame geometry and transient pending state; DoLayout refills it.
+        for (Node& n : nodes_) {
+            n.pending = false;
+            n.pendingPx = 0.0f;
+            n.pendingIsFirst = false;
+            n.tabScroll = 0.0f;
+            n.hx = n.hy = n.hw = n.hh = 0.0f;
+            n.cx = n.cy = n.cw = n.ch = 0.0f;
+            n.aw = n.ah = 0.0f;
+        }
+        // Node indices shifted: handles are rebound by the next syncSplitterHandles().
+        for (SplitterHandle* h : splitterHandles_) {
+            if (h) h->nodeIdx_ = -1;
+        }
+
+        syncAllLeaves();
+        syncSplitterHandles();
+        Invalidate();
+        RequestWindowRedraw();
+        notifyDockChanged();
+        return true;
+    }
+
+    bool DockPanel::SaveLayoutToFile(const std::string& path) const {
+        const std::string text = SaveLayout();
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        if (!out) return false;
+        out.write(text.data(), static_cast<std::streamsize>(text.size()));
+        return out.good();
+    }
+
+    bool DockPanel::LoadLayoutFromFile(const std::string& path) {
+        std::ifstream in(path, std::ios::binary);
+        if (!in) return false;
+        const std::string text((std::istreambuf_iterator<char>(in)),
+            std::istreambuf_iterator<char>());
+        if (in.bad()) return false;
+        return LoadLayout(text);
     }
 
     DockPanel::DockPane* DockPanel::paneOf(const Widget* content) const {
@@ -1015,9 +1381,11 @@ namespace Kit {
                 p->SetPosition(cx, cy);
                 LayoutAccess::SetActual(*p, 0.0f, 0.0f);
             }
+            syncSplitterHandles();
             return;
         }
         layoutNode(root_, cx, cy, cw, ch);
+        syncSplitterHandles();
     }
 
     float DockPanel::tabStripHeight() const {
@@ -1302,10 +1670,17 @@ namespace Kit {
 
             const bool active = (splitDragging_ && splitNode_ == static_cast<int>(i));
             const bool hover = (!splitDragging_ && hoverSplitNode_ == static_cast<int>(i));
-            if (!active && !hover && !handleAlwaysVisible_) continue;
+            bool keyboardFocus = false;
+            for (SplitterHandle* h : splitterHandles_) {
+                if (h && h->hasFocus() && h->nodeIdx_ == static_cast<int>(i)) {
+                    keyboardFocus = true;
+                    break;
+                }
+            }
+            if (!active && !hover && !keyboardFocus && !handleAlwaysVisible_) continue;
 
-            Color4f c = (active || hover) ? handleActiveColor_ : handleColor_;
-            if (!active && hover) c.a *= 0.55f;
+            Color4f c = (active || hover || keyboardFocus) ? handleActiveColor_ : handleColor_;
+            if (!active && hover && !keyboardFocus) c.a *= 0.55f;
             if (c.a <= 0.0f) continue;
 
             const float base = (handleThickness_ > 0.0f) ? handleThickness_ : autoThick;
@@ -2462,6 +2837,8 @@ namespace Kit {
             splitNode_ = idx;
             splitStartPos_ = nodes_[idx].horizontal ? e.x : e.y;
             splitStartRatio_ = nodes_[idx].ratio;
+            // Mouse users get the same keyboard focus state as Tab users.
+            focusSplitterHandle(idx);
             RequestWindowRedraw();
             e.accept();
             return true;

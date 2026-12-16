@@ -165,6 +165,32 @@ namespace Kit {
         // Whether a pane is currently floating (host-side query)
         bool hasFloatingPane() const;
 
+        // ---- Layout persistence --------------------------------------------
+        // SaveLayout serializes this container's dock tree as JSON: split
+        // direction + ratio, tab groups, the active tab, hidden panes and pane
+        // titles. Floating windows are separate containers and are not included.
+        // Panes are identified by their key: SetPaneKey(content, "id"), falling
+        // back to the pane title when no key was set.
+        std::string SaveLayout() const;
+
+        // Restores a tree produced by SaveLayout. Panes are matched by key (then
+        // by saved title as a fallback). Panes currently in this dock that the
+        // JSON does not mention are appended as tabs to the first leaf; JSON
+        // entries for panes that no longer exist are skipped. Returns false and
+        // leaves the dock untouched when the JSON is malformed or matches no pane.
+        bool LoadLayout(const std::string& json);
+
+        // Convenience wrappers writing / reading the same JSON through a UTF-8 file path.
+        bool SaveLayoutToFile(const std::string& path) const;
+        bool LoadLayoutFromFile(const std::string& path);
+
+        // Stable identity of a pane for SaveLayout / LoadLayout. An empty key
+        // clears it (the pane title is used again). Survives drag re-docking
+        // and tab merges because it lives on the pane frame, not the content.
+        void SetPaneKey(Widget& content, std::string key);
+        // Effective key of the pane holding `content` (key, or title when unset; empty if not found).
+        const std::string& paneKey(const Widget& content) const;
+
         // Interaction state (read by both painting and diagnostics).
         // Whether a pane is being dragged right now.
         bool isDragging() const { return dragging_; }
@@ -278,6 +304,7 @@ namespace Kit {
 
         private:
             std::string title_;
+            std::string key_;               // Optional stable identity for layout persistence (empty = use title_)
             Widget*    content_ = nullptr;   // Borrowed (content owned by this pane)
             TitleBar*  titleBar_ = nullptr;  // Owned child: Kit::TitleBar used as the pane title bar
             bool       hidden_ = false;      // Logical HidePane state (independent of tab-active visibility)
@@ -290,6 +317,33 @@ namespace Kit {
             float     titleBarHeight_ = 26.0f;
             // Bottom padding of the content area (= card radius, exposing the bottom corner arcs)
             float     padBottom_ = 0.0f;
+        };
+
+        // Internal part: keyboard-focusable stand-in for one splitter.
+        // Invisible to hit testing (mouse presses still reach DockPanel), the
+        // Window's Tab traversal still reaches it because it is a visible
+        // focusable child; Left/Right (horizontal split) or Up/Down (vertical
+        // split) adjust the split ratio, Home/End jump to the minimum/maximum.
+        // Painting is only the focus ring, drawn on top of the pane cards.
+        class SplitterHandle : public Widget {
+        public:
+            explicit SplitterHandle(DockPanel* owner) : owner_(owner) { SetFocusable(true); }
+
+            // Mouse clicks land on DockPanel (which focuses the handle explicitly).
+            bool HitTest(float x, float y) const override { (void)x; (void)y; return false; }
+
+            void OnFocusIn() override { RequestWindowRedraw(); }
+            void OnFocusOut() override { RequestWindowRedraw(); }
+            void Paint(FrameCollector& fc) const override;
+            bool OnKeyPress(KeyEvent& e) override;
+
+            // Called by DockPanel::OnMousePress so clicking a splitter also focuses its handle.
+            void focusFromMouse() { requestFocus(); }
+
+        private:
+            friend class DockPanel;
+            DockPanel* owner_ = nullptr;
+            int        nodeIdx_ = -1;   // Index into DockPanel::nodes_ (rewritten by every DoLayout)
         };
 
         // Internal part: drop target highlight (overlay, not hit-testable)
@@ -467,6 +521,15 @@ namespace Kit {
         bool resizeZoneAt(float px, float py, unsigned& mask) const;
         void applyResizeDrag(float px, float py);
 
+        // ---- Keyboard accessibility ----------------------------------------
+        // Creates / recycles the focusable splitter handles and syncs their
+        // geometry + node index after layoutNode (call at the end of DoLayout).
+        void syncSplitterHandles();
+        // Arrow / Home / End adjustment for the splitter of node `nodeIdx`.
+        bool handleSplitterKey(int nodeIdx, KeyEvent& e);
+        // Moves keyboard focus onto the handle representing splitter `nodeIdx`.
+        void focusSplitterHandle(int nodeIdx);
+
     private:
         std::vector<DockPane*> panes_;   // Pane frames (add order; borrowed, widgets owned by the container)
         std::vector<Node>      nodes_;   // Dock tree (root_ is the root index, -1 = empty)
@@ -573,6 +636,10 @@ namespace Kit {
         Color4f handleColor_{ 0, 0, 0, 0 };
         Color4f handleActiveColor_{ 0, 0, 0, 0 };
         float   handleRadius_ = 2.0f;
+
+        // Focusable splitter proxies, one per non-leaf node (owned children,
+        // appended after panes so Tab reaches them last and paint runs on top).
+        std::vector<SplitterHandle*> splitterHandles_;
 
         // ---- Callbacks ----
         SelfAction1<Widget*> onPaneCloseRequest_;

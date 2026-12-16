@@ -630,6 +630,7 @@ namespace {
 		return s;
 	}
 
+	constexpr int kShapeBounding = 0;
 	constexpr int kShapeInput = 2;
 	constexpr int kShapeSet = 0;
 	constexpr int kUnSorted = 0;
@@ -802,6 +803,14 @@ namespace Plat {
 		bool m_fullscreen = false;
 		bool m_borderless = false;
 		bool m_borderlessResize = false;
+		bool m_rounded = false;
+		bool m_shadow = false;
+		bool m_clickThrough = false;
+		bool m_shapeBoundApplied = false;   // A rounded ShapeBounding region is installed
+		// ARGB helper window that draws the soft drop shadow outside the window.
+		::Window m_shadowWin = 0;
+		Colormap m_shadowCm = 0;
+		int  m_shadowW = 0, m_shadowH = 0;
 		bool m_dark = false;
 		int  m_xsDark = 0;
 		unsigned int m_backdrop = 0;
@@ -1212,6 +1221,7 @@ namespace Plat {
 		}
 
 		void NativeGone(::Window xid) {
+			DestroyShadow();
 			if (m_active) {
 				m_active = false;
 				NoteWindowForgotten(true);
@@ -1239,13 +1249,253 @@ namespace Plat {
 			CloseDisplayIfUnused();
 		}
 
+		void DestroyShadow() {
+			if (m_dpy) {
+				if (m_shadowWin) { XDestroyWindow(m_dpy, m_shadowWin); m_shadowWin = 0; }
+				if (m_shadowCm) { XFreeColormap(m_dpy, m_shadowCm); m_shadowCm = 0; }
+			} else {
+				m_shadowWin = 0;
+				m_shadowCm = 0;
+			}
+			m_shadowW = m_shadowH = 0;
+		}
+
 		void DestroyNative() {
 			if (!Alive()) return;
+			DestroyShadow();
 			const ::Window xid = m_win;
 			m_win = 0;
 			XS().windows.erase(xid);
 			XDestroyWindow(m_dpy, xid);
 			NativeGone(xid);
+		}
+
+		// ---- Rounded corners (XShape) --------------------------------------
+		// 8 logical px at 96 dpi, scaled by the X screen DPI.
+		int CornerRadius() const {
+			int dpi = 96;
+			if (m_dpy) dpi = ScreenDpi(m_dpy, m_screen);
+			if (dpi <= 0) dpi = 96;
+			return std::max(1, static_cast<int>(std::lround(8.0 * static_cast<double>(dpi) / 96.0)));
+		}
+
+		// Horizontal strips approximating a rounded rectangle (non-overlapping,
+		// so ShapeSet + ShapeUnsorted accepts them directly).
+		static void AppendRoundedStrips(std::vector<XRectangle>& out, int w, int h, int r) {
+			if (w <= 0 || h <= 0) return;
+			r = std::clamp(r, 0, std::min(w, h) / 2);
+			if (r <= 0) {
+				out.push_back(XRectangle{ 0, 0, static_cast<unsigned short>(w),
+					static_cast<unsigned short>(h) });
+				return;
+			}
+			for (int y = 0; y < r; ++y) {
+				const double dy = static_cast<double>(r - y) - 0.5;
+				const double dx = static_cast<double>(r) -
+					std::sqrt(std::max(0.0, static_cast<double>(r) * r - dy * dy));
+				const int inset = static_cast<int>(std::llround(dx));
+				const int iw = std::max(0, w - 2 * inset);
+				if (iw <= 0) continue;
+				out.push_back(XRectangle{ static_cast<short>(inset), static_cast<short>(y),
+					static_cast<unsigned short>(iw), 1 });
+				const int y2 = h - 1 - y;
+				if (y2 != y) {
+					out.push_back(XRectangle{ static_cast<short>(inset), static_cast<short>(y2),
+						static_cast<unsigned short>(iw), 1 });
+				}
+			}
+			const int midH = h - 2 * r;
+			if (midH > 0) {
+				out.push_back(XRectangle{ 0, static_cast<short>(r),
+					static_cast<unsigned short>(w), static_cast<unsigned short>(midH) });
+			}
+		}
+
+		// Applies / clears the rounded bounding + input shape. Maximized, fullscreen
+		// and minimized windows stay plain rectangles; click-through always wins on
+		// the input shape (empty input region).
+		void ApplyWindowShape() {
+			if (!Alive()) return;
+			XShapeShim& sh = Shape();
+			if (!sh.ok) return;
+			XWindowAttributes wa{};
+			if (!XGetWindowAttributes(m_dpy, m_win, &wa)) return;
+
+			const bool round = m_rounded && !m_maximized && !m_fullscreen && !m_minimized &&
+				wa.width > 0 && wa.height > 0;
+			if (round) {
+				std::vector<XRectangle> strips;
+				strips.reserve(64);
+				AppendRoundedStrips(strips, wa.width, wa.height, CornerRadius());
+				sh.CombineRectangles(m_dpy, m_win, kShapeBounding, 0, 0,
+					strips.data(), static_cast<int>(strips.size()), kShapeSet, kUnSorted);
+				m_shapeBoundApplied = true;
+				if (m_clickThrough) {
+					XRectangle none[1] = { {0, 0, 0, 0} };
+					sh.CombineRectangles(m_dpy, m_win, kShapeInput, 0, 0,
+						none, 0, kShapeSet, kUnSorted);
+				} else {
+					sh.CombineRectangles(m_dpy, m_win, kShapeInput, 0, 0,
+						strips.data(), static_cast<int>(strips.size()), kShapeSet, kUnSorted);
+				}
+			} else {
+				// Back to the default rectangular bounding shape (only needed
+				// when a rounded one was installed earlier).
+				if (m_shapeBoundApplied) {
+					sh.CombineMask(m_dpy, m_win, kShapeBounding, 0, 0, 0L, kShapeSet);
+					m_shapeBoundApplied = false;
+				}
+				if (m_clickThrough) {
+					XRectangle none[1] = { {0, 0, 0, 0} };
+					sh.CombineRectangles(m_dpy, m_win, kShapeInput, 0, 0,
+						none, 0, kShapeSet, kUnSorted);
+				} else {
+					sh.CombineMask(m_dpy, m_win, kShapeInput, 0, 0, 0L, kShapeSet);
+				}
+			}
+			XFlush(m_dpy);
+		}
+
+		// ---- Shadow (ARGB helper window below the real window) --------------
+		bool EnsureShadowWindow() {
+			if (m_shadowWin) return true;
+			if (!Alive() || !m_dpy || m_isChild || m_popup) return false;
+			// A translucent frame outside the window needs a compositing manager;
+			// without one an ARGB window renders as a black box.
+			if (!PixelTransparentCapable(m_dpy, m_screen)) return false;
+			Visual* av = ArgbVisual(m_dpy, m_screen);
+			if (!av) return false;
+
+			XSetWindowAttributes swa{};
+			swa.colormap = XCreateColormap(m_dpy, RootWindow(m_dpy, m_screen), av, AllocNone);
+			if (!swa.colormap) return false;
+			swa.background_pixel = 0;
+			swa.border_pixel = 0;
+			swa.override_redirect = True;
+			swa.event_mask = 0;
+			const unsigned long mask =
+				CWColormap | CWBackPixel | CWBorderPixel | CWOverrideRedirect;
+			m_shadowWin = XCreateWindow(m_dpy, RootWindow(m_dpy, m_screen),
+				0, 0, 1, 1, 0, 32, InputOutput, av, mask, &swa);
+			if (!m_shadowWin) {
+				XFreeColormap(m_dpy, swa.colormap);
+				return false;
+			}
+			m_shadowCm = swa.colormap;
+			// Never accepts input: empty input shape.
+			if (XShapeShim& sh = Shape(); sh.ok) {
+				XRectangle none[1] = { {0, 0, 0, 0} };
+				sh.CombineRectangles(m_dpy, m_shadowWin, kShapeInput, 0, 0,
+					none, 0, kShapeSet, kUnSorted);
+			}
+			return true;
+		}
+
+		// Renders a soft black shadow (alpha only) outside the rounded window
+		// silhouette into the helper window's background pixmap; pixels inside the
+		// silhouette stay alpha 0 so the real window shows through, and the window's
+		// own cut corners reveal the desktop rather than the shadow.
+		void PaintShadowSurface(int pad, int winW, int winH) {
+			if (!m_shadowWin || winW <= 0 || winH <= 0) return;
+			const int sw = winW + pad * 2;
+			const int sh2 = winH + pad * 2;
+			XWindowAttributes wa{};
+			if (!XGetWindowAttributes(m_dpy, m_shadowWin, &wa)) return;
+
+			XImage* img = XCreateImage(m_dpy, wa.visual, static_cast<unsigned int>(wa.depth),
+				ZPixmap, 0, nullptr, static_cast<unsigned int>(sw),
+				static_cast<unsigned int>(sh2), 32, 0);
+			if (!img) return;
+			char* data = static_cast<char*>(std::malloc(static_cast<std::size_t>(sw) * sh2 * 4));
+			if (!data) { img->data = nullptr; XDestroyImage(img); return; }
+			img->data = data;
+			img->byte_order = LSBFirst;
+			img->bitmap_bit_order = LSBFirst;
+
+			const double sigma = 9.0;
+			const double strength = 0.42;
+			const double offsetY = 3.0;
+			const double hw = winW * 0.5;
+			const double hh = winH * 0.5;
+			const double cx = pad + hw;
+			const double cy = pad + hh + offsetY;
+			const double rEff = std::min(static_cast<double>(m_rounded ? CornerRadius() : 0),
+				std::min(hw, hh));
+			const double qxBase = hw - rEff;
+			const double qyBase = hh - rEff;
+			std::uint32_t* px = reinterpret_cast<std::uint32_t*>(data);
+			for (int y = 0; y < sh2; ++y) {
+				for (int x = 0; x < sw; ++x) {
+					const double fx = x + 0.5 - cx;
+					const double fy = y + 0.5 - cy;
+					const double qx = std::fabs(fx) - qxBase;
+					const double qy = std::fabs(fy) - qyBase;
+					const double ox = std::max(qx, 0.0);
+					const double oy = std::max(qy, 0.0);
+					const double d = std::sqrt(ox * ox + oy * oy) +
+						std::min(std::max(qx, qy), 0.0) - rEff;
+					std::uint32_t a = 0;
+					if (d > 0.0) {
+						const double t = d / sigma;
+						const double v = strength * std::exp(-0.5 * t * t);
+						if (v > 0.004) a = static_cast<std::uint32_t>(v * 255.0 + 0.5);
+					}
+					px[static_cast<std::size_t>(y) * sw + x] = (a << 24);
+				}
+			}
+
+			// Copy into a 32-bit pixmap and install it as the window background:
+			// the X server then repaints the shadow on expose by itself.
+			Pixmap pm = XCreatePixmap(m_dpy, RootWindow(m_dpy, m_screen),
+				static_cast<unsigned int>(sw), static_cast<unsigned int>(sh2), 32);
+			if (pm) {
+				GC gc = XCreateGC(m_dpy, pm, 0, nullptr);
+				if (gc) {
+					XPutImage(m_dpy, pm, gc, img, 0, 0, 0, 0,
+						static_cast<unsigned int>(sw), static_cast<unsigned int>(sh2));
+					XFreeGC(m_dpy, gc);
+				}
+				XSetWindowBackgroundPixmap(m_dpy, m_shadowWin, pm);
+				XClearWindow(m_dpy, m_shadowWin);
+				XFreePixmap(m_dpy, pm);
+			}
+			XDestroyImage(img);
+		}
+
+		void SyncShadow() {
+			if (!Alive()) { DestroyShadow(); return; }
+			if (!m_shadow || m_isChild || m_popup || m_minimized || !m_mapped) {
+				if (m_shadowWin) { XUnmapWindow(m_dpy, m_shadowWin); XFlush(m_dpy); }
+				return;
+			}
+			if (!EnsureShadowWindow()) return;
+
+			XWindowAttributes wa{};
+			if (!XGetWindowAttributes(m_dpy, m_win, &wa)) return;
+			int ax = 0, ay = 0;
+			::Window child = 0;
+			if (!XTranslateCoordinates(m_dpy, m_win, RootWindow(m_dpy, m_screen),
+				0, 0, &ax, &ay, &child)) return;
+
+			constexpr int pad = 24;
+			const int winW = std::max(1, wa.width);
+			const int winH = std::max(1, wa.height);
+			const int sw = winW + pad * 2;
+			const int sh2 = winH + pad * 2;
+			XMoveResizeWindow(m_dpy, m_shadowWin, ax - pad, ay - pad,
+				static_cast<unsigned int>(sw), static_cast<unsigned int>(sh2));
+			if (sw != m_shadowW || sh2 != m_shadowH) {
+				m_shadowW = sw;
+				m_shadowH = sh2;
+				PaintShadowSurface(pad, winW, winH);
+			}
+			XMapWindow(m_dpy, m_shadowWin);
+			// Keep the helper directly beneath the real window in stacking order.
+			XWindowChanges wc{};
+			wc.sibling = m_win;
+			wc.stack_mode = Below;
+			XConfigureWindow(m_dpy, m_shadowWin, CWSibling | CWStackMode, &wc);
+			XFlush(m_dpy);
 		}
 
 		void HandleEvent(XEvent& ev);
@@ -1327,9 +1577,13 @@ namespace Plat {
 			if (ev.xconfigure.window != m_win) break;
 			const int nw = ev.xconfigure.width;
 			const int nh = ev.xconfigure.height;
-			if (nw == m_w && nh == m_h) break;
-			m_w = nw; m_h = nh;
-			Emit(EventKind::Resize);
+			if (nw != m_w || nh != m_h) {
+				m_w = nw; m_h = nh;
+				ApplyWindowShape();
+				Emit(EventKind::Resize);
+			}
+			// Also fires on moves: keep the shadow helper aligned with the window.
+			if (m_mapped) SyncShadow();
 			break;
 		}
 
@@ -1470,11 +1724,26 @@ namespace Plat {
 			break;
 
 		case MapNotify:
-			if (ev.xmap.window == m_win) { m_mapped = true; m_minimized = false; }
+			if (ev.xmap.window == m_win) {
+				m_mapped = true; m_minimized = false;
+				SyncShadow();
+			}
+			if (ev.xmap.window == m_shadowWin && m_shadowWin) {
+				// Keep the helper under the real window even if a raise raced the map.
+				XWindowChanges wc{};
+				wc.sibling = m_win;
+				wc.stack_mode = Below;
+				XConfigureWindow(m_dpy, m_shadowWin, CWSibling | CWStackMode, &wc);
+				XFlush(m_dpy);
+			}
 			break;
 
 		case UnmapNotify:
-			if (ev.xunmap.window == m_win) { m_mapped = false; RefreshMinimized(); }
+			if (ev.xunmap.window == m_win) {
+				m_mapped = false;
+				RefreshMinimized();
+				if (m_shadowWin) { XUnmapWindow(m_dpy, m_shadowWin); XFlush(m_dpy); }
+			}
 			break;
 
 		case PropertyNotify:
@@ -1484,6 +1753,9 @@ namespace Plat {
 				RefreshMaximized();
 				RefreshMinimized();
 				if (wasMax != m_maximized) {
+					// Maximized windows go back to a plain rectangle; restored ones re-round.
+					ApplyWindowShape();
+					if (m_mapped) SyncShadow();
 					Event ev;
 					ev.kind = EventKind::StateChanged;
 					ev.stateMaximized = m_maximized;
@@ -3167,18 +3439,34 @@ namespace Plat {
 
 	void X11Window::SetClickThrough(bool on) {
 		if (!m_impl->Alive()) return;
-		XShapeShim& sh = Shape();
-		if (!sh.ok) return;
+		if (m_impl->m_clickThrough == on) return;
+		m_impl->m_clickThrough = on;
+		// Input shape may also carry the rounded-corner mask; ApplyWindowShape
+		// resolves both rules in one place (click-through wins).
+		m_impl->ApplyWindowShape();
+	}
 
-		Display* dpy = m_impl->m_dpy;
-		if (on) {
-			XRectangle none[1] = { {0, 0, 0, 0} };
-			sh.CombineRectangles(dpy, m_impl->m_win, kShapeInput, 0, 0,
-				none, 0, kShapeSet, kUnSorted);
-		} else {
-			sh.CombineMask(dpy, m_impl->m_win, kShapeInput, 0, 0, 0L, kShapeSet);
-		}
-		XFlush(dpy);
+	void X11Window::SetRoundedCorners(bool on) {
+		if (!m_impl->Alive()) return;
+		if (m_impl->m_rounded == on) return;
+		m_impl->m_rounded = on;
+		m_impl->ApplyWindowShape();
+		if (m_impl->m_mapped) m_impl->SyncShadow();
+	}
+
+	bool X11Window::IsRoundedCorners() const {
+		return m_impl && m_impl->m_rounded;
+	}
+
+	void X11Window::SetShadow(bool on) {
+		if (!m_impl || !m_impl->Alive()) return;
+		if (m_impl->m_shadow == on) return;
+		m_impl->m_shadow = on;
+		m_impl->SyncShadow();
+	}
+
+	bool X11Window::IsShadow() const {
+		return m_impl && m_impl->m_shadow;
 	}
 
 	void X11Window::SetAcceptFileDrop(bool on) {
