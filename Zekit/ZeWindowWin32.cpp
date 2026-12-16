@@ -556,6 +556,13 @@ namespace Plat {
 		IWindowHost& host = *self->m_host;
 
 		switch (msg) {
+		case WM_NCCALCSIZE:
+			// Borderless windows have no non-client frame even when WS_THICKFRAME is
+			// enabled for resizing (see SetBorderlessResizable): client == window rect.
+			if (wParam && self->m_borderless)
+				return 0;
+			break;
+
 		case WM_NCHITTEST: {
 			if (self->m_clickThrough) return HTTRANSPARENT;
 
@@ -570,30 +577,32 @@ namespace Plat {
 				}
 			}
 
-			if (!(self->m_borderless && self->m_borderlessResize)
-				|| IsZoomed(hwnd) || self->m_fullscreen)
-				break;
-			const POINT pt{ static_cast<short>(LOWORD(lParam)),
-			                static_cast<short>(HIWORD(lParam)) };
-			RECT rc{};
-			if (!GetWindowRect(hwnd, &rc)) break;
-			const int x = pt.x - rc.left;
-			const int y = pt.y - rc.top;
-			const int w = rc.right - rc.left;
-			const int h = rc.bottom - rc.top;
-			constexpr int EDGE = 8;
-			const bool left   = x < EDGE;
-			const bool right  = x >= w - EDGE;
-			const bool top    = y < EDGE;
-			const bool bottom = y >= h - EDGE;
-			if (left && top)     return HTTOPLEFT;
-			if (right && top)    return HTTOPRIGHT;
-			if (left && bottom)  return HTBOTTOMLEFT;
-			if (right && bottom) return HTBOTTOMRIGHT;
-			if (left)   return HTLEFT;
-			if (right)  return HTRIGHT;
-			if (top)    return HTTOP;
-			if (bottom) return HTBOTTOM;
+			if (self->m_borderless && self->m_borderlessResize) {
+				if (IsZoomed(hwnd) || self->m_fullscreen)
+					return HTCLIENT;
+				const POINT pt{ static_cast<short>(LOWORD(lParam)),
+				                static_cast<short>(HIWORD(lParam)) };
+				RECT rc{};
+				if (!GetWindowRect(hwnd, &rc)) return HTCLIENT;
+				const int x = pt.x - rc.left;
+				const int y = pt.y - rc.top;
+				const int w = rc.right - rc.left;
+				const int h = rc.bottom - rc.top;
+				constexpr int EDGE = 8;
+				const bool left   = x < EDGE;
+				const bool right  = x >= w - EDGE;
+				const bool top    = y < EDGE;
+				const bool bottom = y >= h - EDGE;
+				if (left && top)     return HTTOPLEFT;
+				if (right && top)    return HTTOPRIGHT;
+				if (left && bottom)  return HTBOTTOMLEFT;
+				if (right && bottom) return HTBOTTOMRIGHT;
+				if (left)   return HTLEFT;
+				if (right)  return HTRIGHT;
+				if (top)    return HTTOP;
+				if (bottom) return HTBOTTOM;
+				return HTCLIENT;
+			}
 			break;
 		}
 		case WM_GETMINMAXINFO: {
@@ -608,24 +617,30 @@ namespace Plat {
 			host.QuerySizeLimits(minW, minH, maxW, maxH);
 			(void)maxW; (void)maxH;
 
+			// Borderless / fullscreen windows have no non-client frame (WM_NCCALCSIZE
+			// returns 0), so their outer and client rects are identical. Adding the
+			// system resize-frame metrics would push a maximized borderless window past
+			// the work area on both sides and clip edge controls off-screen.
+			const bool noFrame = self->m_borderless || self->m_fullscreen;
+			const int bx = noFrame ? 0
+				: GetSystemMetrics(SM_CXSIZEFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
+			const int by = noFrame ? 0
+				: GetSystemMetrics(SM_CYSIZEFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
+
 			if (minW > 0) {
 				RECT rc{ 0, 0, minW, 0 };
-				AdjustWindowRectEx(&rc, style, FALSE, ex);
+				if (!noFrame) AdjustWindowRectEx(&rc, style, FALSE, ex);
 				mmi->ptMinTrackSize.x = std::max(mmi->ptMinTrackSize.x, rc.right - rc.left);
 			}
 			if (minH > 0) {
 				RECT rc{ 0, 0, 0, minH };
-				AdjustWindowRectEx(&rc, style, FALSE, ex);
+				if (!noFrame) AdjustWindowRectEx(&rc, style, FALSE, ex);
 				mmi->ptMinTrackSize.y = std::max(mmi->ptMinTrackSize.y, rc.bottom - rc.top);
 			}
 
 			const HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
 			MONITORINFO mi{ sizeof(mi) };
 			if (GetMonitorInfoW(mon, &mi)) {
-				const int bx = GetSystemMetrics(SM_CXSIZEFRAME)
-					+ GetSystemMetrics(SM_CXPADDEDBORDER);
-				const int by = GetSystemMetrics(SM_CYSIZEFRAME)
-					+ GetSystemMetrics(SM_CXPADDEDBORDER);
 				mmi->ptMaxSize.x = (mi.rcWork.right - mi.rcWork.left) + 2 * bx;
 				mmi->ptMaxSize.y = (mi.rcWork.bottom - mi.rcWork.top) + 2 * by;
 				mmi->ptMaxPosition.x = mi.rcWork.left - bx;
@@ -669,10 +684,13 @@ namespace Plat {
 
 			const DWORD style = static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_STYLE));
 			const DWORD ex = static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
-			RECT box{ 0, 0, 0, 0 };
-			AdjustWindowRectEx(&box, style, FALSE, ex);
-			const int frameW = box.right - box.left;
-			const int frameH = box.bottom - box.top;
+			int frameW = 0, frameH = 0;
+			if (!(self->m_borderless || self->m_fullscreen)) {
+				RECT box{ 0, 0, 0, 0 };
+				AdjustWindowRectEx(&box, style, FALSE, ex);
+				frameW = box.right - box.left;
+				frameH = box.bottom - box.top;
+			}
 
 			const int maxOuterW = (maxW > 0) ? maxW + frameW : (1 << 30);
 			const int maxOuterH = (maxH > 0) ? maxH + frameH : (1 << 30);
@@ -749,6 +767,20 @@ namespace Plat {
 			return 0;
 
 		case WM_SETCURSOR:
+			if (self->m_borderless && self->m_borderlessResize) {
+				LPCWSTR id = nullptr;
+				switch (LOWORD(lParam)) {
+				case HTLEFT: case HTRIGHT: id = IDC_SIZEWE; break;
+				case HTTOP: case HTBOTTOM: id = IDC_SIZENS; break;
+				case HTTOPLEFT: case HTBOTTOMRIGHT: id = IDC_SIZENWSE; break;
+				case HTTOPRIGHT: case HTBOTTOMLEFT: id = IDC_SIZENESW; break;
+				default: break;
+				}
+				if (id) {
+					::SetCursor(::LoadCursorW(nullptr, id));
+					return TRUE;
+				}
+			}
 			if (LOWORD(lParam) == HTCLIENT && self->m_cursor) {
 				::SetCursor(self->m_cursor);
 				return TRUE;
@@ -1208,13 +1240,16 @@ namespace Plat {
 		if (!m_impl->m_hwnd) return;
 		w = std::max(w, 1);
 		h = std::max(h, 1);
-		RECT rc{ 0, 0, w, h };
-		AdjustWindowRectEx(&rc,
-			static_cast<DWORD>(GetWindowLongPtrW(m_impl->m_hwnd, GWL_STYLE)),
-			FALSE,
-			static_cast<DWORD>(GetWindowLongPtrW(m_impl->m_hwnd, GWL_EXSTYLE)));
-		const int frameW = rc.right - rc.left;
-		const int frameH = rc.bottom - rc.top;
+		int frameW = w, frameH = h;
+		if (!(m_impl->m_borderless || m_impl->m_fullscreen)) {
+			RECT rc{ 0, 0, w, h };
+			AdjustWindowRectEx(&rc,
+				static_cast<DWORD>(GetWindowLongPtrW(m_impl->m_hwnd, GWL_STYLE)),
+				FALSE,
+				static_cast<DWORD>(GetWindowLongPtrW(m_impl->m_hwnd, GWL_EXSTYLE)));
+			frameW = rc.right - rc.left;
+			frameH = rc.bottom - rc.top;
+		}
 
 		const bool noPosition = m_impl->m_isChild || m_impl->m_isOwned
 			|| !m_impl->m_centerOnResize
@@ -1265,7 +1300,7 @@ namespace Plat {
 
 	void Win32Window::GetFrameInsets(int& left, int& top, int& right, int& bottom) const {
 		left = top = right = bottom = 0;
-		if (!m_impl->m_hwnd) return;
+		if (!m_impl->m_hwnd || m_impl->m_borderless || m_impl->m_fullscreen) return;
 		RECT rc{ 0, 0, 0, 0 };
 		if (!AdjustWindowRectEx(&rc,
 			static_cast<DWORD>(GetWindowLongPtrW(m_impl->m_hwnd, GWL_STYLE)),
@@ -1652,9 +1687,13 @@ namespace Plat {
 				static_cast<DWORD>(GetWindowLongPtrW(m_impl->m_hwnd, GWL_STYLE));
 			m_impl->m_borderlessSavedExStyle =
 				static_cast<DWORD>(GetWindowLongPtrW(m_impl->m_hwnd, GWL_EXSTYLE));
+			DWORD borderlessStyle =
+				(m_impl->m_borderlessSavedStyle & ~WS_OVERLAPPEDWINDOW) | WS_POPUP;
+			// WS_THICKFRAME lets DefWindowProc run the system resize loop for the edge
+			// hit-test codes returned by WM_NCHITTEST; WM_NCCALCSIZE keeps it invisible.
+			if (m_impl->m_borderlessResize) borderlessStyle |= WS_THICKFRAME;
 			SetWindowLongPtrW(m_impl->m_hwnd, GWL_STYLE,
-				static_cast<LONG_PTR>((m_impl->m_borderlessSavedStyle & ~WS_OVERLAPPEDWINDOW)
-					| WS_POPUP));
+				static_cast<LONG_PTR>(borderlessStyle));
 			const DWORD addAppWindow = m_impl->m_popup ? 0u : WS_EX_APPWINDOW;
 			SetWindowLongPtrW(m_impl->m_hwnd, GWL_EXSTYLE,
 				static_cast<LONG_PTR>(m_impl->m_borderlessSavedExStyle | addAppWindow));
@@ -1672,7 +1711,18 @@ namespace Plat {
 
 	void Win32Window::SetBorderlessResizable(bool on) {
 		if (!m_impl->m_hwnd) return;
+		if (m_impl->m_borderlessResize == on) return;
 		m_impl->m_borderlessResize = on;
+		if (!m_impl->m_borderless) return;
+		// DefWindowProc only turns WM_NCHITTEST sizing codes (HTLEFT/HTTOP/...)
+		// into the system resize loop when WS_THICKFRAME is set. WM_NCCALCSIZE
+		// returns 0 for borderless windows, so the frame stays invisible.
+		const DWORD style = static_cast<DWORD>(GetWindowLongPtrW(m_impl->m_hwnd, GWL_STYLE));
+		const DWORD want = on ? (style | WS_THICKFRAME) : (style & ~WS_THICKFRAME);
+		if (want == style) return;
+		SetWindowLongPtrW(m_impl->m_hwnd, GWL_STYLE, static_cast<LONG_PTR>(want));
+		SetWindowPos(m_impl->m_hwnd, nullptr, 0, 0, 0, 0,
+			SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 	}
 
 	bool Win32Window::IsBorderlessResizable() const {
@@ -2059,6 +2109,8 @@ namespace Plat {
 		case Kit::Cursor::Grabbing:   id = IDC_SIZEALL; break;
 		case Kit::Cursor::SizeWE:     id = IDC_SIZEWE;  break;
 		case Kit::Cursor::SizeNS:     id = IDC_SIZENS;  break;
+		case Kit::Cursor::SizeNWSE:   id = IDC_SIZENWSE; break;
+		case Kit::Cursor::SizeNESW:   id = IDC_SIZENESW; break;
 		}
 		HCURSOR hc = ::LoadCursorW(nullptr, id);
 		if (m_impl) m_impl->m_cursor = hc;

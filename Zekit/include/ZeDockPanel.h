@@ -1,6 +1,8 @@
 // ZeDockPanel.h: a draggable dock panel grid container.
 // Lays out titled panes on a grid with draggable splitters;
-// dragging a title bar onto another pane's left/right/top/bottom/center splits the grid or swaps panes in place.
+// dragging a title bar onto another pane's left/right/top/bottom splits the cell,
+// while dropping on the center swaps the two panes in the main dock (merges into
+// a tab group only when a floating window is involved).
 // AddPane moves the content widget into the tree and returns a stable reference to the placed copy.
 
 #pragma once
@@ -8,7 +10,9 @@
 #include "ZeSelfAction.h"
 #include "ZeTheme.h"     // DockPanelStyle / TextStyle (the container needs its theme section)
 
+#include <array>
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -16,9 +20,12 @@
 
 namespace Kit {
 
+    class TitleBar;      // Pane title bar widget (ZeTitleBar.h); pointer member only in this header
+    class FrameCollector; // Paint collector; reference parameter only in this header
+
     // Dock side (shared by drag drop targets and code-driven docking)
     enum class DockSide {
-        Center,   // Center: the root cell when the tree is empty, otherwise swap with the target
+        Center,   // Center: the root cell when the tree is empty; otherwise swap in the main dock, merge as a tab when a floating window is involved
         Left,     // Left half of the target
         Right,    // Right half of the target
         Top,      // Top half of the target
@@ -93,7 +100,9 @@ namespace Kit {
         // Returns false if the content does not belong to this container or the tree only holds it.
         bool Dock(Widget& content, DockSide side);
 
-        // Docks content beside target; Center swaps the two panes, other sides split the target's cell.
+        // Docks content beside target; in a main (non-floating) container Center swaps
+        // the two panes, while a floating container merges into a tab group; other sides
+        // split the target's cell.
         // Returns false if content is not in this container, content == target, or target is invisible.
         bool Dock(Widget& content, Widget& target, DockSide side);
 
@@ -154,7 +163,7 @@ namespace Kit {
         void SetFloatEnabled(bool on) { floatEnabled_ = on;  RequestWindowRedraw();}
         bool isFloatEnabled() const { return floatEnabled_; }
         // Whether a pane is currently floating (host-side query)
-        bool hasFloatingPane() const { return floatDock_ != nullptr; }
+        bool hasFloatingPane() const;
 
         // Interaction state (read by both painting and diagnostics).
         // Whether a pane is being dragged right now.
@@ -165,6 +174,37 @@ namespace Kit {
         Widget* dragTargetPane() const { return dropTargetContent_; }
         // Drop target rect (client coordinates; returns false when no target)
         bool dropRect(float& x, float& y, float& w, float& h) const;
+
+        // ---- Drop indicator customization ----
+        // One of the five drop zones of the target cell (rect in dock client coordinates).
+        struct DropIndicatorZone {
+            DockSide side = DockSide::Center;
+            bool     visible = false;
+            float    x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;
+        };
+        // Context handed to the custom draw callback: target cell, active side, and the
+        // five zone rects (index 0..4 = Center, Left, Right, Top, Bottom; use `side` to identify).
+        struct DropIndicatorInfo {
+            float cellX = 0.0f, cellY = 0.0f, cellW = 0.0f, cellH = 0.0f;
+            DockSide activeSide = DockSide::Center;
+            std::array<DropIndicatorZone, 5> zones{};
+        };
+        // Custom drop-indicator painter: return true to skip the default painting, false to fall back.
+        // `self` is this DockPanel; the callback runs in the overlay paint pass (paintsOnTop).
+        using DrawDropIndicator =
+            std::function<bool(Widget& self, FrameCollector& fc, const DropIndicatorInfo& info)>;
+
+        // Per-instance indicator appearance (does not touch the global theme).
+        // Like SetPaneRadius, explicitly set values survive theme injection.
+        void SetDropIndicatorColor(const Color4f& color);
+        const Color4f& dropIndicatorColor() const { return dropColor_; }
+        void SetDropIndicatorBorderWidth(float width);
+        float dropIndicatorBorderWidth() const { return dropBorderWidth_; }
+        // Corner radius of the indicator zones; negative restores the automatic radius.
+        void SetDropIndicatorRadius(float radius);
+        float dropIndicatorRadius() const { return dropRadius_; }
+        // Installs a custom drop-indicator painter (empty = default).
+        void SetOnDrawDropIndicator(DrawDropIndicator cb);
 
         // Callbacks
         // Called when a pane's close button is clicked (payload = content widget); the callback decides whether to collapse.
@@ -182,7 +222,7 @@ namespace Kit {
         // Lays out every cell recursively and computes splitter rects; shared by painting and hit testing.
         void DoLayout() override;
 
-        // Container skeleton + all splitters + the drop target highlight
+        // Container skeleton + splitters + multi-pane tab strips (drop indicator is the overlay child)
         void Paint(FrameCollector& fc) const override;
 
         // Injects from the theme's dockPanel section (forwarded to every pane)
@@ -192,6 +232,7 @@ namespace Kit {
         bool OnMousePress(MouseEvent& e) override;
         bool OnMouseMove(MouseEvent& e) override;
         bool OnMouseRelease(MouseEvent& e) override;
+        bool OnMouseWheel(MouseEvent& e) override;
         void OnMouseLeave() override;
 
         // Double arrow over a splitter (or while dragging one) -- matches Splitter
@@ -214,7 +255,7 @@ namespace Kit {
             // Call only from the UI thread; one dynamic cast per mouse event.
             DockPanel* ownerPane() const;
 
-            void SetTitle(std::string title) { title_ = std::move(title);  RequestWindowRedraw();}
+            void SetTitle(std::string title);
             const std::string& title() const { return title_; }
 
             // Content widget (filled back in by the container after AddPane)
@@ -227,53 +268,28 @@ namespace Kit {
                 c.SetFlexGrow(1.0f);
             }
 
-            // Injects from the theme section (background / border / title bar / text / close colors)
+            // Injects from the theme section (background / border / card radius / title bar height)
             void setStyle(const DockPanelStyle& s, float titleBarHeight);
-            // Whether the title bar is currently pressed (drag highlight)
-            void setTitleActive(bool on);
+            // Shows / hides the embedded Kit::TitleBar (hidden while the pane shares a cell as a tab)
+            void setTitleBarVisible(bool on);
 
             void Paint(FrameCollector& fc) const override;
             void ApplyTheme(const Theme& t) override;
 
-            bool OnMousePress(MouseEvent& e) override;
-            bool OnMouseMove(MouseEvent& e) override;
-            bool OnMouseRelease(MouseEvent& e) override;
-            void OnMouseLeave() override;
-
         private:
-            // A rect (the few shapes shared by painting and hit testing)
-            struct Rect { float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f; };
-            // Title bar rect (the top edge of this pane; height = theme titleBarHeight)
-            Rect titleBarRect() const;
-            // Close button square (right side of the title bar; empty rect when too small to fit)
-            Rect closeRect() const;
-            // Whether (px, py) is on the title bar's draggable area (outside the close button)
-            bool hitTitleBar(float px, float py) const;
-            // Whether (px, py) is on the close button
-            bool hitClose(float px, float py) const;
-
             std::string title_;
             Widget*    content_ = nullptr;   // Borrowed (content owned by this pane)
-
-            bool hoverClose_ = false;        // Close button hover state
-            bool pressedClose_ = false;      // Close button pressed (counts only if released on it)
-            bool titleActive_ = false;       // Title bar held / being dragged
+            TitleBar*  titleBar_ = nullptr;  // Owned child: Kit::TitleBar used as the pane title bar
+            bool       hidden_ = false;      // Logical HidePane state (independent of tab-active visibility)
 
             // ---- Theme injection ----
             Color4f   background_{ 0, 0, 0, 0 };
             Color4f   borderColor_{ 0, 0, 0, 0 };
             float     borderWidth_ = 0.0f;
-            float     radius_ = 0.0f;              // Card corner radius (title bar takes the top two)
-            Color4f   titleBarColor_{ 0, 0, 0, 0 };
-            float     titleDividerAlpha_ = 0.5f;   // Alpha multiplier of the title bar divider line
-            Color4f   accentColor_{ 0, 0, 0, 0 };   // Accent while the title bar is held (= theme handleActiveColor)
-            TextStyle titleStyle_;
-            Color4f   closeColor_{ 0, 0, 0, 0 };
-            Color4f   closeHoverColor_{ 0, 0, 0, 0 };
+            float     radius_ = 0.0f;              // Card corner radius
             float     titleBarHeight_ = 26.0f;
             // Bottom padding of the content area (= card radius, exposing the bottom corner arcs)
             float     padBottom_ = 0.0f;
-            float     closeSize_ = 14.0f;
         };
 
         // Internal part: drop target highlight (overlay, not hit-testable)
@@ -293,12 +309,15 @@ namespace Kit {
             float   dropBorderWidth_ = 2.0f;
         };
 
-        // Dock tree: each node is either a cell (leaf = one pane) or a split.
+        // Dock tree: each node is either a cell (leaf = one or more tabbed panes) or a split.
         struct Node {
             bool  leaf = true;
 
             // ---- Leaf ----
-            DockPane* pane = nullptr;      // Pane in this cell (borrowed; widget owned by the container)
+            // Panes sharing this cell as tabs (borrowed; widgets owned by the container).
+            // active is the index of the displayed pane; user-hidden panes stay in the list with hidden_ set.
+            std::vector<DockPane*> panes;
+            int   active = 0;
 
             // ---- Split ----
             bool  horizontal = true;       // true = left/right split (first on the left); false = top/bottom (first on top)
@@ -312,6 +331,9 @@ namespace Kit {
             bool  pendingIsFirst = false;  // Does pendingPx refer to the first (Left/Top) side
             bool  pending = false;
 
+            // Horizontal scroll offset of a leaf's tab strip (0 = leftmost); used when tabs exceed the cell width.
+            float tabScroll = 0.0f;
+
             // Splitter rect computed this frame (written by DoLayout, read by Paint / hit testing)
             float hx = 0.0f, hy = 0.0f, hw = 0.0f, hh = 0.0f;
             // This cell's rect computed this frame (leaf; read by drop-target tests)
@@ -322,14 +344,48 @@ namespace Kit {
 
         // ---- Tree operations (all in the .cpp) ----
         int  newLeaf(DockPane* pane);
+        int  newLeafWith(const std::vector<DockPane*>& panes, int active);
         int  newSplit(bool horizontal, int first, int second, float ratio);
         void attachPane(DockPane* pane, DockSide side);
         void compact();                       // Rebuilds the node table by DFS from the root, dropping unreachable/empty nodes
         int  findLeaf(const DockPane* pane) const;
+        bool leafHasPane(const Node& n, const DockPane* pane) const;
+        int  paneIndexInLeaf(const Node& n, const DockPane* pane) const;
+        DockPane* activePaneOf(const Node& n) const;   // Active pane if visible, else first visible pane
+        int  visiblePaneCount(const Node& n) const;    // Panes not hidden via HidePane
+        bool removePaneFromNodes(DockPane* pane);      // Erases a pane from its leaf's tab list (no compact/sync)
+        void setActiveTab(int leafIdx, DockPane* pane);
+        void syncLeaf(int idx);                        // Widget visibility + title bar visibility for one leaf
+        void syncAllLeaves();
         bool subtreeVisible(int idx) const;
         void layoutNode(int idx, float x, float y, float w, float h);
         float hintNode(int idx, bool alongWidth) const;
         void notifyDockChanged();
+
+        // ---- Tab strip (multi-pane cells) ----
+        struct TabSlot {
+            DockPane* pane = nullptr;
+            float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;
+            float closeX = 0.0f, closeW = 0.0f;
+            bool active = false;
+        };
+        // Tab strip overflow metrics: when tabs exceed the cell width the strip keeps each
+        // tab at its natural width and scrolls horizontally (arrows + wheel) instead of
+        // shrinking tabs until they cannot be clicked.
+        struct TabMetrics {
+            bool  overflow = false;
+            bool  arrows = false;
+            float viewX = 0.0f, viewW = 0.0f;
+            float contentW = 0.0f;
+            float arrowW = 0.0f;
+        };
+        float tabStripHeight() const;
+        TabMetrics tabMetrics(const Node& n) const;
+        void buildTabSlots(const Node& n, std::vector<TabSlot>& out) const;
+        bool tabAt(float px, float py, DockPane*& pane, bool& onClose) const;
+        bool tabScrollArrowAt(float px, float py, int& leafIdx, bool& left) const;
+        void clampTabScroll(Node& n) const;
+        void scrollTabs(int leafIdx, float delta);
 
         DockPane* paneOf(const Widget* content) const;
 
@@ -342,7 +398,9 @@ namespace Kit {
 
         // Re-attaches a subtree: docks `dragged` to a side of `target` (shared by dragging and Dock).
         // Both must already be in the tree and distinct.
-        bool restructure(DockPane* dragged, DockPane* target, DockSide side);
+        // allowMerge: Center merges into the target cell as a tab only when true
+        // (floating window involved); otherwise Center swaps the two panes (original main-dock semantics).
+        bool restructure(DockPane* dragged, DockPane* target, DockSide side, bool allowMerge);
 
         // ---- Pane dragging (forwarded by DockPane) ----
         // Title bar pressed: start a candidate drag (not moving yet)
@@ -353,30 +411,58 @@ namespace Kit {
         void finishPaneDrag();
         // Current drop target (client coordinates): computes side + preview rect
         bool computeDropTarget(float px, float py, int& nodeIdx, DockSide& side) const;
+        // Destination footprint of one dock side (half cell for splits, full cell for center)
         void dropRectOf(int nodeIdx, DockSide side, float& x, float& y, float& w, float& h) const;
+        // Indicator tile (the square / arrow zone drawn for each of the five drop sides)
+        bool dropZoneRectOf(int nodeIdx, DockSide side, float& x, float& y, float& w, float& h) const;
         // Close button clicked (forwarded by DockPane)
         void requestPaneClose(DockPane& pane);
 
         // ---- Floating (tear-off) ----
-        // Returns true if the pointer is outside the host window, allowing the given margin.
-        bool outsideHostWindow(float px, float py, float margin) const;
+        // Returns true if the pointer (client coordinates) is outside this dock's rect, allowing the given margin.
+        bool outsideDockArea(float px, float py, float margin) const;
         // Tear-off: moves the content into a new borderless floating window; the pane frame stays until release.
         void tryTearOut(float px, float py);
         // Removes a pane frame from the tree and the ledger; does NOT destroy the widget, the tear-off path needs it.
         void detachPaneFrame(DockPane* pane);
-        // Host-side adoption: re-docks content moved back from the float window using the drop semantics.
+        // Adoption: docks content moved from a float window using the drop semantics at client (px, py).
+        // allowMerge: Center merges into the target cell as a tab (source belongs to a floating window).
         bool adoptTornPane(const std::string& title, std::unique_ptr<Widget> content,
-                           float px, float py);
-        // Drop preview for external drags (float title dragged back into the host).
+                           float px, float py, bool allowMerge);
+        // Drop preview for external drags (float title dragged over this dock).
         // Call previewExternalDrop during the drag, then clearExternalPreview when it ends.
         void previewExternalDrop(float px, float py);
         void clearExternalPreview();
+        // Finds which dock (the host or a peer floating window) owns the screen point and its drop target.
+        // Client coordinates returned are relative to that dock's window.
+        bool findDropTargetAtScreen(float screenX, float screenY, DockPanel*& targetDock,
+            float& clientX, float& clientY, int& nodeIdx, DockSide& side) const;
+        // Updates the external drop preview on the dock currently under the screen point (clears the previous one).
+        void updateExternalPreviewAtScreen(float screenX, float screenY);
+        // Clears this float's external preview target (if any).
+        void clearExternalPreviewTarget();
+        // Follows hostDock_ to the root (main-window) dock; a non-float dock returns itself.
+        DockPanel* rootHostDock() const;
+        // Registry of live floating root docks (multi-float window support).
+        static void registerFloat(DockPanel* dock);
+        static void unregisterFloat(DockPanel* dock);
         // Follows the pointer after tear-off (host client coordinates)
         void floatFollowTo(float px, float py);
-        // Float side: title drag moves the window and sends a preview to the host.
+        // Float side: title drag moves the window and previews the dock under the pointer (host or peer float).
         void floatTitleDragMove(float px, float py);
-        // Float side: title drag finish (pointer inside the host = re-dock, else stay floating)
+        // Float side: title drag finish (drop on host/peer dock = merge/split there, else stay floating)
         void finishFloatDrag();
+        // Float window-level title bar press: moves the whole window (panes drag normally).
+        void beginFloatWindowDrag(float px, float py);
+        // Closes this float window through every channel (STAB-safe: clears links/registry first).
+        void requestFloatWindowClose();
+        // Native window closed hook: unregisters this float and clears dangling cross-references.
+        void onFloatWindowClosed();
+        // Updates the window-level title bar text to the active pane's title.
+        void updateFloatTitle();
+        // Adopts the complete dock layout (all panes + splits + tab groups) of a floating
+        // window into this dock at the external drop point (px, py). Preserves src's layout.
+        bool adoptFloatDock(DockPanel& src, float px, float py);
         // Float edge hit test (resize hot zone; bit0=L 1=R 2=B)
         bool resizeZoneAt(float px, float py, unsigned& mask) const;
         void applyResizeDrag(float px, float py);
@@ -411,6 +497,14 @@ namespace Kit {
         bool  paneBorderSet_ = false;
         bool  handleThicknessSet_ = false;
         bool  handleVisibleSet_ = false;
+        bool  dropColorSet_ = false;
+        bool  dropBorderWidthSet_ = false;
+        bool  dropRadiusSet_ = false;
+
+        // Drop indicator appearance (effective values, theme-injected unless explicitly set).
+        Color4f dropColor_{ 0, 0, 0, 0 };
+        float   dropBorderWidth_ = 2.0f;
+        float   dropRadius_ = -1.0f;      // < 0 = automatic (24% of the zone short side)
 
         // ---- Splitter drag state ----
         bool  splitDragging_ = false;
@@ -425,15 +519,28 @@ namespace Kit {
         float      dragStartX_ = 0.0f, dragStartY_ = 0.0f;
         DockSide   dropSide_ = DockSide::Center;
         int        dropNode_ = -1;
+        DockPane*  dropTargetPane_ = nullptr;      // Target cell's active pane (nullptr if none)
         Widget*    dropTargetContent_ = nullptr;   // Content of the target pane (nullptr if none)
+
+        // ---- Tab strip state ----
+        DockPane*  hoverTabPane_ = nullptr;        // Tab under the pointer (-1 = none)
+        bool       hoverTabClose_ = false;         // Pointer over the active tab's close button
+        DockPane*  tabClosePress_ = nullptr;       // Tab close button pressed (fires on release)
+        bool       tabDragCapture_ = false;        // Pane drag started by a tab-strip press (release reaches DockPanel)
 
         // ---- Floating (tear-off) state ----
         bool  floatEnabled_ = true;    // Allow tearing out of the host window
         bool  floatRoot_ = false;      // This container is the float window's root (title = move/re-dock, edges = resize)
         Window* floatWin_ = nullptr;   // floatRoot_: the float window (borrowed; lifetime managed by the host's table)
-        DockPanel* hostDock_ = nullptr;   // floatRoot_: the host dock this float was torn from (borrowed)
+        TitleBar* floatTitle_ = nullptr; // floatRoot_: window-level title bar (borrowed from the float frame)
+        std::string floatTitleText_;   // Last text pushed to the window-level title bar
+        DockPanel* hostDock_ = nullptr;   // floatRoot_: the root host dock this float belongs to (borrowed)
+        DockPanel* tearSource_ = nullptr; // floatRoot_: dock whose tear-off created this temporary float (borrowed)
         DockPanel* floatDock_ = nullptr;  // Host side: the root dock inside the float window (borrowed)
-        DockPane*  tornPane_ = nullptr;   // Host side: the emptied old pane frame (destroyed on release)
+        DockPane*  tornPane_ = nullptr;   // Host side: the emptied old pane frame (retired on release)
+        // Retired empty pane frame kept alive until the next tear-off settles: destroying the
+        // widget whose TitleBar callback is still on the stack would be a use-after-free.
+        std::unique_ptr<Widget> retiredPane_;
 
         // Tear-off follow: pointer capture is on the host window, so coordinates are always host client coordinates.
         bool  tornFollow_ = false;
@@ -444,11 +551,14 @@ namespace Kit {
         // Convert pointer positions to SCREEN coordinates before window geometry math;
         // using client coordinates creates a positive feedback loop (violent vibration).
         bool  floatDrag_ = false;
+        bool  floatMoved_ = false;                      // Pointer actually moved since the float bar press
+        float floatPressScreenX_ = 0.0f, floatPressScreenY_ = 0.0f; // Press position (screen coordinates)
         float dragGrabX_ = 0.0f, dragGrabY_ = 0.0f;  // Press point offset from the float window's client origin
         float floatLastScreenX_ = 0.0f, floatLastScreenY_ = 0.0f; // Last pointer position (screen coordinates)
-        bool  extPreviewOn_ = false;                    // Drop preview for external drags (drawn by the host)
+        bool  extPreviewOn_ = false;                    // Drop preview for external drags (drawn by the target dock)
         int   extNode_ = -1;
         DockSide extSide_ = DockSide::Center;
+        DockPanel* extTargetDock_ = nullptr;            // Float side: dock currently showing this float's drag preview (host or peer float)
         bool  resizing_ = false;
         unsigned resizeMask_ = 0;                       // bit0=L 1=R 2=B
         float rsGrabScreenX_ = 0.0f, rsGrabScreenY_ = 0.0f;  // Resize grab point (screen coordinates)
@@ -467,6 +577,7 @@ namespace Kit {
         // ---- Callbacks ----
         SelfAction1<Widget*> onPaneCloseRequest_;
         SelfAction           onDockChanged_;
+        DrawDropIndicator    onDrawDropIndicator_;
     };
 
 } // namespace Kit

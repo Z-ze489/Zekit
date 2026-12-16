@@ -84,6 +84,10 @@ namespace Plat {
 		void SetSizeLimits(int minW, int minH, int maxW, int maxH) override;
 		void SetFullscreen(bool on) override;
 		void SetBorderless(bool on) override;
+		/// @brief Enables edge/corner resizing for a borderless window (8px hit band, xdg_toplevel_resize)
+		void SetBorderlessResizable(bool on) override;
+		/// @brief Returns whether borderless edge resizing is enabled
+		bool IsBorderlessResizable() const override;
 		void ApplyTitleBar(bool titleBarVisible,
 			bool minBtn, bool maxBtn, bool closeBtn) override;
 		void SetIconFromFile(const std::string& utf8Path) override;

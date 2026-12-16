@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "include/ZeDockPanel.h"
+#include "include/ZeTitleBar.h"
 #include "include/Zekit.h"
 
 #include "ZeDrawUtil.h"
@@ -20,21 +21,191 @@ namespace Kit {
 
         constexpr float kHitSlop = 3.0f;
 
-        constexpr float kTitlePadX = 10.0f;
-        constexpr float kClosePadX = 8.0f;
-        constexpr float kTitleActiveAlpha = 0.18f;
+        // Torn-off float windows default to at least 15% of the monitor work area
+        // on each axis: both the initial tear-out size floor and the minimum window
+        // size lower bound use this ratio.
+        constexpr float kFloatMinScreenRatio = 0.15f;
 
         constexpr float kFallbackTitleH = 26.0f;
         constexpr float kFallbackMinW = 56.0f;
         constexpr float kFallbackMinH = 40.0f;
 
-        const char* const kCross = "\xC3\x97";
+        // Tab strip metrics (multi-pane cells).
+        constexpr float kTabPadX = 10.0f;
+        constexpr float kTabCloseW = 20.0f;
+        constexpr float kTabMinWidth = 58.0f;
+        constexpr float kTabMaxWidth = 170.0f;
+        constexpr float kTabArrowW = 18.0f;
+        constexpr float kTabScrollStep = 96.0f;
 
+        // Counts UTF-8 code points; only used to estimate tab widths without a FrameCollector.
+        int Utf8Codepoints(const std::string& s) {
+            int n = 0;
+            for (unsigned char c : s) {
+                if ((c & 0xC0u) != 0x80u) ++n;
+            }
+            return n;
+        }
+
+        float TabNaturalWidth(const std::string& title) {
+            const float w = 34.0f + static_cast<float>(Utf8Codepoints(title)) * 8.0f;
+            return std::clamp(w, kTabMinWidth, kTabMaxWidth);
+        }
+
+        // Paints a solid cardinal arrow glyph inside a square helper box.
+        void PaintArrowGlyph(FrameCollector& fc, DockSide side, float cx, float cy,
+            float size, const Color4f& color) {
+            if (size <= 0.0f || color.a <= 0.0f) return;
+
+            float dx = 0.0f, dy = 0.0f;
+            switch (side) {
+            case DockSide::Left:   dx = -1.0f; dy = 0.0f;  break;
+            case DockSide::Right:  dx = 1.0f;  dy = 0.0f;  break;
+            case DockSide::Top:    dx = 0.0f;  dy = -1.0f; break;
+            case DockSide::Bottom: dx = 0.0f;  dy = 1.0f;  break;
+            case DockSide::Center:
+            default:               dx = 0.0f;  dy = 0.0f;  break;
+            }
+            if (dx == 0.0f && dy == 0.0f) return;
+
+            const float half = size * 0.5f;
+            const float px = -dy;
+            const float py = dx;
+
+            // Shaft from the tail to the head base.
+            const float tailX = cx - dx * half;
+            const float tailY = cy - dy * half;
+            const float baseX = cx + dx * size * 0.10f;
+            const float baseY = cy + dy * size * 0.10f;
+            const float shaftH = std::max(1.0f, size * 0.14f);
+
+            if (dx != 0.0f) {
+                const float x0 = std::min(tailX, baseX);
+                const float x1 = std::max(tailX, baseX);
+                drawutil::PaintRoundedRect(fc, x0, cy - shaftH * 0.5f,
+                    x1 - x0, shaftH, shaftH * 0.5f, color);
+            } else {
+                const float y0 = std::min(tailY, baseY);
+                const float y1 = std::max(tailY, baseY);
+                drawutil::PaintRoundedRect(fc, cx - shaftH * 0.5f, y0,
+                    shaftH, y1 - y0, shaftH * 0.5f, color);
+            }
+
+            // Triangular head.
+            const float tipX = cx + dx * half;
+            const float tipY = cy + dy * half;
+            const float headHalf = size * 0.38f;
+            const std::vector<Vec2> tri{
+                Vec2{ tipX, tipY },
+                Vec2{ baseX + px * headHalf, baseY + py * headHalf },
+                Vec2{ baseX - px * headHalf, baseY - py * headHalf },
+            };
+            fc.AddShape(PolygonShape(tri, true), color, 0.f, 0.f, 0.f, 0.f, 0.f);
+        }
+
+        // Paints the center "swap" glyph used in the main dock (two opposed arrows).
+        void PaintSwapGlyph(FrameCollector& fc, float cx, float cy,
+            float size, const Color4f& color) {
+            if (size <= 0.0f || color.a <= 0.0f) return;
+            const float arrowSize = size * 0.42f;
+            const float offset = size * 0.22f;
+            PaintArrowGlyph(fc, DockSide::Left, cx - offset, cy, arrowSize, color);
+            PaintArrowGlyph(fc, DockSide::Right, cx + offset, cy, arrowSize, color);
+        }
+
+        // Live floating root docks (all in this process, UI thread only).
+        // Lets a floated window drop onto a peer floating window as well as onto the host.
+        std::vector<DockPanel*>& FloatRegistry() {
+            static std::vector<DockPanel*> registry;
+            return registry;
+        }
+
+        // Minimum torn-off float size: kFloatMinScreenRatio (15%) of the work area of
+        // the monitor hosting the reference window. Falls back to the primary display
+        // (work area, then full size) and finally to the reference window size.
+        void FloatMinSizeFor(const Window& ref, int& minW, int& minH) {
+            int wx = 0, wy = 0, ww = 0, wh = 0;
+            const bool haveWork = ref.GetScreenWorkArea(wx, wy, ww, wh) &&
+                ww > 0 && wh > 0;
+            if (!haveWork) {
+                Screen::Display d;
+                if (Screen::Primary(d) && d.workWidth > 0 && d.workHeight > 0) {
+                    ww = d.workWidth;
+                    wh = d.workHeight;
+                } else if (Screen::Primary(d) && d.width > 0 && d.height > 0) {
+                    ww = d.width;
+                    wh = d.height;
+                } else {
+                    ww = std::max(ref.width(), 1);
+                    wh = std::max(ref.height(), 1);
+                }
+            }
+            const auto ratioOf = [](int extent) {
+                const int v = static_cast<int>(std::lround(
+                    static_cast<float>(extent) * kFloatMinScreenRatio));
+                return std::clamp(v, 1, std::max(extent, 1));
+            };
+            minW = ratioOf(ww);
+            minH = ratioOf(wh);
+        }
     }
 
     DockPanel::DockPane::DockPane(std::string title)
         : title_(std::move(title)) {
-        SetPadding(0.0f, titleBarHeight_, 0.0f, 0.0f);
+        SetPadding(0.0f, 0.0f, 0.0f, 0.0f);
+
+        // Use the reusable TitleBar as the pane title bar: title on the leading edge, close on the right.
+        titleBar_ = &AddChild(TitleBar());
+        titleBar_->SetTitleAtLeading(true);
+        titleBar_->SetPadding(10.0f, 0.0f, 0.0f, 0.0f);   // Matches the old hand-drawn kTitlePadX
+        titleBar_->SetMinimizeEnabled(false);
+        titleBar_->SetMaximizeEnabled(false);
+        titleBar_->SetCloseEnabled(true);
+        titleBar_->SetTitle(title_);
+        // Capture the stable TitleBar pointer, not `this`: the DockPane value is moved into
+        // the widget tree, while the TitleBar child's heap address never changes.
+        TitleBar* bar = titleBar_;
+        auto paneFromBar = [bar]() -> DockPane* {
+            return bar ? dynamic_cast<DockPane*>(bar->parent()) : nullptr;
+        };
+        titleBar_->SetOnClose([paneFromBar] {
+            if (DockPane* pane = paneFromBar()) {
+                if (DockPanel* o = pane->ownerPane()) o->requestPaneClose(*pane);
+            }
+        });
+        // Coordinate contract: TitleBar forwards the raw MouseEvent position, which Zekit
+        // delivers in window-client coordinates (ZeInputEvents.h "Client X coordinate";
+        // Window::dispatchMousePress/Move/Release assign e.x = x, e.y = y with no widget-local
+        // translation). Widget geometry and DockPanel::DoLayout's Node::cx/cy are in that
+        // same client space (contentLeft() == x() + padding.left). The TitleBar -> DockPanel
+        // mapping is therefore the identity; adding pane->x()/y() here would double-count the
+        // offset. Press, move and release all go through this one mapping.
+        titleBar_->SetOnBarPress([paneFromBar](float px, float py) -> bool {
+            if (DockPane* pane = paneFromBar()) {
+                if (DockPanel* o = pane->ownerPane()) {
+                    o->beginPaneDrag(*pane, px, py);
+                    return true;
+                }
+            }
+            return false;
+        });
+        titleBar_->SetOnBarMove([paneFromBar](float px, float py) {
+            if (DockPane* pane = paneFromBar()) {
+                if (DockPanel* o = pane->ownerPane()) o->updatePaneDrag(px, py);
+            }
+        });
+        titleBar_->SetOnBarRelease([paneFromBar](float px, float py) {
+            if (DockPane* pane = paneFromBar()) {
+                if (DockPanel* o = pane->ownerPane()) {
+                    // Settle the last pointer position before finishing so a release
+                    // without an intervening move still picks the right drop target.
+                    o->updatePaneDrag(px, py);
+                    o->finishPaneDrag();
+                }
+            }
+        });
+        titleBar_->SetHeight(titleBarHeight_);
+
         ApplyTheme(Themes::Light());
     }
 
@@ -42,15 +213,19 @@ namespace Kit {
         return dynamic_cast<DockPanel*>(parent());
     }
 
+    void DockPanel::DockPane::SetTitle(std::string title) {
+        title_ = std::move(title);
+        if (titleBar_) titleBar_->SetTitle(title_);
+        if (DockPanel* o = ownerPane()) o->updateFloatTitle();
+        RequestWindowRedraw();
+    }
+
+    void DockPanel::DockPane::setTitleBarVisible(bool on) {
+        if (titleBar_) titleBar_->SetVisible(on);
+    }
+
     void DockPanel::DockPane::setStyle(const DockPanelStyle& s, float titleBarHeight) {
         background_ = s.paneBackground;
-        titleBarColor_ = s.titleBarColor;
-        titleDividerAlpha_ = std::clamp(s.titleBarDivider, 0.0f, 1.0f);
-        titleStyle_ = s.title;
-        closeColor_ = s.closeColor;
-        closeHoverColor_ = s.closeHoverColor;
-        accentColor_ = s.handleActiveColor;
-        closeSize_ = (s.closeSize > 0.0f) ? s.closeSize : 14.0f;
 
         if (DockPanel* o = ownerPane()) {
             radius_ = o->paneRadius();
@@ -67,57 +242,17 @@ namespace Kit {
         if (h != titleBarHeight_ || padBottom != padBottom_) {
             titleBarHeight_ = h;
             padBottom_ = padBottom;
-            SetPadding(0.0f, titleBarHeight_, 0.0f, padBottom_);
+            SetPadding(0.0f, 0.0f, 0.0f, padBottom_);
             Invalidate();
         }
-        RequestWindowRedraw();
-    }
-
-    void DockPanel::DockPane::setTitleActive(bool on) {
-        if (titleActive_ == on) return;
-        titleActive_ = on;
+        if (titleBar_) titleBar_->SetHeight(titleBarHeight_);
         RequestWindowRedraw();
     }
 
     void DockPanel::DockPane::ApplyTheme(const Theme& t) {
         DockPanel* o = ownerPane();
         setStyle(t.dockPanel, o ? o->titleBarHeight() : titleBarHeight_);
-    }
-
-    DockPanel::DockPane::Rect DockPanel::DockPane::titleBarRect() const {
-        Rect r;
-        r.x = x();
-        r.y = y();
-        r.w = width();
-        r.h = std::min(titleBarHeight_, height());
-        return r;
-    }
-
-    DockPanel::DockPane::Rect DockPanel::DockPane::closeRect() const {
-        const Rect tb = titleBarRect();
-        Rect r;
-        if (closeSize_ <= 0.0f || tb.w < closeSize_ + kClosePadX * 2.0f || tb.h <= 0.0f)
-            return r;
-        r.w = closeSize_;
-        r.h = closeSize_;
-        r.x = tb.x + tb.w - kClosePadX - r.w;
-        r.y = tb.y + (tb.h - r.h) * 0.5f;
-        return r;
-    }
-
-    bool DockPanel::DockPane::hitTitleBar(float px, float py) const {
-        const Rect tb = titleBarRect();
-        if (tb.w <= 0.0f || tb.h <= 0.0f) return false;
-        if (px < tb.x || px >= tb.x + tb.w || py < tb.y || py >= tb.y + tb.h) return false;
-        return !hitClose(px, py);
-    }
-
-    bool DockPanel::DockPane::hitClose(float px, float py) const {
-        const Rect cb = closeRect();
-        if (cb.w <= 0.0f) return false;
-        constexpr float kSlop = 2.0f;
-        return px >= cb.x - kSlop && px < cb.x + cb.w + kSlop
-            && py >= cb.y - kSlop && py < cb.y + cb.h + kSlop;
+        if (titleBar_) titleBar_->ApplyTheme(t);
     }
 
     void DockPanel::DockPane::Paint(FrameCollector& fc) const {
@@ -125,133 +260,7 @@ namespace Kit {
         if (pw <= 0.0f || ph <= 0.0f) return;
 
         const float r = std::min(radius_, std::min(pw, ph) * 0.5f);
-
         drawutil::PaintBox(fc, px, py, pw, ph, r, borderWidth_, borderColor_, background_);
-
-        const Rect tb = titleBarRect();
-        if (tb.h <= 0.0f) return;
-
-        const float tr = std::min(r, tb.h);
-        if (titleBarColor_.a > 0.0f) {
-            drawutil::PaintRoundedRect(fc, tb.x, tb.y, tb.w, tb.h, tr, titleBarColor_);
-            if (tb.h > tr)
-                drawutil::PaintRoundedRect(fc, tb.x, tb.y + tb.h - tr, tb.w, tr, 0.0f,
-                    titleBarColor_);
-        }
-
-        if (titleActive_ && accentColor_.a > 0.0f) {
-            Color4f a = accentColor_;
-            a.a *= kTitleActiveAlpha;
-            drawutil::PaintRoundedRect(fc, tb.x, tb.y, tb.w, tb.h, tr, a);
-            if (tb.h > tr)
-                drawutil::PaintRoundedRect(fc, tb.x, tb.y + tb.h - tr, tb.w, tr, 0.0f, a);
-        }
-
-        if (borderColor_.a > 0.0f && titleDividerAlpha_ > 0.0f) {
-            Color4f line = borderColor_;
-            line.a *= titleDividerAlpha_;
-            drawutil::PaintHLine(fc, tb.x, tb.y + tb.h - 1.0f, tb.w, 1.0f, line);
-        }
-
-        const Rect cb = closeRect();
-
-        if (!title_.empty()) {
-            const float avail = std::max(0.0f,
-                tb.w - kTitlePadX - ((cb.w > 0.0f) ? (cb.w + kClosePadX) : 0.0f));
-            if (avail > 0.0f) {
-                TextMetrics tm = fc.MeasureText(title_, titleStyle_.font);
-                std::string shown = title_;
-                if (tm.width > avail) {
-                    shown = drawutil::Ellipsize(fc, title_, titleStyle_.font, avail);
-                    tm = fc.MeasureText(shown, titleStyle_.font);
-                }
-                if (tm.width > 0.0f) {
-                    const Color4f fg = titleStyle_.colors.get(WidgetState::Normal).text;
-                    const float ty = tb.y + (tb.h - tm.height) * 0.5f;
-                    fc.AddText(shown, titleStyle_.font, tb.x + kTitlePadX, ty + tm.ascent, fg);
-                }
-            }
-        }
-
-        if (cb.w > 0.0f) {
-            if (hoverClose_ || pressedClose_) {
-                const float br = std::min(4.0f, cb.w * 0.3f);
-                Color4f hl = pressedClose_ ? closeHoverColor_ : closeColor_;
-                hl.a = 0.14f;
-                drawutil::PaintRoundedRect(fc, cb.x, cb.y, cb.w, cb.h, br, hl);
-            }
-            const TextMetrics tm = fc.MeasureText(kCross, titleStyle_.font);
-            if (tm.width > 0.0f) {
-                const float cx = cb.x + (cb.w - tm.width) * 0.5f;
-                const float cy = cb.y + (cb.h - tm.height) * 0.5f;
-                const Color4f c = (hoverClose_ || pressedClose_) ? closeHoverColor_ : closeColor_;
-                fc.AddText(kCross, titleStyle_.font, cx, cy + tm.ascent, c);
-            }
-        }
-    }
-
-    bool DockPanel::DockPane::OnMousePress(MouseEvent& e) {
-        if (e.button != MouseButton::Left) return false;
-        if (titleBarHeight_ <= 0.0f) return false;
-
-        if (hitClose(e.x, e.y)) {
-            pressedClose_ = true;
-            RequestWindowRedraw();
-            e.accept();
-            return true;
-        }
-
-        if (hitTitleBar(e.x, e.y)) {
-            titleActive_ = true;
-            if (DockPanel* o = ownerPane()) o->beginPaneDrag(*this, e.x, e.y);
-            RequestWindowRedraw();
-            e.accept();
-            return true;
-        }
-        return false;
-    }
-
-    bool DockPanel::DockPane::OnMouseMove(MouseEvent& e) {
-        const bool over = hitClose(e.x, e.y);
-        if (over != hoverClose_) {
-            hoverClose_ = over;
-            RequestWindowRedraw();
-        }
-
-        if (titleActive_) {
-            if (DockPanel* o = ownerPane()) o->updatePaneDrag(e.x, e.y);
-            e.accept();
-            return true;
-        }
-        return hoverClose_;
-    }
-
-    bool DockPanel::DockPane::OnMouseRelease(MouseEvent& e) {
-        if (pressedClose_) {
-            const bool onClose = hitClose(e.x, e.y);
-            pressedClose_ = false;
-            RequestWindowRedraw();
-            if (onClose) {
-                if (DockPanel* o = ownerPane()) o->requestPaneClose(*this);
-                e.accept();
-                return true;
-            }
-        }
-
-        if (titleActive_) {
-            titleActive_ = false;
-            if (DockPanel* o = ownerPane()) o->finishPaneDrag();
-            RequestWindowRedraw();
-            e.accept();
-            return true;
-        }
-        return false;
-    }
-
-    void DockPanel::DockPane::OnMouseLeave() {
-        if (!hoverClose_) return;
-        hoverClose_ = false;
-        RequestWindowRedraw();
     }
 
     bool DockPanel::DropIndicator::paintsOnTop() const {
@@ -264,14 +273,101 @@ namespace Kit {
     void DockPanel::DropIndicator::Paint(FrameCollector& fc) const {
         DockPanel* o = dynamic_cast<DockPanel*>(parent());
         if (!o) return;
-        float x = 0, y = 0, w = 0, h = 0;
-        if (!o->dropRect(x, y, w, h)) return;
+
+        int nodeIdx = -1;
+        DockSide activeSide = DockSide::Center;
+        if (o->extPreviewOn_ && o->extNode_ >= 0) {
+            nodeIdx = o->extNode_;
+            activeSide = o->extSide_;
+        } else if (o->dragging_ && o->dropNode_ >= 0) {
+            nodeIdx = o->dropNode_;
+            activeSide = o->dropSide_;
+        }
+        if (nodeIdx < 0 || nodeIdx >= static_cast<int>(o->nodes_.size())) return;
+        const Node& n = o->nodes_[nodeIdx];
+        if (!n.leaf || n.cw <= 0.0f || n.ch <= 0.0f) return;
 
         fc.ResetClip();
 
-        Color4f edge = dropColor_;
-        edge.a = std::min(1.0f, dropColor_.a * 2.0f);
-        drawutil::PaintBox(fc, x, y, w, h, 0.0f, dropBorderWidth_, edge, dropColor_);
+        // Build the zone info and give a custom painter first refusal (before the default pass,
+        // and before the theme-alpha early-out so a custom painter works even with alpha 0).
+        DockPanel::DropIndicatorInfo info;
+        info.cellX = n.cx; info.cellY = n.cy;
+        info.cellW = n.cw; info.cellH = n.ch;
+        info.activeSide = activeSide;
+        const DockSide zoneOrder[5] = {
+            DockSide::Center, DockSide::Left, DockSide::Right, DockSide::Top, DockSide::Bottom
+        };
+        for (int i = 0; i < 5; ++i) {
+            DockPanel::DropIndicatorZone& z = info.zones[static_cast<std::size_t>(i)];
+            z.side = zoneOrder[i];
+            z.visible = o->dropZoneRectOf(nodeIdx, z.side, z.x, z.y, z.w, z.h);
+        }
+        if (o->onDrawDropIndicator_ && o->onDrawDropIndicator_(*o, fc, info)) return;
+
+        const Color4f dropColor = o->dropColor_;
+        const float dropBorderWidth = o->dropBorderWidth_;
+        const float baseA = dropColor.a;
+        if (baseA <= 0.0f) return;
+        const float passiveBgA = std::min(0.45f, baseA * 0.75f);
+        const float activeBgA = std::min(0.75f, baseA * 1.9f);
+        const float passiveInkA = std::min(0.90f, baseA * 2.2f + 0.08f);
+        const float activeInkA = std::min(1.00f, baseA * 3.0f + 0.20f);
+
+        auto drawZone = [&](DockSide s, bool active) {
+            float zx = 0, zy = 0, zw = 0, zh = 0;
+            if (!o->dropZoneRectOf(nodeIdx, s, zx, zy, zw, zh)) return;
+
+            Color4f bg = dropColor;
+            bg.a = active ? activeBgA : passiveBgA;
+            const float rad = o->dropRadiusSet_
+                ? std::min(std::max(0.0f, o->dropRadius_), std::min(zw, zh) * 0.5f)
+                : std::min(zw, zh) * 0.24f;
+
+            if (active) {
+                Color4f edge = dropColor;
+                edge.a = activeInkA;
+                const float borderW = o->dropBorderWidthSet_
+                    ? std::max(0.0f, dropBorderWidth)
+                    : std::max(1.5f, dropBorderWidth);
+                drawutil::PaintBox(fc, zx, zy, zw, zh, rad, borderW, edge, bg);
+            } else {
+                drawutil::PaintRoundedRect(fc, zx, zy, zw, zh, rad, bg);
+            }
+
+            Color4f ink = dropColor;
+            ink.a = active ? activeInkA : passiveInkA;
+
+            if (s == DockSide::Center) {
+                // Center glyph: outlined box = merge as tab; opposed arrows = swap panes.
+                // A main (non-floating) dock swaps; external previews always come from a
+                // floating window and therefore merge; a floating root merges too.
+                const bool canMerge = o->extPreviewOn_ ? true : o->floatRoot_;
+                if (canMerge) {
+                    const float side = std::min(zw, zh) * 0.42f;
+                    const float thick = std::max(1.5f, side * 0.14f);
+                    const float r = std::max(1.0f, side * 0.16f);
+                    const float ix = zx + (zw - side) * 0.5f;
+                    const float iy = zy + (zh - side) * 0.5f;
+                    const Color4f clear{ ink.r, ink.g, ink.b, 0.0f };
+                    drawutil::PaintBox(fc, ix, iy, side, side, r, thick, ink, clear);
+                } else {
+                    PaintSwapGlyph(fc, zx + zw * 0.5f, zy + zh * 0.5f,
+                        std::min(zw, zh) * 0.55f, ink);
+                }
+            } else {
+                PaintArrowGlyph(fc, s, zx + zw * 0.5f, zy + zh * 0.5f,
+                    std::min(zw, zh) * 0.52f, ink);
+            }
+        };
+
+        // Draw the four edge arrows first, then the center square on top.
+        const DockSide edges[4] = {
+            DockSide::Left, DockSide::Right, DockSide::Top, DockSide::Bottom
+        };
+        for (DockSide s : edges)
+            drawZone(s, s == activeSide);
+        drawZone(DockSide::Center, activeSide == DockSide::Center);
     }
 
     void DockPanel::DropIndicator::ApplyTheme(const Theme& t) {
@@ -286,8 +382,63 @@ namespace Kit {
     }
 
     DockPanel::~DockPanel() {
-        if (hostDock_) hostDock_->floatDock_ = nullptr;
-        if (floatDock_) floatDock_->hostDock_ = nullptr;
+        // Always unregister (harmless for non-floats); a destroyed float must never stay in the registry.
+        unregisterFloat(this);
+        // Detach any live floats that point back at this dock so their destructors/tear-off
+        // follow paths never touch an already-destroyed DockPanel. Float host links point at the
+        // root main dock, but a float can still hold a transient floatDock_/preview reference.
+        auto& reg = FloatRegistry();
+        for (DockPanel* d : reg) {
+            if (!d || d == this) continue;
+            if (d->hostDock_ == this) d->hostDock_ = nullptr;
+            if (d->floatDock_ == this) d->floatDock_ = nullptr;
+            if (d->tearSource_ == this) d->tearSource_ = nullptr;
+            if (d->extTargetDock_ == this) d->extTargetDock_ = nullptr;
+        }
+        if (hostDock_) {
+            if (hostDock_->floatDock_ == this) hostDock_->floatDock_ = nullptr;
+            if (hostDock_->tearSource_ == this) hostDock_->tearSource_ = nullptr;
+            hostDock_ = nullptr;
+        }
+        if (tearSource_) {
+            if (tearSource_->floatDock_ == this) tearSource_->floatDock_ = nullptr;
+            tearSource_ = nullptr;
+        }
+        floatDock_ = nullptr;
+        floatTitle_ = nullptr;
+        floatWin_ = nullptr;
+        extTargetDock_ = nullptr;
+    }
+
+    DockPanel* DockPanel::rootHostDock() const {
+        DockPanel* d = const_cast<DockPanel*>(this);
+        // hostDock_ chains end at the main-window dock (hostDock_ == nullptr). Bounded walk
+        // guards against a malformed cycle instead of hanging.
+        for (int i = 0; i < 64 && d && d->hostDock_ && d->hostDock_ != d; ++i)
+            d = d->hostDock_;
+        return d;
+    }
+
+    void DockPanel::registerFloat(DockPanel* dock) {
+        if (!dock) return;
+        auto& reg = FloatRegistry();
+        if (std::find(reg.begin(), reg.end(), dock) == reg.end())
+            reg.push_back(dock);
+    }
+
+    void DockPanel::unregisterFloat(DockPanel* dock) {
+        auto& reg = FloatRegistry();
+        reg.erase(std::remove(reg.begin(), reg.end(), dock), reg.end());
+    }
+
+    bool DockPanel::hasFloatingPane() const {
+        const auto& reg = FloatRegistry();
+        for (DockPanel* d : reg) {
+            if (!d || d == this || d->hostDock_ != this) continue;
+            if (d->floatRoot_ && d->floatWin_ && !d->floatWin_->IsClosed())
+                return true;
+        }
+        return false;
     }
 
     DockPanel::DockPane* DockPanel::paneOf(const Widget* content) const {
@@ -334,14 +485,17 @@ namespace Kit {
         DockPane* pane = paneOf(&content);
         if (!pane) return false;
 
-        const int leaf = findLeaf(pane);
-        if (leaf >= 0) {
-            nodes_[leaf].pane = nullptr;
+        if (removePaneFromNodes(pane)) {
             compact();
+            syncAllLeaves();
         }
         for (std::size_t i = 0; i < panes_.size(); ++i) {
             if (panes_[i] == pane) { panes_.erase(panes_.begin() + static_cast<std::ptrdiff_t>(i)); break; }
         }
+        if (hoverTabPane_ == pane) { hoverTabPane_ = nullptr; hoverTabClose_ = false; }
+        if (tabClosePress_ == pane) tabClosePress_ = nullptr;
+        if (dropTargetPane_ == pane) { dropTargetPane_ = nullptr; dropTargetContent_ = nullptr; }
+        if (dragPane_ == pane) { dragPane_ = nullptr; dragging_ = false; }
         DestroyWidget(*pane);
 
         Invalidate();
@@ -356,34 +510,74 @@ namespace Kit {
         panes_.clear();
         nodes_.clear();
         root_ = -1;
+        retiredPane_.reset();
+        dragging_ = false;
+        dragPane_ = nullptr;
+        dropNode_ = -1;
+        dropTargetPane_ = nullptr;
+        dropTargetContent_ = nullptr;
+        hoverTabPane_ = nullptr;
+        hoverTabClose_ = false;
+        tabClosePress_ = nullptr;
+        tabDragCapture_ = false;
         Invalidate();
         notifyDockChanged();
     }
 
     void DockPanel::HidePane(Widget& content) {
         DockPane* p = paneOf(&content);
-        if (!p || !p->isVisible()) return;
-        p->SetVisible(false);
+        if (!p || p->hidden_) return;
+        p->hidden_ = true;
+        if (floatRoot_) syncAllLeaves();
+        else {
+            const int leaf = findLeaf(p);
+            if (leaf >= 0) syncLeaf(leaf);
+        }
         Invalidate();
     }
 
     void DockPanel::ShowPane(Widget& content) {
         DockPane* p = paneOf(&content);
-        if (!p || p->isVisible()) return;
-        p->SetVisible(true);
+        if (!p || !p->hidden_) return;
+        p->hidden_ = false;
+        if (floatRoot_) {
+            const int leaf = findLeaf(p);
+            if (leaf >= 0) {
+                const int pos = paneIndexInLeaf(nodes_[leaf], p);
+                if (pos >= 0) nodes_[leaf].active = pos;
+            }
+            syncAllLeaves();
+        } else {
+            const int leaf = findLeaf(p);
+            if (leaf >= 0) {
+                const int pos = paneIndexInLeaf(nodes_[leaf], p);
+                if (pos >= 0) nodes_[leaf].active = pos;
+                syncLeaf(leaf);
+            }
+        }
         Invalidate();
     }
 
     bool DockPanel::isPaneVisible(const Widget& content) const {
         const DockPane* p = paneOf(&content);
-        return p && p->isVisible();
+        return p && !p->hidden_;
     }
 
     int DockPanel::newLeaf(DockPane* pane) {
         Node n;
         n.leaf = true;
-        n.pane = pane;
-        nodes_.push_back(n);
+        n.panes.push_back(pane);
+        n.active = 0;
+        nodes_.push_back(std::move(n));
+        return static_cast<int>(nodes_.size()) - 1;
+    }
+
+    int DockPanel::newLeafWith(const std::vector<DockPane*>& panes, int active) {
+        Node n;
+        n.leaf = true;
+        n.panes = panes;
+        n.active = active;
+        nodes_.push_back(std::move(n));
         return static_cast<int>(nodes_.size()) - 1;
     }
 
@@ -398,9 +592,139 @@ namespace Kit {
         return static_cast<int>(nodes_.size()) - 1;
     }
 
+    bool DockPanel::leafHasPane(const Node& n, const DockPane* pane) const {
+        if (!pane) return false;
+        for (DockPane* p : n.panes) {
+            if (p == pane) return true;
+        }
+        return false;
+    }
+
+    int DockPanel::paneIndexInLeaf(const Node& n, const DockPane* pane) const {
+        if (!pane) return -1;
+        for (std::size_t i = 0; i < n.panes.size(); ++i) {
+            if (n.panes[i] == pane) return static_cast<int>(i);
+        }
+        return -1;
+    }
+
+    DockPanel::DockPane* DockPanel::activePaneOf(const Node& n) const {
+        if (!n.leaf || n.panes.empty()) return nullptr;
+        if (n.active >= 0 && n.active < static_cast<int>(n.panes.size())) {
+            DockPane* p = n.panes[static_cast<std::size_t>(n.active)];
+            if (p && !p->hidden_) return p;
+        }
+        for (DockPane* p : n.panes) {
+            if (p && !p->hidden_) return p;
+        }
+        return nullptr;
+    }
+
+    int DockPanel::visiblePaneCount(const Node& n) const {
+        int count = 0;
+        for (DockPane* p : n.panes) {
+            if (p && !p->hidden_) ++count;
+        }
+        return count;
+    }
+
+    bool DockPanel::removePaneFromNodes(DockPane* pane) {
+        const int leaf = findLeaf(pane);
+        if (leaf < 0) return false;
+        Node& n = nodes_[leaf];
+        const int pos = paneIndexInLeaf(n, pane);
+        if (pos < 0) return false;
+        n.panes.erase(n.panes.begin() + pos);
+        if (n.panes.empty()) {
+            n.active = 0;
+        } else if (n.active == pos) {
+            if (n.active >= static_cast<int>(n.panes.size()))
+                n.active = static_cast<int>(n.panes.size()) - 1;
+        } else if (n.active > pos) {
+            --n.active;
+        }
+        return true;
+    }
+
+    void DockPanel::setActiveTab(int leafIdx, DockPane* pane) {
+        if (leafIdx < 0 || leafIdx >= static_cast<int>(nodes_.size())) return;
+        Node& n = nodes_[leafIdx];
+        if (!n.leaf) return;
+        const int pos = paneIndexInLeaf(n, pane);
+        if (pos < 0) return;
+        n.active = pos;
+        if (!pane->hidden_) {
+            clampTabScroll(n);
+            syncLeaf(leafIdx);
+        }
+        Invalidate();
+        RequestWindowRedraw();
+    }
+
+    void DockPanel::syncLeaf(int idx) {
+        if (idx < 0 || idx >= static_cast<int>(nodes_.size())) return;
+        Node& n = nodes_[idx];
+        if (!n.leaf || n.panes.empty()) return;
+
+        if (n.active < 0 || n.active >= static_cast<int>(n.panes.size())) n.active = 0;
+
+        DockPane* active = nullptr;
+        if (n.panes[static_cast<std::size_t>(n.active)] &&
+            !n.panes[static_cast<std::size_t>(n.active)]->hidden_) {
+            active = n.panes[static_cast<std::size_t>(n.active)];
+        } else {
+            for (std::size_t i = 0; i < n.panes.size(); ++i) {
+                DockPane* p = n.panes[i];
+                if (p && !p->hidden_) {
+                    n.active = static_cast<int>(i);
+                    active = p;
+                    break;
+                }
+            }
+        }
+
+        const bool grouped = visiblePaneCount(n) > 1;
+        // A floating window's own title bar already provides the title and window
+        // controls, so inline pane title bars inside a float root are always hidden.
+        const bool showTitleBar = !grouped && titleBarHeight_ > 0.0f && !floatRoot_;
+        for (DockPane* p : n.panes) {
+            if (!p) continue;
+            const bool show = (p == active);
+            p->SetVisible(show);
+            p->setTitleBarVisible(showTitleBar);
+        }
+        if (floatRoot_) updateFloatTitle();
+    }
+
+    void DockPanel::syncAllLeaves() {
+        for (int i = 0; i < static_cast<int>(nodes_.size()); ++i) {
+            if (nodes_[i].leaf) syncLeaf(i);
+        }
+    }
+
+    void DockPanel::updateFloatTitle() {
+        if (!floatRoot_ || !floatTitle_) return;
+        std::string t;
+        for (const Node& n : nodes_) {
+            if (!n.leaf) continue;
+            if (DockPane* p = activePaneOf(n)) { t = p->title(); break; }
+        }
+        if (t.empty()) {
+            for (DockPane* p : panes_) {
+                if (p && !p->hidden_) { t = p->title(); break; }
+            }
+        }
+        if (t.empty() && !panes_.empty() && panes_.front()) t = panes_.front()->title();
+        if (t == floatTitleText_) return;
+        floatTitleText_ = t;
+        floatTitle_->SetTitle(t);
+        if (floatWin_) floatWin_->SetTitle(t);
+    }
+
     int DockPanel::findLeaf(const DockPane* pane) const {
+        if (!pane) return -1;
         for (std::size_t i = 0; i < nodes_.size(); ++i) {
-            if (nodes_[i].leaf && nodes_[i].pane == pane) return static_cast<int>(i);
+            if (nodes_[i].leaf && leafHasPane(nodes_[i], pane)) return static_cast<int>(i);
         }
         return -1;
     }
@@ -408,7 +732,7 @@ namespace Kit {
     bool DockPanel::subtreeVisible(int idx) const {
         if (idx < 0 || idx >= static_cast<int>(nodes_.size())) return false;
         const Node& n = nodes_[idx];
-        if (n.leaf) return n.pane && n.pane->isVisible();
+        if (n.leaf) return visiblePaneCount(n) > 0;
         return subtreeVisible(n.first) || subtreeVisible(n.second);
     }
 
@@ -420,9 +744,12 @@ namespace Kit {
             if (idx < 0 || idx >= static_cast<int>(nodes_.size())) return -1;
             Node n = nodes_[idx];
             if (n.leaf) {
-                if (!n.pane) return -1;
+                n.panes.erase(std::remove(n.panes.begin(), n.panes.end(), nullptr), n.panes.end());
+                if (n.panes.empty()) return -1;
+                if (n.active < 0 || n.active >= static_cast<int>(n.panes.size()))
+                    n.active = 0;
                 n.first = n.second = -1;
-                out.push_back(n);
+                out.push_back(std::move(n));
                 return static_cast<int>(out.size()) - 1;
             }
             const int a = visit(n.first);
@@ -448,6 +775,7 @@ namespace Kit {
         const int leaf = newLeaf(pane);
         if (empty) {
             root_ = leaf;
+            syncAllLeaves();
             Invalidate();
             notifyDockChanged();
             return;
@@ -465,6 +793,7 @@ namespace Kit {
         nodes_[idx].pendingPx = defaultDockSize_;
 
         root_ = idx;
+        syncAllLeaves();
         Invalidate();
         notifyDockChanged();
     }
@@ -478,12 +807,11 @@ namespace Kit {
         if (!pane) return false;
         if (panes_.size() <= 1) return false;
 
-        const int leaf = findLeaf(pane);
-        if (leaf >= 0) {
-            nodes_[leaf].pane = nullptr;
+        if (findLeaf(pane) >= 0) {
+            removePaneFromNodes(pane);
             compact();
         }
-        pane->SetVisible(true);
+        pane->hidden_ = false;
         attachPane(pane, side);
         return true;
     }
@@ -492,37 +820,80 @@ namespace Kit {
         DockPane* a = paneOf(&content);
         DockPane* b = paneOf(&target);
         if (!a || !b || a == b) return false;
-        return restructure(a, b, side);
+        if (b->hidden_) return false;
+        // Main dock Center keeps the original swap semantics; a floating dock may merge tabs.
+        return restructure(a, b, side, floatRoot_);
     }
 
-    bool DockPanel::restructure(DockPane* dragged, DockPane* target, DockSide side) {
+    bool DockPanel::restructure(DockPane* dragged, DockPane* target, DockSide side, bool allowMerge) {
+        if (!dragged || !target || dragged == target) return false;
         const int aLeaf = findLeaf(dragged);
         const int bLeaf = findLeaf(target);
         if (aLeaf < 0 || bLeaf < 0) return false;
 
-        dragged->SetVisible(true);
+        dragged->hidden_ = false;
 
         if (side == DockSide::Center) {
-            std::swap(nodes_[aLeaf].pane, nodes_[bLeaf].pane);
+            if (aLeaf == bLeaf) {
+                setActiveTab(aLeaf, dragged);
+                return true;
+            }
+            if (!allowMerge) {
+                // Main dock semantics: swap the dragged pane with the target pane in place.
+                Node& na = nodes_[aLeaf];
+                Node& nb = nodes_[bLeaf];
+                const int ap = paneIndexInLeaf(na, dragged);
+                const int bp = paneIndexInLeaf(nb, target);
+                if (ap < 0 || bp < 0) return false;
+                std::swap(na.panes[static_cast<std::size_t>(ap)],
+                          nb.panes[static_cast<std::size_t>(bp)]);
+                syncAllLeaves();
+                Invalidate();
+                notifyDockChanged();
+                return true;
+            }
+            removePaneFromNodes(dragged);
+            compact();
+
+            const int ti = findLeaf(target);
+            if (ti < 0) {
+                // Target disappeared (defensive): re-attach the dragged pane as a leaf.
+                const int dl = newLeaf(dragged);
+                root_ = dl;
+                syncAllLeaves();
+                Invalidate();
+                notifyDockChanged();
+                return true;
+            }
+            Node& tn = nodes_[ti];
+            tn.panes.push_back(dragged);
+            tn.active = static_cast<int>(tn.panes.size()) - 1;
+            syncAllLeaves();
             Invalidate();
             notifyDockChanged();
             return true;
         }
 
-        nodes_[aLeaf].pane = nullptr;
+        // Split docking: detach the dragged pane, then wrap the target cell (including its
+        // whole tab group) into a new split with a fresh leaf for the dragged pane.
+        removePaneFromNodes(dragged);
         compact();
 
         const int ti = findLeaf(target);
         if (ti < 0) {
-            attachPane(dragged, DockSide::Center);
+            const int dl = newLeaf(dragged);
+            root_ = dl;
+            syncAllLeaves();
+            Invalidate();
+            notifyDockChanged();
             return true;
         }
 
         const bool horizontal = (side == DockSide::Left || side == DockSide::Right);
         const bool draggedFirst = (side == DockSide::Left || side == DockSide::Top);
 
-        DockPane* targetPane = nodes_[ti].pane;
-        const int targetLeaf = newLeaf(targetPane);
+        const Node targetLeafCopy = nodes_[ti];
+        const int targetLeaf = newLeafWith(targetLeafCopy.panes, targetLeafCopy.active);
         const int draggedLeaf = newLeaf(dragged);
 
         Node split;
@@ -533,6 +904,7 @@ namespace Kit {
         split.second = draggedFirst ? targetLeaf : draggedLeaf;
         nodes_[ti] = split;
 
+        syncAllLeaves();
         Invalidate();
         notifyDockChanged();
         return true;
@@ -542,8 +914,11 @@ namespace Kit {
         if (idx < 0 || idx >= static_cast<int>(nodes_.size())) return 0.0f;
         const Node& n = nodes_[idx];
         if (n.leaf) {
-            if (!n.pane || !n.pane->isVisible()) return 0.0f;
-            return alongWidth ? n.pane->hintWidth() : n.pane->hintHeight();
+            DockPane* p = activePaneOf(n);
+            if (!p) return 0.0f;
+            if (alongWidth) return p->hintWidth();
+            const float strip = (visiblePaneCount(n) > 1) ? tabStripHeight() : 0.0f;
+            return p->hintHeight() + strip;
         }
         const float a = hintNode(n.first, alongWidth);
         const float b = hintNode(n.second, alongWidth);
@@ -572,9 +947,14 @@ namespace Kit {
 
         if (n.leaf) {
             n.cx = x; n.cy = y; n.cw = w; n.ch = h;
-            if (n.pane) {
-                n.pane->SetPosition(x, y);
-                LayoutAccess::SetActual(*n.pane, std::max(0.0f, w), std::max(0.0f, h));
+            clampTabScroll(n);
+            DockPane* active = activePaneOf(n);
+            if (active) {
+                const float strip = (visiblePaneCount(n) > 1) ? tabStripHeight() : 0.0f;
+                const float top = y + strip;
+                const float availH = std::max(0.0f, h - strip);
+                active->SetPosition(x, top);
+                LayoutAccess::SetActual(*active, std::max(0.0f, w), availH);
             }
             return;
         }
@@ -640,12 +1020,280 @@ namespace Kit {
         layoutNode(root_, cx, cy, cw, ch);
     }
 
+    float DockPanel::tabStripHeight() const {
+        return std::max(18.0f, titleBarHeight_);
+    }
+
+    DockPanel::TabMetrics DockPanel::tabMetrics(const Node& n) const {
+        TabMetrics m;
+        if (!n.leaf || n.cw <= 0.0f) return m;
+        float contentW = 0.0f;
+        int visible = 0;
+        for (DockPane* p : n.panes) {
+            if (!p || p->hidden_) continue;
+            ++visible;
+            contentW += TabNaturalWidth(p->title());
+        }
+        if (visible <= 1) return m;
+        m.contentW = contentW;
+        m.overflow = contentW > n.cw + 0.5f;
+        if (!m.overflow) {
+            m.viewX = n.cx;
+            m.viewW = n.cw;
+            return m;
+        }
+        // Reserve arrow buttons only when the cell is wide enough to leave a usable strip.
+        if (n.cw >= kTabArrowW * 2.0f + 48.0f) {
+            m.arrows = true;
+            m.arrowW = kTabArrowW;
+            m.viewX = n.cx + kTabArrowW;
+            m.viewW = std::max(0.0f, n.cw - kTabArrowW * 2.0f);
+        } else {
+            m.arrows = false;
+            m.arrowW = 0.0f;
+            m.viewX = n.cx;
+            m.viewW = n.cw;
+        }
+        return m;
+    }
+
+    void DockPanel::clampTabScroll(Node& n) const {
+        if (!n.leaf || n.cw <= 0.0f) { n.tabScroll = 0.0f; return; }
+        const TabMetrics m = tabMetrics(n);
+        if (!m.overflow || m.viewW <= 0.0f) { n.tabScroll = 0.0f; return; }
+        const float maxScroll = std::max(0.0f, m.contentW - m.viewW);
+        n.tabScroll = std::clamp(n.tabScroll, 0.0f, maxScroll);
+
+        // Keep the active tab fully visible after resizes / tab switches.
+        DockPane* active = activePaneOf(n);
+        if (!active) return;
+        float ax0 = 0.0f, ax1 = 0.0f, x = 0.0f;
+        bool found = false;
+        for (DockPane* p : n.panes) {
+            if (!p || p->hidden_) continue;
+            const float w = TabNaturalWidth(p->title());
+            if (p == active) { ax0 = x; ax1 = x + w; found = true; break; }
+            x += w;
+        }
+        if (!found) return;
+        const float pad = 6.0f;
+        if (ax0 - pad < n.tabScroll)
+            n.tabScroll = std::max(0.0f, ax0 - pad);
+        else if (ax1 + pad > n.tabScroll + m.viewW)
+            n.tabScroll = std::min(maxScroll, std::max(0.0f, ax1 + pad - m.viewW));
+    }
+
+    void DockPanel::buildTabSlots(const Node& n, std::vector<TabSlot>& out) const {
+        out.clear();
+        if (!n.leaf || n.cw <= 0.0f || n.ch <= 0.0f) return;
+        const TabMetrics m = tabMetrics(n);
+        if (m.contentW <= 0.0f || m.viewW <= 0.0f) return;
+
+        const float stripH = std::min(tabStripHeight(), n.ch);
+        const DockPane* active = activePaneOf(n);
+        const float maxScroll = std::max(0.0f, m.contentW - m.viewW);
+        const float scroll = std::clamp(n.tabScroll, 0.0f, maxScroll);
+        float cursor = m.viewX - scroll;
+
+        for (DockPane* p : n.panes) {
+            if (!p || p->hidden_) continue;
+            const float w = TabNaturalWidth(p->title());
+            if (w <= 0.0f) continue;
+
+            TabSlot slot;
+            slot.pane = p;
+            slot.x = cursor;
+            slot.y = n.cy;
+            slot.w = w;
+            slot.h = stripH;
+            slot.active = (p == active);
+            slot.closeW = slot.active ? std::min(kTabCloseW, w * 0.4f) : 0.0f;
+            slot.closeX = cursor + w - slot.closeW;
+            out.push_back(slot);
+            cursor += w;
+        }
+    }
+
+    bool DockPanel::tabAt(float px, float py, DockPane*& pane, bool& onClose) const {
+        pane = nullptr;
+        onClose = false;
+        for (const Node& n : nodes_) {
+            if (!n.leaf || n.cw <= 0.0f || n.ch <= 0.0f) continue;
+            if (visiblePaneCount(n) <= 1) continue;
+            if (px < n.cx || px >= n.cx + n.cw || py < n.cy || py >= n.cy + n.ch) continue;
+
+            const TabMetrics m = tabMetrics(n);
+            if (px < m.viewX || px >= m.viewX + m.viewW) continue;
+            const float stripH = std::min(tabStripHeight(), n.ch);
+            if (py >= n.cy + stripH) continue;
+
+            std::vector<TabSlot> slots;
+            buildTabSlots(n, slots);
+            for (const TabSlot& slot : slots) {
+                if (px >= slot.x && px < slot.x + slot.w &&
+                    py >= slot.y && py < slot.y + slot.h) {
+                    pane = slot.pane;
+                    onClose = slot.active && slot.closeW > 0.0f &&
+                        px >= slot.closeX && px < slot.x + slot.w;
+                    return pane != nullptr;
+                }
+            }
+        }
+        return false;
+    }
+
+    bool DockPanel::tabScrollArrowAt(float px, float py, int& leafIdx, bool& left) const {
+        leafIdx = -1;
+        left = false;
+        for (std::size_t i = 0; i < nodes_.size(); ++i) {
+            const Node& n = nodes_[i];
+            if (!n.leaf || n.cw <= 0.0f || n.ch <= 0.0f) continue;
+            if (visiblePaneCount(n) <= 1) continue;
+            const TabMetrics m = tabMetrics(n);
+            if (!m.arrows) continue;
+            const float stripH = std::min(tabStripHeight(), n.ch);
+            if (py < n.cy || py >= n.cy + stripH) continue;
+            if (px >= n.cx && px < n.cx + m.arrowW) {
+                leafIdx = static_cast<int>(i);
+                left = true;
+                return true;
+            }
+            if (px >= n.cx + n.cw - m.arrowW && px < n.cx + n.cw) {
+                leafIdx = static_cast<int>(i);
+                left = false;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void DockPanel::scrollTabs(int leafIdx, float delta) {
+        if (leafIdx < 0 || leafIdx >= static_cast<int>(nodes_.size())) return;
+        Node& n = nodes_[leafIdx];
+        if (!n.leaf) return;
+        const TabMetrics m = tabMetrics(n);
+        if (!m.overflow || m.viewW <= 0.0f) return;
+        const float maxScroll = std::max(0.0f, m.contentW - m.viewW);
+        const float before = n.tabScroll;
+        n.tabScroll = std::clamp(n.tabScroll + delta, 0.0f, maxScroll);
+        if (std::fabs(n.tabScroll - before) > 0.01f) {
+            Invalidate();
+            RequestWindowRedraw();
+        }
+    }
+
     void DockPanel::Paint(FrameCollector& fc) const {
         const float px = x(), py = y(), pw = width(), ph = height();
         if (pw <= 0.0f || ph <= 0.0f) return;
 
         drawutil::PaintBox(fc, px, py, pw, ph, containerRadius_,
             containerBorderW_, containerBorder_, containerBg_);
+
+        // Multi-pane cells: draw the clickable tab strip above the active pane.
+        for (const Node& n : nodes_) {
+            if (!n.leaf || n.cw <= 0.0f || n.ch <= 0.0f) continue;
+            if (visiblePaneCount(n) <= 1) continue;
+            std::vector<TabSlot> slots;
+            buildTabSlots(n, slots);
+            if (slots.empty()) continue;
+
+            const float stripH = std::min(tabStripHeight(), n.ch);
+            const TabMetrics tm = tabMetrics(n);
+            drawutil::PaintRoundedRect(fc, n.cx, n.cy, n.cw, stripH, 0.0f,
+                style_.titleBarColor);
+
+            if (style_.borderColor.a > 0.0f && style_.titleBarDivider > 0.0f) {
+                Color4f line = style_.borderColor;
+                line.a *= std::clamp(style_.titleBarDivider, 0.0f, 1.0f);
+                drawutil::PaintHLine(fc, n.cx, n.cy + stripH - 1.0f, n.cw, 1.0f, line);
+            }
+
+            fc.PushClip(n.cx, n.cy, n.cw, stripH);
+            for (const TabSlot& slot : slots) {
+                if (slot.active) {
+                    drawutil::PaintRoundedRect(fc, slot.x, slot.y, slot.w, slot.h,
+                        0.0f, style_.paneBackground);
+                    if (handleActiveColor_.a > 0.0f) {
+                        drawutil::PaintHLine(fc, slot.x, slot.y, slot.w, 2.0f,
+                            handleActiveColor_);
+                    }
+                } else if (hoverTabPane_ == slot.pane) {
+                    Color4f hov = style_.paneBackground;
+                    hov.a *= 0.5f;
+                    drawutil::PaintRoundedRect(fc, slot.x, slot.y, slot.w, slot.h,
+                        0.0f, hov);
+                }
+
+                const bool closeHot = slot.active && hoverTabPane_ == slot.pane &&
+                    hoverTabClose_ && slot.closeW > 0.0f;
+                if (closeHot) {
+                    Color4f hl = style_.closeHoverColor;
+                    hl.a = 0.16f;
+                    const float cs = std::min(slot.closeW, slot.h) * 0.72f;
+                    drawutil::PaintRoundedRect(fc,
+                        slot.closeX + (slot.closeW - cs) * 0.5f,
+                        slot.y + (slot.h - cs) * 0.5f, cs, cs, 3.0f, hl);
+                }
+
+                const float rightPad = slot.active ? (slot.closeW + 4.0f) : kTabPadX;
+                const float avail = std::max(0.0f, slot.w - kTabPadX - rightPad);
+                if (avail > 0.0f && !slot.pane->title().empty()) {
+                    TextMetrics tm = fc.MeasureText(slot.pane->title(), style_.title.font);
+                    std::string shown = slot.pane->title();
+                    if (tm.width > avail) {
+                        shown = drawutil::Ellipsize(fc, slot.pane->title(),
+                            style_.title.font, avail);
+                        tm = fc.MeasureText(shown, style_.title.font);
+                    }
+                    if (tm.width > 0.0f) {
+                        Color4f fg = style_.title.colors.get(WidgetState::Normal).text;
+                        if (!slot.active) fg.a *= 0.72f;
+                        const float ty = slot.y + (slot.h - tm.height) * 0.5f;
+                        fc.AddText(shown, style_.title.font,
+                            slot.x + kTabPadX, ty + tm.ascent, fg);
+                    }
+                }
+
+                if (slot.active && slot.closeW > 0.0f) {
+                    const float ccx = slot.closeX + slot.closeW * 0.5f;
+                    const float ccy = slot.y + slot.h * 0.5f;
+                    const float arm = std::min(4.0f, slot.h * 0.17f);
+                    Color4f c = closeHot ? style_.closeHoverColor : style_.closeColor;
+                    if (c.a <= 0.0f) c = style_.title.colors.get(WidgetState::Normal).text;
+                    drawutil::PaintThickSegment(fc, ccx - arm, ccy - arm,
+                        ccx + arm, ccy + arm, 1.5f, c);
+                    drawutil::PaintThickSegment(fc, ccx + arm, ccy - arm,
+                        ccx - arm, ccy + arm, 1.5f, c);
+                }
+            }
+            fc.PopClip();
+
+            if (tm.arrows) {
+                const float maxScroll = std::max(0.0f, tm.contentW - tm.viewW);
+                const float sc = std::clamp(n.tabScroll, 0.0f, maxScroll);
+                Color4f ink = style_.title.colors.get(WidgetState::Normal).text;
+                if (ink.a <= 0.0f) ink = handleActiveColor_;
+                const float ay = n.cy + stripH * 0.5f;
+                auto drawArrowBtn = [&](bool left, bool enabled) {
+                    const float bx = left ? n.cx : n.cx + n.cw - tm.arrowW;
+                    if (enabled) {
+                        Color4f bg = style_.paneBackground;
+                        bg.a *= 0.45f;
+                        if (bg.a > 0.0f) {
+                            drawutil::PaintRoundedRect(fc, bx, n.cy, tm.arrowW, stripH,
+                                0.0f, bg);
+                        }
+                    }
+                    Color4f c = ink;
+                    if (!enabled) c.a *= 0.28f;
+                    const float size = std::min(tm.arrowW, stripH) * 0.42f;
+                    PaintArrowGlyph(fc, left ? DockSide::Left : DockSide::Right,
+                        bx + tm.arrowW * 0.5f, ay, size, c);
+                };
+                drawArrowBtn(true, sc > 0.5f);
+                drawArrowBtn(false, sc < maxScroll - 0.5f);
+            }
+        }
 
         const float autoThick = std::clamp(splitterW_ * 0.45f, 2.0f, 4.0f);
         for (std::size_t i = 0; i < nodes_.size(); ++i) {
@@ -721,6 +1369,8 @@ namespace Kit {
         }
         if (!handleThicknessSet_) handleThickness_ = std::max(0.0f, s.handleThickness);
         if (!handleVisibleSet_) handleAlwaysVisible_ = s.handleAlwaysVisible;
+        if (!dropColorSet_) dropColor_ = s.dropColor;
+        if (!dropBorderWidthSet_) dropBorderWidth_ = std::max(0.0f, s.dropBorderWidth);
 
         const std::vector<Widget*> kids = children();
         for (Widget* c : kids) {
@@ -792,6 +1442,29 @@ namespace Kit {
         RequestWindowRedraw();
     }
 
+    void DockPanel::SetDropIndicatorColor(const Color4f& color) {
+        dropColorSet_ = true;
+        dropColor_ = color;
+        RequestWindowRedraw();
+    }
+
+    void DockPanel::SetDropIndicatorBorderWidth(float width) {
+        dropBorderWidthSet_ = true;
+        dropBorderWidth_ = std::max(0.0f, width);
+        RequestWindowRedraw();
+    }
+
+    void DockPanel::SetDropIndicatorRadius(float radius) {
+        dropRadiusSet_ = true;
+        dropRadius_ = radius;   // negative restores the automatic radius
+        RequestWindowRedraw();
+    }
+
+    void DockPanel::SetOnDrawDropIndicator(DrawDropIndicator cb) {
+        onDrawDropIndicator_ = std::move(cb);
+        RequestWindowRedraw();
+    }
+
     int DockPanel::hitSplitter(float px, float py, float* rx, float* ry,
         float* rw, float* rh) const {
         for (std::size_t i = 0; i < nodes_.size(); ++i) {
@@ -828,13 +1501,44 @@ namespace Kit {
         if (!dragEnabled_) return;
 
         if (floatRoot_) {
+            int visiblePanes = 0;
+            for (DockPane* p : panes_) {
+                if (p && !p->hidden_) ++visiblePanes;
+            }
+            if (visiblePanes > 1) {
+                // A multi-pane float: dragging a pane tears it out into another float
+                // (or docks it inside this float / onto another dock) instead of moving
+                // the whole window. A single-pane float keeps the move-window behaviour.
+                dragging_ = true;
+                floatDrag_ = false;
+                floatMoved_ = false;
+                dragPane_ = &pane;
+                dragStartX_ = px;
+                dragStartY_ = py;
+                dropNode_ = -1;
+                dropSide_ = DockSide::Center;
+                dropTargetPane_ = nullptr;
+                dropTargetContent_ = nullptr;
+                RequestWindowRedraw();
+                return;
+            }
+            dragging_ = false;
+            tornFollow_ = false;
             floatDrag_ = true;
+            floatMoved_ = false;
+            dragPane_ = &pane;
             dragGrabX_ = px;
             dragGrabY_ = py;
+            dropNode_ = -1;
+            dropSide_ = DockSide::Center;
+            dropTargetPane_ = nullptr;
+            dropTargetContent_ = nullptr;
             int sx = 0, sy = 0;
             if (floatWin_) floatWin_->GetClientOrigin(sx, sy);
             floatLastScreenX_ = static_cast<float>(sx) + px;
             floatLastScreenY_ = static_cast<float>(sy) + py;
+            floatPressScreenX_ = floatLastScreenX_;
+            floatPressScreenY_ = floatLastScreenY_;
             return;
         }
 
@@ -843,6 +1547,7 @@ namespace Kit {
         dragStartX_ = px;
         dragStartY_ = py;
         dropNode_ = -1;
+        dropTargetPane_ = nullptr;
         dropTargetContent_ = nullptr;
         dropSide_ = DockSide::Center;
         RequestWindowRedraw();
@@ -857,8 +1562,9 @@ namespace Kit {
         int found = -1;
         for (std::size_t i = 0; i < nodes_.size(); ++i) {
             const Node& n = nodes_[i];
-            if (!n.leaf || !n.pane || n.cw <= 0.0f || n.ch <= 0.0f) continue;
-            if (n.pane == dragPane_) continue;
+            if (!n.leaf || n.cw <= 0.0f || n.ch <= 0.0f) continue;
+            if (!activePaneOf(n)) continue;
+            if (dragPane_ && leafHasPane(n, dragPane_)) continue;
             if (px >= n.cx && px < n.cx + n.cw && py >= n.cy && py < n.cy + n.ch) {
                 found = static_cast<int>(i);
                 break;
@@ -905,6 +1611,57 @@ namespace Kit {
         }
     }
 
+    bool DockPanel::dropZoneRectOf(int nodeIdx, DockSide side,
+        float& x, float& y, float& w, float& h) const {
+        x = y = w = h = 0.0f;
+        if (nodeIdx < 0 || nodeIdx >= static_cast<int>(nodes_.size())) return false;
+        const Node& n = nodes_[nodeIdx];
+        if (!n.leaf || n.cw <= 0.0f || n.ch <= 0.0f) return false;
+
+        const float shortSide = std::min(n.cw, n.ch);
+        float centerSize = std::clamp(shortSide * 0.36f, 24.0f, 64.0f);
+        float arrowSize = std::clamp(shortSide * 0.24f, 20.0f, 40.0f);
+        float margin = std::clamp(shortSide * 0.04f, 2.0f, 6.0f);
+
+        // Shrink the cross layout on tiny cells so the five zones never overlap.
+        const float needed = centerSize + 2.0f * arrowSize + 4.0f * margin;
+        if (needed > shortSide && needed > 0.0f) {
+            const float scale = shortSide / needed;
+            centerSize *= scale;
+            arrowSize *= scale;
+            margin *= scale;
+        }
+        if (centerSize <= 0.0f || arrowSize <= 0.0f) return false;
+
+        const float cx = n.cx + n.cw * 0.5f;
+        const float cy = n.cy + n.ch * 0.5f;
+
+        switch (side) {
+        case DockSide::Left:
+            w = arrowSize; h = arrowSize;
+            x = n.cx + margin; y = cy - h * 0.5f;
+            break;
+        case DockSide::Right:
+            w = arrowSize; h = arrowSize;
+            x = n.cx + n.cw - margin - w; y = cy - h * 0.5f;
+            break;
+        case DockSide::Top:
+            w = arrowSize; h = arrowSize;
+            x = cx - w * 0.5f; y = n.cy + margin;
+            break;
+        case DockSide::Bottom:
+            w = arrowSize; h = arrowSize;
+            x = cx - w * 0.5f; y = n.cy + n.ch - margin - h;
+            break;
+        case DockSide::Center:
+        default:
+            w = centerSize; h = centerSize;
+            x = cx - w * 0.5f; y = cy - h * 0.5f;
+            break;
+        }
+        return w > 0.0f && h > 0.0f;
+    }
+
     bool DockPanel::dropRect(float& x, float& y, float& w, float& h) const {
         if (extPreviewOn_ && extNode_ >= 0) {
             dropRectOf(extNode_, extSide_, x, y, w, h);
@@ -916,37 +1673,46 @@ namespace Kit {
     }
 
     void DockPanel::updatePaneDrag(float px, float py) {
-        if (floatRoot_) { floatTitleDragMove(px, py); return; }
-        if (!dragging_ || !dragPane_) return;
+        if (floatRoot_ && !dragging_) { floatTitleDragMove(px, py); return; }
+        if (!dragging_) return;
         if (tornFollow_) { floatFollowTo(px, py); return; }
+        if (!dragPane_) return;
 
         int idx = -1;
         DockSide side = DockSide::Center;
         const bool ok = computeDropTarget(px, py, idx, side);
 
-        if (!ok && floatEnabled_ && outsideHostWindow(px, py, 8.0f)) {
+        // Leaving the dock's own client rect tears the pane off into a borderless
+        // floating child window (requirement: not the host window bounds).
+        if (!ok && floatEnabled_ && outsideDockArea(px, py, 8.0f)) {
             tryTearOut(px, py);
             return;
         }
 
         const int newIdx = ok ? idx : -1;
-        if (newIdx == dropNode_ && (!ok || side == dropSide_)) return;
+        DockPane* newTarget = (ok && idx >= 0 && idx < static_cast<int>(nodes_.size()))
+            ? activePaneOf(nodes_[idx]) : nullptr;
+        if (newIdx == dropNode_ && (!ok ||
+            (side == dropSide_ && newTarget == dropTargetPane_))) return;
 
         dropNode_ = newIdx;
         dropSide_ = ok ? side : DockSide::Center;
-        dropTargetContent_ = (ok && nodes_[idx].pane) ? nodes_[idx].pane->content() : nullptr;
+        dropTargetPane_ = newTarget;
+        dropTargetContent_ = newTarget ? newTarget->content() : nullptr;
         RequestWindowRedraw();
     }
 
     void DockPanel::finishPaneDrag() {
-        if (floatRoot_) { finishFloatDrag(); return; }
+        if (floatRoot_ && floatDrag_) { finishFloatDrag(); return; }
 
         if (!dragging_) return;
         dragging_ = false;
 
         if (tornFollow_) {
             tornFollow_ = false;
+            tabDragCapture_ = false;
             clearExternalPreview();
+            clearExternalPreviewTarget();
             if (tornPane_) {
                 for (std::size_t i = 0; i < panes_.size(); ++i) {
                     if (panes_[i] == tornPane_) {
@@ -954,7 +1720,11 @@ namespace Kit {
                         break;
                     }
                 }
-                DestroyWidget(*tornPane_);
+                retiredPane_.reset();
+                if (std::unique_ptr<Widget> dead = releaseChild(*tornPane_))
+                    retiredPane_ = std::move(dead);
+                else
+                    DestroyWidget(*tornPane_);
                 tornPane_ = nullptr;
                 Invalidate();
                 notifyDockChanged();
@@ -970,35 +1740,36 @@ namespace Kit {
 
         DockPane* dragged = dragPane_;
         const int targetIdx = dropNode_;
+        DockPane* targetPane = dropTargetPane_;
         const DockSide side = dropSide_;
         dragPane_ = nullptr;
         dropNode_ = -1;
+        dropTargetPane_ = nullptr;
         dropTargetContent_ = nullptr;
         dropSide_ = DockSide::Center;
+        tabDragCapture_ = false;
 
         if (!dragged) return;
-        dragged->setTitleActive(false);
         RequestWindowRedraw();
 
-        if (targetIdx < 0 || targetIdx >= static_cast<int>(nodes_.size())) return;
-        DockPane* target = nodes_[targetIdx].pane;
-        if (!target || target == dragged) return;
+        if (!targetPane && targetIdx >= 0 && targetIdx < static_cast<int>(nodes_.size())) {
+            if (nodes_[targetIdx].leaf) targetPane = activePaneOf(nodes_[targetIdx]);
+        }
+        if (!targetPane || targetPane == dragged) return;
+        if (findLeaf(targetPane) < 0) return;
 
-        restructure(dragged, target, side);
+        restructure(dragged, targetPane, side, floatRoot_);
     }
 
-    bool DockPanel::outsideHostWindow(float px, float py, float margin) const {
-        Window* w = window();
-        if (!w) return false;
-        return px < -margin || py < -margin ||
-            px > w->width() + margin || py > w->height() + margin;
+    bool DockPanel::outsideDockArea(float px, float py, float margin) const {
+        return px < x() - margin || py < y() - margin ||
+            px >= x() + width() + margin || py >= y() + height() + margin;
     }
 
     void DockPanel::detachPaneFrame(DockPane* pane) {
-        const int leaf = findLeaf(pane);
-        if (leaf >= 0) {
-            nodes_[leaf].pane = nullptr;
+        if (removePaneFromNodes(pane)) {
             compact();
+            syncAllLeaves();
         }
         for (std::size_t i = 0; i < panes_.size(); ++i) {
             if (panes_[i] == pane) {
@@ -1006,20 +1777,44 @@ namespace Kit {
                 break;
             }
         }
+        if (hoverTabPane_ == pane) { hoverTabPane_ = nullptr; hoverTabClose_ = false; }
+        if (tabClosePress_ == pane) tabClosePress_ = nullptr;
         Invalidate();
     }
 
     void DockPanel::tryTearOut(float px, float py) {
-        Window* host = window();
+        Window* sourceWin = window();
         DockPane* pane = dragPane_;
-        if (!host || !pane || !pane->content_) return;
-        if (!host->Supports(Capability::ChildWindow)) return;
+        if (!sourceWin || !pane || !pane->content_) return;
 
-        float pw = 300.0f, ph = 200.0f;
-        if (const int leaf = findLeaf(pane); leaf >= 0) {
-            pw = std::max(pw, nodes_[leaf].cw);
-            ph = std::max(ph, nodes_[leaf].ch);
+        // Every float window is a child of the MAIN window (never of another float window):
+        // closing float A then cannot destroy float B, and FloatRegistry entries stay valid.
+        DockPanel* rootHost = rootHostDock();
+        Window* mainWin = rootHost ? rootHost->window() : nullptr;
+        if (!mainWin) mainWin = sourceWin;
+        if (!mainWin->Supports(Capability::ChildWindow)) return;
+
+        // Size to the pane's natural content size, capped at the cell's current size
+        // so a tear never inflates past the original pane; apply the 15%-of-work-area
+        // floor so very small panes still open at a usable size.
+        int minWinW = 1, minWinH = 1;
+        FloatMinSizeFor(*mainWin, minWinW, minWinH);
+        const float minFloatW = static_cast<float>(minWinW);
+        const float minFloatH = static_cast<float>(minWinH);
+        float cellW = 0.0f, cellH = 0.0f;
+        const int leaf = findLeaf(pane);
+        if (leaf >= 0) {
+            cellW = std::max(0.0f, nodes_[leaf].cw);
+            cellH = std::max(0.0f, nodes_[leaf].ch);
         }
+        float natW = (pane->prefWidth() > 0.0f) ? pane->prefWidth() : pane->hintWidth();
+        float natH = (pane->prefHeight() > 0.0f) ? pane->prefHeight() : pane->hintHeight();
+        if (natW <= 0.0f) natW = cellW;
+        if (natH <= 0.0f) natH = cellH;
+        if (cellW > 0.0f) natW = std::min(natW, cellW);
+        if (cellH > 0.0f) natH = std::min(natH, cellH);
+        const float pw = std::max(minFloatW, natW);
+        const float ph = std::max(minFloatH, natH);
         const std::string title = pane->title_;
 
         std::unique_ptr<Widget> p = pane->releaseChild(*pane->content_);
@@ -1033,9 +1828,17 @@ namespace Kit {
 
         const int fww = static_cast<int>(pw);
         const int fhh = static_cast<int>(ph);
-        const int fx = static_cast<int>(px - pw * 0.35f);
-        const int fy = static_cast<int>(py - titleBarHeight_ * 0.5f);
-        Window& fw = host->CreateChildWindow(fx, fy, fww, fhh, ChildKind::Owned,
+        // Convert the source window's client point to screen, then to main-window client
+        // coordinates (CreateChildWindow positions are relative to the host client area).
+        int sox = 0, soy = 0, mox = 0, moy = 0;
+        sourceWin->GetClientOrigin(sox, soy);
+        mainWin->GetClientOrigin(mox, moy);
+        const float screenX = static_cast<float>(sox) + px;
+        const float screenY = static_cast<float>(soy) + py;
+        const int fx = static_cast<int>(screenX - pw * 0.35f - static_cast<float>(mox));
+        const int fy = static_cast<int>(screenY - titleBarHeight_ * 0.5f - static_cast<float>(moy));
+        // Borderless at birth (requirement 6): no framed flash, no border fallback.
+        Window& fw = mainWin->CreateChildWindow(fx, fy, fww, fhh, ChildKind::Owned,
             true);
         if (fw.IsClosed()) {
             DockPane& np = AddChild(DockPane(title));
@@ -1048,38 +1851,121 @@ namespace Kit {
             notifyDockChanged();
             return;
         }
-        DockPanel& fd = fw.AddWidget(DockPanel());
+
+        fw.SetMinimumSize(minWinW, minWinH);
+        fw.SetCenterOnResize(false);
+        fw.SetTitle(title);
+
+        // Float window frame: a window-level TitleBar (title + minimize/maximize/close)
+        // above the inner DockPanel, which keeps its own panel split/tab layer.
+        const Theme& theme = mainWin->theme();
+        Panel& frame = fw.AddWidget(Panel());
+        frame.SetDirection(FlexDirection::Column);
+        frame.SetGap(0.0f, 0.0f);
+        frame.SetPadding(0.0f, 0.0f, 0.0f, 0.0f);
+        Color4f frameBg = theme.dockPanel.background;
+        if (frameBg.a <= 0.0f) frameBg = theme.titleBar.barBackground;
+        if (frameBg.a <= 0.0f) frameBg = theme.bg;
+        frame.SetBackground(frameBg);
+
+        TitleBar& tb = frame.AddChild(TitleBar());
+        tb.SetTitleAtLeading(true);
+        tb.SetMinimizeEnabled(true);
+        tb.SetMaximizeEnabled(true);
+        tb.SetCloseEnabled(true);
+        tb.SetTitle(title);
+
+        DockPanel& fd = frame.AddChild(DockPanel());
+        fd.SetFlexGrow(1.0f);
         fd.floatRoot_ = true;
-        fd.hostDock_ = this;
+        // hostDock_ always points at the main root dock, even for nested tear-off,
+        // so closing an intermediate float can never orphan/strand this one.
+        fd.hostDock_ = rootHost;
         fd.floatWin_ = &fw;
+        fd.floatTitle_ = &tb;
+        fd.floatTitleText_ = title;
+        fd.tearSource_ = this;
 
         DockPane& np = fd.AddChild(DockPane(title));
         Widget& ref = np.adoptChild(std::move(p));
         np.setContent(ref);
         fd.panes_.push_back(&np);
         fd.attachPane(&np, DockSide::Center);
-        fw.SetTheme(host->theme());
+
+        DockPanel* fdPtr = &fd;
+        tb.SetOnClose([fdPtr] { fdPtr->requestFloatWindowClose(); });
+        // Window bar empty area drags the whole float window; buttons consume their own presses.
+        tb.SetOnBarPress([fdPtr](float x, float y) -> bool {
+            fdPtr->beginFloatWindowDrag(x, y);
+            return true;
+        });
+        tb.SetOnBarMove([fdPtr](float x, float y) {
+            fdPtr->updatePaneDrag(x, y);
+        });
+        tb.SetOnBarRelease([fdPtr](float x, float y) {
+            fdPtr->updatePaneDrag(x, y);
+            fdPtr->finishPaneDrag();
+        });
+        fw.SetOnClosed([fdPtr](Window&) { fdPtr->onFloatWindowClosed(); });
+
+        fw.SetTheme(theme);
         fw.Show();
 
+        registerFloat(&fd);
         floatDock_ = &fd;
         tornFollow_ = true;
         lastHostX_ = px;
         lastHostY_ = py;
         followDx_ = pw * 0.35f;
         followDy_ = titleBarHeight_ * 0.5f;
+        // Record screen-space follow coordinates on the new float itself so its
+        // finishFloatDrag never depends on a host's single-slot state.
+        fd.lastHostX_ = px;
+        fd.lastHostY_ = py;
+        fd.floatLastScreenX_ = screenX;
+        fd.floatLastScreenY_ = screenY;
         RequestWindowRedraw();
     }
 
     void DockPanel::floatFollowTo(float px, float py) {
         lastHostX_ = px;
         lastHostY_ = py;
-        if (!floatWin_) return;
-        if (!outsideHostWindow(px, py, 0.0f))
+        // During tear-off follow this method runs on the SOURCE dock (main dock or a
+        // float root); the new floating window lives on floatDock_. Coordinates are
+        // source-window client coordinates, so convert through screen space before
+        // positioning relative to the main host window.
+        DockPanel* fd = floatDock_;
+        if (!fd || !fd->floatWin_ || fd->floatWin_->IsClosed()) return;
+
+        Window* sw = window();
+        int sox = 0, soy = 0;
+        if (sw) sw->GetClientOrigin(sox, soy);
+        const float screenX = static_cast<float>(sox) + px;
+        const float screenY = static_cast<float>(soy) + py;
+        fd->floatLastScreenX_ = screenX;
+        fd->floatLastScreenY_ = screenY;
+
+        DockPanel* rootHost = rootHostDock();
+        Window* rw = rootHost ? rootHost->window() : nullptr;
+        if (rw) {
+            int rox = 0, roy = 0;
+            rw->GetClientOrigin(rox, roy);
+            fd->floatWin_->SetPositionRelativeToHost(
+                static_cast<int>(screenX - followDx_) - rox,
+                static_cast<int>(screenY - followDy_) - roy);
+        }
+
+        // Preview the dock under the pointer: this source while inside its own rect,
+        // otherwise peer floats / the main host dock.
+        const bool insideSelf = px >= x() && px < x() + width() &&
+            py >= y() && py < y() + height();
+        if (insideSelf) {
+            clearExternalPreviewTarget();
             previewExternalDrop(px, py);
-        else
+        } else {
             clearExternalPreview();
-        floatWin_->SetPositionRelativeToHost(
-            static_cast<int>(px - followDx_), static_cast<int>(py - followDy_));
+            updateExternalPreviewAtScreen(screenX, screenY);
+        }
     }
 
     void DockPanel::previewExternalDrop(float px, float py) {
@@ -1101,22 +1987,93 @@ namespace Kit {
         RequestWindowRedraw();
     }
 
+    bool DockPanel::findDropTargetAtScreen(float screenX, float screenY,
+        DockPanel*& targetDock, float& clientX, float& clientY,
+        int& nodeIdx, DockSide& side) const {
+        targetDock = nullptr;
+        nodeIdx = -1;
+        side = DockSide::Center;
+        clientX = clientY = 0.0f;
+
+        auto tryDock = [&](DockPanel* dock) -> bool {
+            if (!dock || dock == this) return false;
+            Window* w = dock->floatRoot_ ? dock->floatWin_ : dock->window();
+            if (!w || w->IsClosed()) return false;
+            int ox = 0, oy = 0;
+            w->GetClientOrigin(ox, oy);
+            const float cx = screenX - static_cast<float>(ox);
+            const float cy = screenY - static_cast<float>(oy);
+            if (cx < 0.0f || cy < 0.0f ||
+                cx >= static_cast<float>(w->width()) ||
+                cy >= static_cast<float>(w->height()))
+                return false;
+            int idx = -1;
+            DockSide s = DockSide::Center;
+            if (!dock->computeDropTarget(cx, cy, idx, s)) return false;
+            targetDock = dock;
+            clientX = cx;
+            clientY = cy;
+            nodeIdx = idx;
+            side = s;
+            return true;
+        };
+
+        // Peer floating windows first (topmost/recent first), then the host.
+        auto& reg = FloatRegistry();
+        for (auto it = reg.rbegin(); it != reg.rend(); ++it) {
+            DockPanel* d = *it;
+            if (!d || d == this || d == floatDock_ || !d->floatRoot_) continue;
+            if (tryDock(d)) return true;
+        }
+        if (hostDock_ && tryDock(hostDock_)) return true;
+        return false;
+    }
+
+    void DockPanel::updateExternalPreviewAtScreen(float screenX, float screenY) {
+        DockPanel* target = nullptr;
+        float cx = 0.0f, cy = 0.0f;
+        int idx = -1;
+        DockSide side = DockSide::Center;
+        const bool ok = findDropTargetAtScreen(screenX, screenY,
+            target, cx, cy, idx, side);
+        (void)idx;
+        (void)side;
+
+        if (extTargetDock_ && (!ok || extTargetDock_ != target)) {
+            if (extTargetDock_ != this) extTargetDock_->clearExternalPreview();
+            extTargetDock_ = nullptr;
+        }
+        if (ok && target) {
+            extTargetDock_ = target;
+            target->previewExternalDrop(cx, cy);
+        }
+    }
+
+    void DockPanel::clearExternalPreviewTarget() {
+        if (!extTargetDock_) return;
+        if (extTargetDock_ != this) extTargetDock_->clearExternalPreview();
+        extTargetDock_ = nullptr;
+    }
+
     bool DockPanel::adoptTornPane(const std::string& title, std::unique_ptr<Widget> content,
-        float px, float py) {
+        float px, float py, bool allowMerge) {
         if (!content) return false;
 
         int idx = -1;
         DockSide side = DockSide::Center;
-        computeDropTarget(px, py, idx, side);
+        const bool ok = computeDropTarget(px, py, idx, side);
 
         DockPane& pane = AddChild(DockPane(title));
         Widget& ref = pane.adoptChild(std::move(content));
         pane.setContent(ref);
         panes_.push_back(&pane);
         attachPane(&pane, DockSide::Center);
-        if (idx >= 0 && idx < static_cast<int>(nodes_.size()) &&
-            nodes_[idx].pane && nodes_[idx].pane != &pane)
-            restructure(&pane, nodes_[idx].pane, side);
+        if (ok && idx >= 0 && idx < static_cast<int>(nodes_.size()) &&
+            nodes_[idx].leaf) {
+            DockPane* target = activePaneOf(nodes_[idx]);
+            if (target && target != &pane)
+                restructure(&pane, target, side, allowMerge);
+        }
 
         Invalidate();
         notifyDockChanged();
@@ -1133,63 +2090,268 @@ namespace Kit {
         const float screenY = static_cast<float>(oy) + py;
         floatLastScreenX_ = screenX;
         floatLastScreenY_ = screenY;
+        if (std::fabs(screenX - floatPressScreenX_) > 3.0f ||
+            std::fabs(screenY - floatPressScreenY_) > 3.0f)
+            floatMoved_ = true;
 
         const int nx = static_cast<int>(screenX - dragGrabX_);
         const int ny = static_cast<int>(screenY - dragGrabY_);
         floatWin_->SetPosition(nx, ny);
 
-        if (hostDock_ && hostDock_->window()) {
-            int hox = 0, hoy = 0;
-            hostDock_->window()->GetClientOrigin(hox, hoy);
-            hostDock_->previewExternalDrop(screenX - static_cast<float>(hox),
-                screenY - static_cast<float>(hoy));
+        // Preview on whichever dock (host or peer float) is under the pointer.
+        updateExternalPreviewAtScreen(screenX, screenY);
+    }
+
+    void DockPanel::beginFloatWindowDrag(float px, float py) {
+        if (!floatRoot_ || !floatWin_ || floatWin_->IsClosed()) return;
+        dragging_ = false;
+        tornFollow_ = false;
+        floatDrag_ = true;
+        floatMoved_ = false;
+        dragPane_ = nullptr;
+        dragGrabX_ = px;
+        dragGrabY_ = py;
+        dropNode_ = -1;
+        dropSide_ = DockSide::Center;
+        dropTargetPane_ = nullptr;
+        dropTargetContent_ = nullptr;
+        int ox = 0, oy = 0;
+        floatWin_->GetClientOrigin(ox, oy);
+        floatPressScreenX_ = static_cast<float>(ox) + px;
+        floatPressScreenY_ = static_cast<float>(oy) + py;
+        floatLastScreenX_ = floatPressScreenX_;
+        floatLastScreenY_ = floatPressScreenY_;
+    }
+
+    void DockPanel::requestFloatWindowClose() {
+        if (!floatRoot_ || !floatWin_) return;
+        Window* w = floatWin_;
+        onFloatWindowClosed();
+        if (w && !w->IsClosed()) w->Close();
+    }
+
+    void DockPanel::onFloatWindowClosed() {
+        // Idempotent: requestFloatWindowClose() runs this first, then the
+        // native close path (OnNativeClosed -> m_onClosed) calls it again.
+        // floatWin_ is cleared at the end of the first run, so the re-entry
+        // from the callback stack is a no-op.
+        if (!floatRoot_ || !floatWin_) return;
+        unregisterFloat(this);
+        clearExternalPreviewTarget();
+        if (DockPanel* h = hostDock_) {
+            if (h->floatDock_ == this) h->floatDock_ = nullptr;
+            if (h->tearSource_ == this) h->tearSource_ = nullptr;
+            hostDock_ = nullptr;
         }
+        if (DockPanel* s = tearSource_) {
+            if (s->floatDock_ == this) s->floatDock_ = nullptr;
+            tearSource_ = nullptr;
+        }
+        if (DockPanel* f = floatDock_) {
+            if (f->hostDock_ == this) f->hostDock_ = nullptr;
+            if (f->tearSource_ == this) f->tearSource_ = nullptr;
+            floatDock_ = nullptr;
+        }
+        for (DockPanel* d : FloatRegistry()) {
+            if (!d || d == this) continue;
+            if (d->hostDock_ == this) d->hostDock_ = nullptr;
+            if (d->floatDock_ == this) d->floatDock_ = nullptr;
+            if (d->tearSource_ == this) d->tearSource_ = nullptr;
+            if (d->extTargetDock_ == this) d->extTargetDock_ = nullptr;
+        }
+        floatWin_ = nullptr;
+        floatTitle_ = nullptr;
+        floatDrag_ = false;
+        floatMoved_ = false;
+        tornFollow_ = false;
+        resizing_ = false;
+        resizeMask_ = 0;
+        dragPane_ = nullptr;
+        Invalidate();
     }
 
     void DockPanel::finishFloatDrag() {
         const bool fromFloatTitle = floatDrag_;
+        const bool moved = floatMoved_;
         floatDrag_ = false;
-        if (!hostDock_ || !floatWin_ || panes_.empty()) return;
-        Window* hw = hostDock_->window();
-        if (!hw) return;
+        floatMoved_ = false;
 
-        float hx = 0.0f, hy = 0.0f;
-        if (fromFloatTitle) {
-            int hox = 0, hoy = 0;
-            hw->GetClientOrigin(hox, hoy);
-            hx = floatLastScreenX_ - static_cast<float>(hox);
-            hy = floatLastScreenY_ - static_cast<float>(hoy);
-        }
-        else {
-            hx = hostDock_->lastHostX_;
-            hy = hostDock_->lastHostY_;
-        }
+        clearExternalPreviewTarget();
+        if (hostDock_) hostDock_->clearExternalPreview();
 
-        hostDock_->clearExternalPreview();
-
-        if (hx < 0.0f || hy < 0.0f ||
-            hx >= static_cast<float>(hw->width()) || hy >= static_cast<float>(hw->height()))
+        if (!floatWin_ || panes_.empty()) {
+            dragPane_ = nullptr;
             return;
+        }
+        if (fromFloatTitle && !moved) {
+            // A plain click on the floating window's title bar: no drop.
+            dragPane_ = nullptr;
+            RequestWindowRedraw();
+            return;
+        }
 
-        DockPane* pane = panes_.front();
-        if (!pane || !pane->content_) return;
-        const std::string title = pane->title_;
-        std::unique_ptr<Widget> p = pane->releaseChild(*pane->content_);
-        pane->content_ = nullptr;
-        if (!p) return;
+        DockPanel* targetDock = nullptr;
+        float cx = 0.0f, cy = 0.0f;
+        int idx = -1;
+        DockSide side = DockSide::Center;
+        const bool ok = findDropTargetAtScreen(floatLastScreenX_, floatLastScreenY_,
+            targetDock, cx, cy, idx, side);
+        (void)idx;
+        (void)side;
+        if (targetDock) targetDock->clearExternalPreview();
+        dragPane_ = nullptr;
 
-        hostDock_->adoptTornPane(title, std::move(p), hx, hy);
-        hostDock_->floatDock_ = nullptr;
-        floatWin_->Close();
+        if (!ok || !targetDock) {
+            // Dropped outside every dock: stay floating where the window was left.
+            RequestWindowRedraw();
+            return;
+        }
+
+        // Move the complete float dock (all panes, splits and tab groups) into the
+        // target dock so its internal layout is preserved; single-pane floats behave
+        // exactly like a torn pane (Center merges as a tab, edges split).
+        if (!targetDock->adoptFloatDock(*this, cx, cy)) {
+            RequestWindowRedraw();
+            return;
+        }
+
+        Window* w = floatWin_;
+        unregisterFloat(this);
+        onFloatWindowClosed();
+        if (w && !w->IsClosed()) w->Close();
+    }
+
+    bool DockPanel::adoptFloatDock(DockPanel& src, float px, float py) {
+        if (&src == this) return false;
+        if (src.root_ < 0 || src.panes_.empty()) return false;
+
+        int idx = -1;
+        DockSide side = DockSide::Center;
+        const bool ok = computeDropTarget(px, py, idx, side);
+        if (!ok && root_ >= 0) return false;
+        if (ok && (idx < 0 || idx >= static_cast<int>(nodes_.size()) || !nodes_[idx].leaf))
+            return false;
+
+        const int srcRoot = src.root_;
+        if (srcRoot < 0 || srcRoot >= static_cast<int>(src.nodes_.size())) return false;
+        const bool srcSingleLeaf = src.nodes_[srcRoot].leaf;
+        const std::vector<DockPane*> srcRootPanes = src.nodes_[srcRoot].panes;
+        const int srcRootActive = src.nodes_[srcRoot].active;
+        const float srcRootScroll = src.nodes_[srcRoot].tabScroll;
+
+        // Move pane widgets from src into this dock; the DockPane objects (and their
+        // TitleBar callbacks) keep their heap addresses and only change parents.
+        std::vector<DockPane*> movedPanes;
+        movedPanes.reserve(src.panes_.size());
+        for (DockPane* p : src.panes_) {
+            if (!p) continue;
+            std::unique_ptr<Widget> pw = src.releaseChild(*p);
+            if (!pw) continue;
+            adoptChild(std::move(pw));
+            panes_.push_back(p);
+            movedPanes.push_back(p);
+        }
+        if (movedPanes.empty()) return false;
+
+        auto cloneSubtree = [&](auto&& self, int si) -> int {
+            const Node& sn = src.nodes_[si];
+            if (sn.leaf) {
+                Node nn;
+                nn.leaf = true;
+                nn.panes = sn.panes;
+                nn.active = sn.active;
+                nn.tabScroll = sn.tabScroll;
+                nodes_.push_back(std::move(nn));
+                return static_cast<int>(nodes_.size()) - 1;
+            }
+            const int f = self(self, sn.first);
+            const int s = self(self, sn.second);
+            Node nn;
+            nn.leaf = false;
+            nn.horizontal = sn.horizontal;
+            nn.ratio = sn.ratio;
+            nn.first = f;
+            nn.second = s;
+            nodes_.push_back(nn);
+            return static_cast<int>(nodes_.size()) - 1;
+        };
+
+        auto finishTransfer = [&]() {
+            src.panes_.clear();
+            src.nodes_.clear();
+            src.root_ = -1;
+            src.hoverTabPane_ = nullptr;
+            src.hoverTabClose_ = false;
+            src.tabClosePress_ = nullptr;
+            syncAllLeaves();
+            Invalidate();
+            RequestWindowRedraw();
+            notifyDockChanged();
+        };
+
+        if (root_ < 0) {
+            const int br = cloneSubtree(cloneSubtree, srcRoot);
+            root_ = br;
+            finishTransfer();
+            return true;
+        }
+
+        // Center drop of a single-leaf float (one pane or a tab group) merges its
+        // panes into the target cell's tab group, preserving their tab order.
+        if (ok && side == DockSide::Center && srcSingleLeaf) {
+            Node& tn = nodes_[idx];
+            const int base = static_cast<int>(tn.panes.size());
+            tn.panes.insert(tn.panes.end(), srcRootPanes.begin(), srcRootPanes.end());
+            tn.active = base + std::clamp(srcRootActive, 0,
+                std::max(0, static_cast<int>(srcRootPanes.size()) - 1));
+            if (tn.tabScroll <= 0.0f) tn.tabScroll = srcRootScroll;
+            finishTransfer();
+            return true;
+        }
+
+        // Split insertion: wrap the target cell and the transferred layout block in a
+        // new split so both the target cell and the float's internal structure survive.
+        const int blockRoot = cloneSubtree(cloneSubtree, srcRoot);
+        DockSide eff = side;
+        if (eff == DockSide::Center) eff = DockSide::Right;
+        const bool horizontal = (eff == DockSide::Left || eff == DockSide::Right);
+        const bool blockFirst = (eff == DockSide::Left || eff == DockSide::Top);
+
+        if (ok) {
+            const Node old = nodes_[idx];
+            const int oldLeaf = newLeafWith(old.panes, old.active);
+            nodes_[oldLeaf].tabScroll = old.tabScroll;
+            Node split;
+            split.leaf = false;
+            split.horizontal = horizontal;
+            split.ratio = 0.5f;
+            split.first = blockFirst ? blockRoot : oldLeaf;
+            split.second = blockFirst ? oldLeaf : blockRoot;
+            nodes_[idx] = split;
+        } else {
+            Node split;
+            split.leaf = false;
+            split.horizontal = horizontal;
+            split.ratio = 0.5f;
+            split.first = blockFirst ? blockRoot : root_;
+            split.second = blockFirst ? root_ : blockRoot;
+            nodes_.push_back(split);
+            root_ = static_cast<int>(nodes_.size()) - 1;
+        }
+        finishTransfer();
+        return true;
     }
 
     bool DockPanel::resizeZoneAt(float px, float py, unsigned& mask) const {
         mask = 0;
         if (!floatRoot_) return false;
         constexpr float kEdge = 6.0f;
-        if (px > width() - kEdge) mask |= 1u << 1;
-        else if (px < kEdge) mask |= 1u << 0;
-        if (py > height() - kEdge) mask |= 1u << 2;
+        // MouseEvent positions are window-client coordinates; convert to this dock's box.
+        const float rx = px - x();
+        const float ry = py - y();
+        if (rx > width() - kEdge) mask |= 1u << 1;
+        else if (rx < kEdge) mask |= 1u << 0;
+        if (ry > height() - kEdge) mask |= 1u << 2;
         return mask != 0;
     }
 
@@ -1200,7 +2362,11 @@ namespace Kit {
         floatWin_->GetClientOrigin(ox, oy);
         const float dx = (static_cast<float>(ox) + px) - rsGrabScreenX_;
         const float dy = (static_cast<float>(oy) + py) - rsGrabScreenY_;
-        constexpr float kMinW = 220.0f, kMinH = 140.0f;
+        // Same 15%-of-work-area floor as the tear-off size and SetMinimumSize.
+        int minWinW = 1, minWinH = 1;
+        FloatMinSizeFor(*floatWin_, minWinW, minWinH);
+        const float kMinW = static_cast<float>(minWinW);
+        const float kMinH = static_cast<float>(minWinH);
 
         float nx = rsWinX_, ny = rsWinY_, nw = rsWinW_, nh = rsWinH_;
         if (resizeMask_ & (1u << 1)) nw = std::max(kMinW, rsWinW_ + dx);
@@ -1217,8 +2383,19 @@ namespace Kit {
         Widget* content = pane.content();
 
         if (floatRoot_ && floatWin_) {
-            if (hostDock_) hostDock_->floatDock_ = nullptr;
-            floatWin_->Close();
+            // A floating window with a tab group closes only the clicked tab.
+            if (panes_.size() > 1 && content && onPaneCloseRequest_) {
+                onPaneCloseRequest_(*this, content);
+                return;
+            }
+            if (panes_.size() > 1 && content) {
+                // Hide (same default as a main dock close): never destroy the pane
+                // whose title bar callback is still on the stack.
+                HidePane(*content);
+                return;
+            }
+            // The last pane / window: close through the unified float cleanup.
+            requestFloatWindowClose();
             return;
         }
 
@@ -1248,6 +2425,37 @@ namespace Kit {
             return true;
         }
 
+        // Tab strip scroll arrows (when tabs overflow the cell width).
+        int arrowLeaf = -1;
+        bool arrowLeft = false;
+        if (tabScrollArrowAt(e.x, e.y, arrowLeaf, arrowLeft)) {
+            scrollTabs(arrowLeaf, arrowLeft ? -kTabScrollStep : kTabScrollStep);
+            e.accept();
+            return true;
+        }
+
+        // Multi-pane tab strip: click switches tabs, drag moves the pane, close button closes it.
+        DockPane* tabPane = nullptr;
+        bool onClose = false;
+        if (tabAt(e.x, e.y, tabPane, onClose)) {
+            const int leaf = findLeaf(tabPane);
+            if (leaf >= 0) {
+                if (onClose) {
+                    tabClosePress_ = tabPane;
+                    RequestWindowRedraw();
+                    e.accept();
+                    return true;
+                }
+                if (activePaneOf(nodes_[leaf]) != tabPane)
+                    setActiveTab(leaf, tabPane);
+                beginPaneDrag(*tabPane, e.x, e.y);
+                tabDragCapture_ = dragging_ || floatDrag_;
+                RequestWindowRedraw();
+                e.accept();
+                return true;
+            }
+        }
+
         const int idx = hitSplitter(e.x, e.y);
         if (idx >= 0) {
             splitDragging_ = true;
@@ -1272,18 +2480,33 @@ namespace Kit {
             e.accept();
             return true;
         }
+        if (floatRoot_ && floatDrag_) {
+            updatePaneDrag(e.x, e.y);
+            e.accept();
+            return true;
+        }
         if (dragging_) {
             updatePaneDrag(e.x, e.y);
             e.accept();
             return true;
         }
+
+        DockPane* tabPane = nullptr;
+        bool onClose = false;
+        tabAt(e.x, e.y, tabPane, onClose);
+        if (tabPane != hoverTabPane_ || onClose != hoverTabClose_) {
+            hoverTabPane_ = tabPane;
+            hoverTabClose_ = onClose;
+            RequestWindowRedraw();
+        }
+
         const int idx = hitSplitter(e.x, e.y);
         if (idx != hoverSplitNode_) {
             hoverSplitNode_ = idx;
             RequestWindowRedraw();
             return idx >= 0;
         }
-        return false;
+        return tabPane != nullptr;
     }
 
     bool DockPanel::OnMouseRelease(MouseEvent& e) {
@@ -1301,12 +2524,50 @@ namespace Kit {
             e.accept();
             return true;
         }
+        if (tabClosePress_) {
+            DockPane* pane = tabClosePress_;
+            tabClosePress_ = nullptr;
+            DockPane* hitPane = nullptr;
+            bool hitClose = false;
+            const bool fire = tabAt(e.x, e.y, hitPane, hitClose) &&
+                hitPane == pane && hitClose;
+            RequestWindowRedraw();
+            if (fire) requestPaneClose(*pane);
+            e.accept();
+            return true;
+        }
+        if (tabDragCapture_) {
+            tabDragCapture_ = false;
+            finishPaneDrag();
+            e.accept();
+            return true;
+        }
+        return false;
+    }
+
+    bool DockPanel::OnMouseWheel(MouseEvent& e) {
+        for (std::size_t i = 0; i < nodes_.size(); ++i) {
+            const Node& n = nodes_[i];
+            if (!n.leaf || n.cw <= 0.0f || n.ch <= 0.0f) continue;
+            if (visiblePaneCount(n) <= 1) continue;
+            const float stripH = std::min(tabStripHeight(), n.ch);
+            if (e.x < n.cx || e.x >= n.cx + n.cw ||
+                e.y < n.cy || e.y >= n.cy + stripH) continue;
+            const TabMetrics m = tabMetrics(n);
+            if (!m.overflow) continue;
+            const float delta = -static_cast<float>(e.wheelDelta) / 120.0f * kTabScrollStep;
+            scrollTabs(static_cast<int>(i), delta);
+            e.accept();
+            return true;
+        }
         return false;
     }
 
     void DockPanel::OnMouseLeave() {
-        if (hoverSplitNode_ < 0) return;
+        if (hoverSplitNode_ < 0 && !hoverTabPane_) return;
         hoverSplitNode_ = -1;
+        hoverTabPane_ = nullptr;
+        hoverTabClose_ = false;
         RequestWindowRedraw();
     }
 

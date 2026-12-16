@@ -801,6 +801,7 @@ namespace Plat {
 		bool m_maximized = false;
 		bool m_fullscreen = false;
 		bool m_borderless = false;
+		bool m_borderlessResize = false;
 		bool m_dark = false;
 		int  m_xsDark = 0;
 		unsigned int m_backdrop = 0;
@@ -814,6 +815,9 @@ namespace Plat {
 
 		bool m_centerOnResize = true;
 		bool m_resizable = true;
+
+		bool m_cursorGlyphApplied = false;
+		Kit::Cursor m_cursorGlyph = Kit::Cursor::Arrow;
 
 		bool m_isChild = false;
 		bool m_isOwned = false;
@@ -1006,7 +1010,8 @@ namespace Plat {
 			if (!m_resizable) deco &= ~MWM_DECOR_RESIZEH;
 
 			unsigned long funcs = MWM_FUNC_MOVE;
-			if (m_resizable)     funcs |= MWM_FUNC_RESIZE;
+			if (m_resizable || (m_borderless && m_borderlessResize))
+				funcs |= MWM_FUNC_RESIZE;
 			if (m_minBtnEnabled) funcs |= MWM_FUNC_MINIMIZE;
 			if (m_maxBtnEnabled) funcs |= MWM_FUNC_MAXIMIZE;
 			if (m_closeBtnEnabled) funcs |= MWM_FUNC_CLOSE;
@@ -1028,7 +1033,8 @@ namespace Plat {
 			Atom acts[8];
 			int n = 0;
 			acts[n++] = XS().netWmActionMove;
-			if (m_resizable)      acts[n++] = XS().netWmActionResize;
+			if (m_resizable || (m_borderless && m_borderlessResize))
+				acts[n++] = XS().netWmActionResize;
 			if (m_minBtnEnabled)  acts[n++] = XS().netWmActionMinimize;
 			if (m_maxBtnEnabled) {
 				acts[n++] = XS().netWmActionMaxHorz;
@@ -1044,6 +1050,165 @@ namespace Plat {
 			ApplySizeHints();
 			ApplyMotifHints();
 			ApplyAllowedActions();
+		}
+
+		// Edge/corner hit test for borderless resizing. Returns the EWMH
+		// _NET_WM_MOVERESIZE direction code, or -1 outside the 8px band or when
+		// borderless resizing is not active (mirrors Win32's WM_NCHITTEST band).
+		int ResizeEdgeAt(int x, int y) const {
+			if (!m_borderless || !m_borderlessResize) return -1;
+			if (m_minimized || m_maximized || m_fullscreen) return -1;
+			if (m_isChild || m_popup) return -1;
+			if (m_w <= 0 || m_h <= 0) return -1;
+			constexpr int EDGE = 8;
+			const bool left   = x < EDGE;
+			const bool right  = x >= m_w - EDGE;
+			const bool top    = y < EDGE;
+			const bool bottom = y >= m_h - EDGE;
+			if (left && top)     return 0;   // TOPLEFT
+			if (right && top)    return 2;   // TOPRIGHT
+			if (right && bottom) return 4;   // BOTTOMRIGHT
+			if (left && bottom)  return 6;   // BOTTOMLEFT
+			if (top)    return 1;            // TOP
+			if (right)  return 3;            // RIGHT
+			if (bottom) return 5;            // BOTTOM
+			if (left)   return 7;            // LEFT
+			return -1;
+		}
+
+		// Maps an EWMH resize direction (TOPLEFT=0, TOP=1, TOPRIGHT=2,
+		// RIGHT=3, BOTTOMRIGHT=4, BOTTOM=5, BOTTOMLEFT=6, LEFT=7) to a cursor.
+		static Kit::Cursor EdgeCursor(int edge) {
+			switch (edge) {
+			case 0: case 4: return Kit::Cursor::SizeNWSE;   // TOPLEFT / BOTTOMRIGHT
+			case 2: case 6: return Kit::Cursor::SizeNESW;   // TOPRIGHT / BOTTOMLEFT
+			case 1: case 5: return Kit::Cursor::SizeNS;     // TOP / BOTTOM
+			case 3: case 7: return Kit::Cursor::SizeWE;     // RIGHT / LEFT
+			default:        return Kit::Cursor::Arrow;
+			}
+		}
+
+		// The core X11 cursor font has no diagonal resize glyphs, so build a
+		// two-color double-headed diagonal arrow with XCreatePixmapCursor.
+		// nwse == true draws "\" (top-left <-> bottom-right), false draws "/".
+		static ::Cursor CreateDiagResizeCursor(Display* dpy, bool nwse) {
+			constexpr int S = 16;
+			const ::Window root = DefaultRootWindow(dpy);
+			const Pixmap src = XCreatePixmap(dpy, root, S, S, 1);
+			const Pixmap msk = XCreatePixmap(dpy, root, S, S, 1);
+			XGCValues gv{};
+			const GC gc = XCreateGC(dpy, src, 0, &gv);
+			XSetForeground(dpy, gc, 0);
+			XFillRectangle(dpy, src, gc, 0, 0, S, S);
+			XFillRectangle(dpy, msk, gc, 0, 0, S, S);
+			XSetForeground(dpy, gc, 1);
+			XSetLineAttributes(dpy, gc, 1, LineSolid, CapButt, JoinMiter);
+
+			auto drawArrow = [&](Drawable d, int width) {
+				XSetLineAttributes(dpy, gc, width, LineSolid, CapButt, JoinMiter);
+				if (nwse) {
+					XDrawLine(dpy, d, gc, 2, 2, 13, 13);
+					XDrawLine(dpy, d, gc, 2, 2, 8, 2);
+					XDrawLine(dpy, d, gc, 2, 2, 2, 8);
+					XDrawLine(dpy, d, gc, 13, 13, 7, 13);
+					XDrawLine(dpy, d, gc, 13, 13, 13, 7);
+				} else {
+					XDrawLine(dpy, d, gc, 13, 2, 2, 13);
+					XDrawLine(dpy, d, gc, 13, 2, 7, 2);
+					XDrawLine(dpy, d, gc, 13, 2, 13, 8);
+					XDrawLine(dpy, d, gc, 2, 13, 8, 13);
+					XDrawLine(dpy, d, gc, 2, 13, 2, 7);
+				}
+			};
+			drawArrow(msk, 3);
+			drawArrow(src, 1);
+
+			XColor black{};
+			XColor white{};
+			black.red = black.green = black.blue = 0;
+			white.red = white.green = white.blue = 0xFFFF;
+			const ::Cursor cur = XCreatePixmapCursor(dpy, src, msk, &black, &white, 8, 8);
+			XFreeGC(dpy, gc);
+			XFreePixmap(dpy, src);
+			XFreePixmap(dpy, msk);
+			return cur;
+		}
+
+		void ApplyCursorGlyph(Kit::Cursor c) {
+			if (!Alive()) return;
+			if (m_cursorGlyphApplied && m_cursorGlyph == c) return;
+			Display* dpy = m_dpy;
+
+			struct Cache {
+				Display* dpy = nullptr;
+				::Cursor cur[11] = {};
+			};
+			static Cache cache;
+
+			static const unsigned int glyph[11] = {
+				XC_left_ptr,
+				XC_hand2,
+				XC_xterm,
+				XC_X_cursor,
+				XC_watch,
+				XC_hand1,
+				XC_fleur,
+				XC_sb_h_double_arrow,
+				XC_sb_v_double_arrow,
+				0,
+				0,
+			};
+
+			const int idx = static_cast<int>(c);
+			if (idx < 0 || idx >= 11) return;
+
+			if (cache.dpy != dpy) {
+				cache = Cache{};
+				cache.dpy = dpy;
+			}
+			if (!cache.cur[idx]) {
+				if (c == Kit::Cursor::SizeNWSE)
+					cache.cur[idx] = CreateDiagResizeCursor(dpy, true);
+				else if (c == Kit::Cursor::SizeNESW)
+					cache.cur[idx] = CreateDiagResizeCursor(dpy, false);
+				else
+					cache.cur[idx] = XCreateFontCursor(dpy, glyph[idx]);
+			}
+
+			if (c == Kit::Cursor::Arrow) XUndefineCursor(dpy, m_win);
+			else                        XDefineCursor(dpy, m_win, cache.cur[idx]);
+			XFlush(dpy);
+			m_cursorGlyph = c;
+			m_cursorGlyphApplied = true;
+		}
+
+		// Sends _NET_WM_MOVERESIZE to the root window; direction is an EWMH
+		// code (8 = MOVE, 0..7 = resize edges). Returns true if it was sent.
+		bool SendNetWmMoveResize(long direction) {
+			if (!Alive()) return false;
+			::Window root = RootWindow(m_dpy, m_screen);
+			::Window child = 0;
+			int rx = 0, ry = 0, wx = 0, wy = 0;
+			unsigned int mask = 0;
+			if (!XQueryPointer(m_dpy, m_win, &root, &child, &rx, &ry, &wx, &wy, &mask))
+				return false;
+
+			XUngrabPointer(m_dpy, CurrentTime);
+
+			XEvent e{};
+			e.xclient.type = ClientMessage;
+			e.xclient.window = m_win;
+			e.xclient.message_type = XS().netWmMoveResize;
+			e.xclient.format = 32;
+			e.xclient.data.l[0] = rx;
+			e.xclient.data.l[1] = ry;
+			e.xclient.data.l[2] = direction;
+			e.xclient.data.l[3] = 1;
+			e.xclient.data.l[4] = 1;
+			XSendEvent(m_dpy, root, False,
+				SubstructureNotifyMask | SubstructureRedirectMask, &e);
+			XFlush(m_dpy);
+			return true;
 		}
 
 		void NativeGone(::Window xid) {
@@ -1177,6 +1342,16 @@ namespace Plat {
 			m_lastMouseX = ev.xmotion.x;
 			m_lastMouseY = ev.xmotion.y;
 
+			if (m_borderless && m_borderlessResize && !m_minimized &&
+				!m_maximized && !m_fullscreen && !m_isChild && !m_popup) {
+				const int edge = ResizeEdgeAt(ev.xmotion.x, ev.xmotion.y);
+				if (edge >= 0) {
+					ApplyCursorGlyph(EdgeCursor(edge));
+				} else {
+					ApplyCursorGlyph(Kit::Cursor::Arrow);
+				}
+			}
+
 			Event e;
 			e.kind = EventKind::MouseMove;
 			e.x = static_cast<float>(ev.xmotion.x);
@@ -1224,6 +1399,12 @@ namespace Plat {
 				e.mods = ModsFromState(ev.xbutton.state);
 				Emit(e);
 				break;
+			}
+
+			if (b == 1) {
+				const int edge = ResizeEdgeAt(ev.xbutton.x, ev.xbutton.y);
+				if (edge >= 0 && SendNetWmMoveResize(edge))
+					break;   // resize started: do not emit MouseDown
 			}
 
 			Event e;
@@ -2844,6 +3025,23 @@ namespace Plat {
 		XFlush(m_impl->m_dpy);
 	}
 
+	void X11Window::SetBorderlessResizable(bool on) {
+		if (!m_impl->Alive()) return;
+		if (m_impl->m_borderlessResize == on) return;
+		m_impl->m_borderlessResize = on;
+		if (!on && (m_impl->m_cursorGlyph == Kit::Cursor::SizeWE ||
+		            m_impl->m_cursorGlyph == Kit::Cursor::SizeNS ||
+		            m_impl->m_cursorGlyph == Kit::Cursor::SizeNWSE ||
+		            m_impl->m_cursorGlyph == Kit::Cursor::SizeNESW))
+			m_impl->ApplyCursorGlyph(Kit::Cursor::Arrow);
+		m_impl->ApplyMotifHints();
+		m_impl->ApplyAllowedActions();
+	}
+
+	bool X11Window::IsBorderlessResizable() const {
+		return m_impl->m_borderlessResize;
+	}
+
 	void X11Window::SetFullscreen(bool on) {
 		if (!m_impl->Alive()) return;
 		if (m_impl->m_minimized) return;
@@ -2907,41 +3105,7 @@ namespace Plat {
 	}
 
 	void X11Window::SetMouseCursor(Kit::Cursor c) {
-		if (!m_impl->Alive()) return;
-		Display* dpy = m_impl->m_dpy;
-
-		struct Cache {
-			Display* dpy = nullptr;
-			::Cursor cur[9] = {};
-		};
-		static Cache cache;
-
-		static const unsigned int glyph[9] = {
-			XC_left_ptr,
-			XC_hand2,
-			XC_xterm,
-			XC_X_cursor,
-			XC_watch,
-			XC_hand1,
-			XC_fleur,
-			XC_sb_h_double_arrow,
-			XC_sb_v_double_arrow,
-		};
-
-		const int idx = static_cast<int>(c);
-		if (idx < 0 || idx >= 9) return;
-
-		if (cache.dpy != dpy) {
-			cache = Cache{};
-			cache.dpy = dpy;
-		}
-		if (!cache.cur[idx]) {
-			cache.cur[idx] = XCreateFontCursor(dpy, glyph[idx]);
-		}
-
-		if (c == Kit::Cursor::Arrow) XUndefineCursor(dpy, m_impl->m_win);
-		else                        XDefineCursor(dpy, m_impl->m_win, cache.cur[idx]);
-		XFlush(dpy);
+		m_impl->ApplyCursorGlyph(c);
 	}
 
 	namespace {

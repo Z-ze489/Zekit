@@ -386,6 +386,8 @@ namespace {
 		case Kit::Cursor::Grabbing:   return "grabbing";
 		case Kit::Cursor::SizeWE:     return "ew-resize";
 		case Kit::Cursor::SizeNS:     return "ns-resize";
+		case Kit::Cursor::SizeNWSE:   return "nwse-resize";
+		case Kit::Cursor::SizeNESW:   return "nesw-resize";
 		}
 		return "default";
 	}
@@ -449,6 +451,7 @@ namespace Plat {
 		bool maximized = false;
 		bool fullscreen = false;
 		bool borderless = false;
+		bool borderlessResize = false;
 		bool dark = false;
 		unsigned int backdrop = 0;
 
@@ -590,6 +593,48 @@ namespace Plat {
 				xdg_toplevel_set_min_size(toplevel, width, height);
 				xdg_toplevel_set_max_size(toplevel, width, height);
 			}
+		}
+
+		// Edge/corner hit test for borderless resizing. Returns xdg_toplevel_resize
+		// edge flags (TOP=1, BOTTOM=2, LEFT=4, RIGHT=8; corners ORed), or 0 when
+		// the pointer is outside the 8px band or resizing is inactive.
+		uint32_t ResizeEdgesAt(int x, int y) const {
+			if (!borderless || !borderlessResize || !toplevel) return 0;
+			if (maximized || fullscreen || isChild || isPopup) return 0;
+			if (width <= 0 || height <= 0) return 0;
+			constexpr int EDGE = 8;
+			uint32_t edges = 0;
+			if (y < EDGE) edges |= XDG_TOPLEVEL_RESIZE_EDGE_TOP;
+			else if (y >= height - EDGE) edges |= XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM;
+			if (x < EDGE) edges |= XDG_TOPLEVEL_RESIZE_EDGE_LEFT;
+			else if (x >= width - EDGE) edges |= XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+			return edges;
+		}
+
+		// Pushes the resize cursor for the current edge band, or resets to Arrow.
+		void ApplyEdgeCursor(int x, int y) {
+			const uint32_t edges = ResizeEdgesAt(x, y);
+			Kit::Cursor want = Kit::Cursor::Arrow;
+			const uint32_t top    = XDG_TOPLEVEL_RESIZE_EDGE_TOP;
+			const uint32_t bottom = XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM;
+			const uint32_t left   = XDG_TOPLEVEL_RESIZE_EDGE_LEFT;
+			const uint32_t right  = XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+			const bool hasTop    = (edges & top) != 0;
+			const bool hasBottom = (edges & bottom) != 0;
+			const bool hasLeft   = (edges & left) != 0;
+			const bool hasRight  = (edges & right) != 0;
+			if ((hasTop && hasLeft) || (hasBottom && hasRight))
+				want = Kit::Cursor::SizeNWSE;
+			else if ((hasTop && hasRight) || (hasBottom && hasLeft))
+				want = Kit::Cursor::SizeNESW;
+			else if (hasTop || hasBottom)
+				want = Kit::Cursor::SizeNS;
+			else if (hasLeft || hasRight)
+				want = Kit::Cursor::SizeWE;
+			if (cursor == want && cursorApplied) return;
+			cursor = want;
+			cursorApplied = false;   // force a repush
+			ApplyCursor(false);
 		}
 
 		void ApplyDecorationMode() {
@@ -1169,6 +1214,9 @@ namespace Plat {
 			if (im->disabled || !im->pointerFocus) return;
 			im->lastMouseX = wl_fixed_to_int(sx);
 			im->lastMouseY = wl_fixed_to_int(sy);
+			if (im->borderless && im->borderlessResize && im->toplevel &&
+				!im->maximized && !im->fullscreen)
+				im->ApplyEdgeCursor(im->lastMouseX, im->lastMouseY);
 			Event e;
 			e.kind = EventKind::MouseMove;
 			e.x = static_cast<float>(wl_fixed_to_double(sx));
@@ -1184,37 +1232,56 @@ namespace Plat {
 			WS().lastInputSerial = serial;
 			if (im->disabled || !im->pointerFocus) return;
 
-			Event e;
-			e.kind = (state == WL_POINTER_BUTTON_STATE_PRESSED)
-				? EventKind::MouseDown : EventKind::MouseUp;
-			e.x = static_cast<float>(im->lastMouseX);
-			e.y = static_cast<float>(im->lastMouseY);
+			const bool pressed = (state == WL_POINTER_BUTTON_STATE_PRESSED);
+			// A window drag / resize must be started with the serial of the BUTTON
+			// PRESS. lastPointerSerial is overwritten by every motion event, so
+			// using it (as StartWindowDrag did) sends a stale serial and the
+			// compositor ignores the request.
+			if (pressed) im->lastButtonSerial = serial;
+
+			MouseButton mb = MouseButton::Left;
 			switch (button) {
-			case 0x110: e.button = MouseButton::Left; break;
-			case 0x111: e.button = MouseButton::Right; break;
-			case 0x112: e.button = MouseButton::Middle; break;
-			default: e.button = MouseButton::Left; break;
+			case 0x110: mb = MouseButton::Left; break;
+			case 0x111: mb = MouseButton::Right; break;
+			case 0x112: mb = MouseButton::Middle; break;
+			default: mb = MouseButton::Left; break;
 			}
-			e.mods = ModsFromXkb(im->xkbState);
-			im->Emit(e);
+
+			bool consumed = false;
+			if (pressed && button == 0x110 &&
+				im->borderless && im->borderlessResize &&
+				im->toplevel && !im->maximized && !im->fullscreen &&
+				WS().seat) {
+				const uint32_t edges = im->ResizeEdgesAt(im->lastMouseX, im->lastMouseY);
+				if (edges) {
+					xdg_toplevel_resize(im->toplevel, WS().seat,
+						im->lastButtonSerial, edges);
+					if (im->dpy) wl_display_flush(im->dpy);
+					consumed = true;
+				}
+			}
 
 			// Remember the physical button state. IsMouseButtonDown is documented
 			// as answerable independently of the message stream (widgets use it for
 			// drags that continue outside the window), and it was hard-coded to
 			// false before.
-			const uint32_t idx = static_cast<uint32_t>(e.button);
+			const uint32_t idx = static_cast<uint32_t>(mb);
 			if (idx > 0 && idx < 8) {
-				if (state == WL_POINTER_BUTTON_STATE_PRESSED)
+				if (pressed)
 					im->buttonsDown |= (1u << idx);
 				else
 					im->buttonsDown &= ~(1u << idx);
 			}
-			// A window drag must be started with the serial of the BUTTON PRESS.
-			// lastPointerSerial is overwritten by every motion event, so using it
-			// (as StartWindowDrag did) sends a stale serial and the compositor
-			// ignores the move.
-			if (state == WL_POINTER_BUTTON_STATE_PRESSED)
-				im->lastButtonSerial = serial;
+
+			if (consumed) return;
+
+			Event e;
+			e.kind = pressed ? EventKind::MouseDown : EventKind::MouseUp;
+			e.x = static_cast<float>(im->lastMouseX);
+			e.y = static_cast<float>(im->lastMouseY);
+			e.button = mb;
+			e.mods = ModsFromXkb(im->xkbState);
+			im->Emit(e);
 		}
 
 		void PointerAxis(void* data, wl_pointer*, uint32_t time,
@@ -2207,6 +2274,22 @@ namespace Plat {
 	void WaylandWindow::SetBorderless(bool on) {
 		m_impl->borderless = on;
 		m_impl->ApplyDecorationMode();
+	}
+	void WaylandWindow::SetBorderlessResizable(bool on) {
+		if (!m_impl->Alive()) return;
+		if (m_impl->borderlessResize == on) return;
+		m_impl->borderlessResize = on;
+		if (!on && (m_impl->cursor == Kit::Cursor::SizeWE ||
+		            m_impl->cursor == Kit::Cursor::SizeNS ||
+		            m_impl->cursor == Kit::Cursor::SizeNWSE ||
+		            m_impl->cursor == Kit::Cursor::SizeNESW)) {
+			m_impl->cursor = Kit::Cursor::Arrow;
+			m_impl->cursorApplied = false;
+			m_impl->ApplyCursor(false);
+		}
+	}
+	bool WaylandWindow::IsBorderlessResizable() const {
+		return m_impl->borderlessResize;
 	}
 	void WaylandWindow::ApplyTitleBar(bool titleBarVisible,
 		bool minBtn, bool maxBtn, bool closeBtn) {

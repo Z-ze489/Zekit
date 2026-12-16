@@ -1,8 +1,11 @@
 
 #include "pch.h"
 
+#include <algorithm>
 #include <cmath>
+#include <memory>
 #include <utility>
+#include <vector>
 
 #include "include/ZeTitleBar.h"
 #include "include/ZeLabel.h"
@@ -19,6 +22,33 @@ namespace Kit {
         constexpr long long kDoubleClickMs = 400LL;
         constexpr float kDoubleClickSlop = 4.0f;
         const Color4f kTransparent{ 0.0f, 0.0f, 0.0f, 0.0f };
+
+        // Rebuilds `parent`'s direct child paint/layout order without destroying
+        // anything: every child keeps its heap address, only children_ is reordered.
+        // Children not listed in `order` are appended afterwards in their old order.
+        void ReorderChildren(Widget& parent, const std::vector<Widget*>& order) {
+            const std::vector<Widget*> current = parent.children();
+            if (current.empty()) return;
+
+            std::vector<std::unique_ptr<Widget>> held;
+            held.reserve(current.size());
+            for (Widget* c : current) {
+                if (!c) continue;
+                if (auto p = parent.releaseChild(*c)) held.push_back(std::move(p));
+            }
+            for (Widget* want : order) {
+                for (auto it = held.begin(); it != held.end(); ++it) {
+                    if (it->get() == want) {
+                        parent.adoptChild(std::move(*it));
+                        held.erase(it);
+                        break;
+                    }
+                }
+            }
+            for (auto& p : held) {
+                if (p) parent.adoptChild(std::move(p));
+            }
+        }
     }
 
     // =====================================================================
@@ -45,7 +75,12 @@ namespace Kit {
 
     void TitleBar::Button::ApplyTheme(const Theme& t) {
         style_ = t.titleBar;
-        SetDefaultSize(style_.buttonWidth, 0.0f);
+        // A Panel's hintWidth() is the sum of its children (the 14px icon), so
+        // SetDefaultSize alone would leave the clickable button only icon-sized
+        // and flush against the window edge. Pin the themed width explicitly;
+        // the height is filled by Stretch in the TitleBar row.
+        const float buttonW = (style_.buttonWidth > 0.0f) ? style_.buttonWidth : 44.0f;
+        SetSize(buttonW, 0.0f);
         if (icon_) icon_->SetIconSize(style_.iconSize);
         refreshVisual();
         RequestWindowRedraw();
@@ -116,16 +151,34 @@ namespace Kit {
 
         buttons_ = &AddChild(Panel(FlexDirection::Row));
         buttons_->SetAlign(AlignItems::Center);
+        // Fill the bar's height so the buttons stay reachable at the very top
+        // edge of a maximized window (the row centers non-stretched children).
+        buttons_->SetAlignSelf(AlignItems::Stretch);
 
         minBtn_ = &buttons_->AddChild(Button(IconGlyph::Minus, false));
         maxBtn_ = &buttons_->AddChild(Button(IconGlyph::Maximize, false));
         closeBtn_ = &buttons_->AddChild(Button(IconGlyph::Close, true));
 
-        minBtn_->SetOnClick([this] { fireMinimize(); });
-        maxBtn_->SetOnClick([this] { fireToggleMaximize(); });
-        closeBtn_->SetOnClick([this] { fireClose(); });
+        // Resolve the owning TitleBar through the stable buttons container: the TitleBar
+        // value itself is moved into the widget tree after construction, so capturing
+        // `this` here would leave the button actions pointing at the moved-from shell.
+        auto barOf = [btns = buttons_]() -> TitleBar* {
+            return btns ? dynamic_cast<TitleBar*>(btns->parent()) : nullptr;
+        };
+        minBtn_->SetOnClick([barOf] { if (TitleBar* b = barOf()) b->fireMinimize(); });
+        maxBtn_->SetOnClick([barOf] { if (TitleBar* b = barOf()) b->fireToggleMaximize(); });
+        closeBtn_->SetOnClick([barOf] { if (TitleBar* b = barOf()) b->fireClose(); });
 
         ApplyTheme(Themes::Light());
+    }
+
+    void TitleBar::syncWindowResize() {
+        if (Window* w = window()) w->SetBorderlessResizable(windowResizeEnabled_);
+    }
+
+    void TitleBar::SetWindowResizeEnabled(bool on) {
+        windowResizeEnabled_ = on;
+        syncWindowResize();
     }
 
     void TitleBar::bindStateObserver() {
@@ -174,6 +227,45 @@ namespace Kit {
         RequestWindowRedraw();
     }
 
+    void TitleBar::SetTitleAtLeading(bool on) {
+        if (titleAtLeading_ == on) return;
+        titleAtLeading_ = on;
+
+        if (on) {
+            // Move the label out of TitleBar and make it the first child of leading_.
+            std::unique_ptr<Widget> title = releaseChild(*title_);
+            if (!title) { titleAtLeading_ = false; return; }
+
+            std::vector<std::unique_ptr<Widget>> existing;
+            const std::vector<Widget*> old = leading_->children();
+            existing.reserve(old.size());
+            for (Widget* c : old) {
+                if (!c) continue;
+                if (auto p = leading_->releaseChild(*c)) existing.push_back(std::move(p));
+            }
+            leading_->adoptChild(std::move(title));
+            for (auto& p : existing) {
+                if (p) leading_->adoptChild(std::move(p));
+            }
+        } else {
+            // Move the label back between the body and the window buttons.
+            std::unique_ptr<Widget> title = leading_->releaseChild(*title_);
+            if (!title) { titleAtLeading_ = true; return; }
+            adoptChild(std::move(title));
+            const std::vector<Widget*> order{
+                static_cast<Widget*>(leading_),
+                static_cast<Widget*>(body_),
+                static_cast<Widget*>(title_),
+                static_cast<Widget*>(buttons_)
+            };
+            ReorderChildren(*this, order);
+        }
+
+        Invalidate();
+        notifyLayoutInputChanged();
+        RequestWindowRedraw();
+    }
+
     void TitleBar::SetMinimizeEnabled(bool on) { minBtn_->SetVisible(on); }
     void TitleBar::SetMaximizeEnabled(bool on) { maxBtn_->SetVisible(on); }
     void TitleBar::SetCloseEnabled(bool on)    { closeBtn_->SetVisible(on); }
@@ -186,6 +278,10 @@ namespace Kit {
     void TitleBar::SetOnMinimize(Action cb) { onMinimize_ = std::move(cb); }
     void TitleBar::SetOnMaximize(Action cb) { onMaximize_ = std::move(cb); }
     void TitleBar::SetOnClose(Action cb)     { onClose_ = std::move(cb); }
+
+    void TitleBar::SetOnBarPress(BarPressHandler cb) { onBarPress_ = std::move(cb); }
+    void TitleBar::SetOnBarMove(BarPointerHandler cb) { onBarMove_ = std::move(cb); }
+    void TitleBar::SetOnBarRelease(BarPointerHandler cb) { onBarRelease_ = std::move(cb); }
 
     void TitleBar::ApplyTheme(const Theme& t) {
         style_ = t.titleBar;
@@ -203,9 +299,51 @@ namespace Kit {
         title_->SetFontSize(static_cast<unsigned int>(style_.titleSize));
 
         bindStateObserver();
+        syncWindowResize();
 
         Invalidate();
         RequestWindowRedraw();
+    }
+
+    void TitleBar::DoLayout() {
+        // Clamp the title label to the width left over after the leading/buttons
+        // zones. Label renders with an ellipsis and clips, so a long title or a
+        // narrow/maximized bar can never push the window buttons off the right edge.
+        if (title_ && width() > 0.0f) {
+            // Clear a cap applied by the previous round so hintWidth() measures the
+            // full title again; uncapped titles keep their auto sizing untouched.
+            if (titleWidthClamped_) {
+                title_->SetSize(0.0f, 0.0f);
+                titleWidthClamped_ = false;
+            }
+            const float natural = title_->hintWidth();
+
+            const float avail = std::max(0.0f,
+                width() - padding().left - padding().right);
+            float used = 0.0f;
+            if (buttons_ && buttons_->isVisible())
+                used += buttons_->hintWidth();
+            if (titleAtLeading_) {
+                if (leading_ && leading_->isVisible()) {
+                    for (Widget* c : leading_->children()) {
+                        if (!c || c == title_ || !c->isVisible()) continue;
+                        used += c->prefWidth() > 0.0f ? c->prefWidth()
+                                                      : std::max(c->hintWidth(), 0.0f);
+                    }
+                }
+            } else if (leading_ && leading_->isVisible()) {
+                used += leading_->hintWidth();
+            }
+
+            const float cap = std::max(0.0f, std::min(natural, avail - used));
+            if (cap + 0.5f < natural) {
+                // SetSize(0) means "auto" for Widget, so keep a tiny non-zero width
+                // when the title is squeezed out entirely.
+                title_->SetSize(std::max(cap, 0.01f), 0.0f);
+                titleWidthClamped_ = true;
+            }
+        }
+        Panel::DoLayout();
     }
 
     float TitleBar::hintHeight() const {
@@ -215,6 +353,12 @@ namespace Kit {
 
     bool TitleBar::OnMousePress(MouseEvent& e) {
         if (e.button != MouseButton::Left) return false;
+
+        // A host-provided press handler takes over the empty bar area (e.g. dock pane drag).
+        if (onBarPress_ && onBarPress_(e.x, e.y)) {
+            barPressed_ = true;
+            return true;
+        }
 
         const long long now = detail::NowMs();
         const bool isDouble = maxBtn_->isVisible() &&
@@ -236,6 +380,21 @@ namespace Kit {
             return true;
         }
         return false;
+    }
+
+    bool TitleBar::OnMouseMove(MouseEvent& e) {
+        if (!barPressed_) return false;
+        if (onBarMove_) onBarMove_(e.x, e.y);
+        e.accept();
+        return true;
+    }
+
+    bool TitleBar::OnMouseRelease(MouseEvent& e) {
+        if (e.button != MouseButton::Left || !barPressed_) return false;
+        barPressed_ = false;
+        if (onBarRelease_) onBarRelease_(e.x, e.y);
+        e.accept();
+        return true;
     }
 
     void TitleBar::Paint(FrameCollector& fc) const {

@@ -16,7 +16,9 @@ namespace Kit {
         Grab,         /// < Grabbable
         Grabbing,     /// < Grabbing
         SizeWE,       /// < Horizontal resize
-        SizeNS        /// < Vertical resize
+        SizeNS,       /// < Vertical resize
+        SizeNWSE,     /// < Diagonal resize (top-left <-> bottom-right)
+        SizeNESW      /// < Diagonal resize (top-right <-> bottom-left)
     };
 
 } // namespace Kit

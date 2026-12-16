@@ -34,6 +34,7 @@
 #include <ZeMenuBar.h>
 #include <ZeToolBar.h>
 #include <ZeStatusBar.h>
+#include <ZeTitleBar.h>
 #include <ZeSidebar.h>
 #include <ZeTabView.h>
 
@@ -1059,6 +1060,13 @@ Demo::Demo() : Kit::Panel(Kit::FlexDirection::Column) {
 
     SetPadding(0.0f, 0.0f, 0.0f, 0.0f);
     SetGap(0.0f, 0.0f);
+
+    // Window-level title bar shown only in borderless mode. It sits above the
+    // menu bar and gives the chromeless window drag / min-max-close / edge resize.
+    Kit::TitleBar& wtb = AddChild(Kit::TitleBar());
+    wtb.SetObjectName("windowTitleBar");
+    wtb.SetTitle("Zekit Control Gallery");
+    wtb.SetVisible(false);
 
     BuildMenuBar();
     BuildToolBar();
@@ -2468,7 +2476,7 @@ void Demo::BuildChartPage(Kit::Panel& page) {
 
         Kit::DockPanel& dock = c.AddChild(Kit::DockPanel());
         dock.SetMinHeight(130.0f);
-        dock.SetFloatEnabled(false);
+        dock.SetFloatEnabled(true);
         dock.SetOnDockChanged([op](Kit::Widget& self) {
             Report(self, *op, std::string(Tr("panes: ", "面板数："))
                 + std::to_string(Kit::As<Kit::DockPanel>(self).paneCount()));
@@ -2729,6 +2737,8 @@ void Demo::BuildWindowPage(Kit::Panel& page) {
             if (!w) return;
             borderlessOn = !borderlessOn;
             w->SetBorderless(borderlessOn);
+            if (Kit::TitleBar* tb = w->FindWidgetDeep<Kit::TitleBar>("windowTitleBar"))
+                tb->SetVisible(borderlessOn);
             Report(self, *op, std::string("SetBorderless(") + OnOff(borderlessOn) + ")");
             });
         Btn(a, "Fullscreen", "全屏", BtnTone::Normal, 88.0f, 28.0f).SetOnClick([op](Kit::Widget& self) {

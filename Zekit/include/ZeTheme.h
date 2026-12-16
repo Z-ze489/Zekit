@@ -228,8 +228,9 @@ namespace Kit {
     };
 
     // Dock panel style (ZeDockPanel.h): container background/border/radius, per-pane frame and title bar, and splitter handles.
-    // Drop* colors highlight the drag landing half-cell (drawn in DockPanel::Paint's second pass);
-    // close* are the title bar close button states.
+    // Drop* colors style the five dock indicator zones (center merge square + four split arrows,
+    // drawn in DockPanel::DropIndicator's overlay pass);
+    // close* are the tab-strip close button states.
     // Size fields follow font size;
     struct DockPanelStyle {
         Color4f background{ 0.0f, 0.0f, 0.0f, 0.0f };      // Container base background (shows through pane gaps)
