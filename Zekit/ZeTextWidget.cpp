@@ -280,27 +280,8 @@ namespace Kit {
 
     std::string TextWidget::ellipsizeLine(FrameCollector& fc, std::string_view line,
         const FontDesc& font, float avail) const {
-        if (line.empty() || avail <= 0.0f) return std::string();
-
-        static const std::string kEllipsis = "\xE2\x80\xA6";
-        const float ew = fc.MeasureText(kEllipsis, font).width;
-        if (ew >= avail) return std::string();
-
-        const std::vector<std::size_t> b = Utf8Boundaries(line);
-        std::size_t lo = 0, hi = b.size() >= 2 ? b.size() - 2 : 0;
-
-        while (lo < hi) {
-            const std::size_t mid = lo + (hi - lo + 1) / 2;
-            const float w = fc.MeasureText(line.substr(0, b[mid]), font).width + ew;
-            if (w <= avail) lo = mid; else hi = mid - 1;
-        }
-
-        std::size_t n = b[lo];
-        while (n > 0 && line[n - 1] == ' ') --n;
-
-        std::string out(line.substr(0, n));
-        out += kEllipsis;
-        return out;
+        // 统一复用 ZeDrawUtil 的唯一截断实现（保留头部 + 实际字体度量省略号 + UTF-8 整字形边界）。
+        return drawutil::Ellipsize(fc, line, font, avail);
     }
 
     void TextWidget::paintContent(FrameCollector& fc) const {

@@ -75,6 +75,9 @@ namespace Kit {
         /// @brief Equal width: each step occupies `available width / step count`, with a lower bound so it never squeezes to 0 when too narrow
         float measureStripItem(int index) const override;
 
+        /// @brief 自然宽度按标题内容计算（等分填充不参与溢出判断，避免宽度充足时被多压一次）
+        float measureStripItemNatural(int index) const override;
+
         /// @brief Connector line width (= circle radius;
         /// the line is drawn through the circle center, and the circle covers both ends)
         float separatorWidth() const override;

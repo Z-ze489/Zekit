@@ -3068,6 +3068,9 @@ namespace Plat {
 
 	void X11Window::RequestRedraw() {
 		m_impl->m_redrawPending = true;
+		// 后台线程（如异步字形栅格化）也会调用这里；必须唤醒阻塞在 select 上的
+		// 宿主事件循环，否则挂起的重绘要等到下一个定时器/输入事件才被投递。
+		PostWake();
 	}
 
 	void X11Window::RequestWakeup(int afterMs) {

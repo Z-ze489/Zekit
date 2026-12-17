@@ -143,7 +143,7 @@ namespace Kit {
 
         auto& c = pane.AddChild(Panel());
         c.SetBackground(Color4f{ 0.0f, 0.0f, 0.0f, 0.0f });
-        c.SetPosition(0.0f, 0.0f);
+        LayoutAccess::SetActualPosition(c, 0.0f, 0.0f);
         c.SetSize(64.0f, 64.0f);
         contentHost_ = &c;
 
@@ -237,7 +237,7 @@ namespace Kit {
         const int ih = std::max(1, static_cast<int>(std::lround(pendH_)));
 
         if (contentHost_) {
-            contentHost_->SetPosition(0.0f, 0.0f);
+            LayoutAccess::SetActualPosition(*contentHost_, 0.0f, 0.0f);
             contentHost_->SetSize(static_cast<float>(iw), static_cast<float>(ih));
         }
 

@@ -670,8 +670,8 @@ namespace Kit {
             alignCrossAxis(align, crossLen, crossSize(c), crossPos, crossSz);
 
             const float mainPos = cursor + (vertical ? m.top : m.left);
-            if (vertical) c->SetPosition(cx + crossPos + cStartM, mainPos);
-            else          c->SetPosition(mainPos, cy + crossPos + cStartM);
+            if (vertical) LayoutAccess::SetActualPosition(*c, cx + crossPos + cStartM, mainPos);
+            else          LayoutAccess::SetActualPosition(*c, mainPos, cy + crossPos + cStartM);
 
             if (align == AlignItems::Stretch) {
                 const float wanted = std::max(crossLen - cStartM - cEndM, 0.0f);
@@ -771,7 +771,7 @@ namespace Kit {
                     + (row.height - ih - m.top - m.bottom) * 0.5f;
                 if (iw != it->width())  LayoutAccess::SetActual(*it, iw, it->height());
                 if (ih != it->height()) LayoutAccess::SetActual(*it, it->width(), ih);
-                it->SetPosition(cursorX + m.left, iy);
+                LayoutAccess::SetActualPosition(*it, cursorX + m.left, iy);
                 cursorX += iw + m.left + m.right + colGap;
             }
             cursorY += row.height + rowGap;

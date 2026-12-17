@@ -198,7 +198,7 @@ namespace Kit {
         const float h = std::max(0.0f, ph);
 
         LayoutAccess::SetActual(*cp, w, h);
-        cp->SetPosition(px, py);
+        LayoutAccess::SetActualPosition(*cp, px, py);
 
         contentW_ = w;
         contentH_ = h;

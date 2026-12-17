@@ -269,7 +269,7 @@ namespace Kit {
                 contentHeights_[k] = ch;
 
                 LayoutAccess::SetActual(*cp, contentW, ch);
-                cp->SetPosition(cx, cy);
+                LayoutAccess::SetActualPosition(*cp, cx, cy);
                 cy += ch;
                 if (cpPad > 0.0f) cy += cpPad;
                 maxW = std::max(maxW, contentW);
@@ -277,7 +277,7 @@ namespace Kit {
             else {
                 contentHeights_[k] = 0.0f;
                 LayoutAccess::SetActual(*cp, 0.0f, 0.0f);
-                cp->SetPosition(cx, cy);
+                LayoutAccess::SetActualPosition(*cp, cx, cy);
             }
         }
 

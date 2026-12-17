@@ -275,32 +275,71 @@ namespace Kit {
 
         g.itemH = resolvedItemHeight();
 
-        int vis = (maxVisibleItems_ <= 0) ? n : std::min(n, maxVisibleItems_);
-        if (vis < 1) vis = 1;
-        g.visible = vis;
+        const int naturalVis = std::max(1, (maxVisibleItems_ <= 0) ? n : std::min(n, maxVisibleItems_));
 
         const float bt = BorderOf(popupBox_);
-        g.w = width();
-        g.h = g.itemH * static_cast<float>(vis)
-            + popupBox_.padding.top + popupBox_.padding.bottom + bt * 2.0f;
-        g.x = x();
-        g.y = y() + height();
-        g.listTop = g.y + popupBox_.padding.top + bt;
+        const float chromeH = popupBox_.padding.top + popupBox_.padding.bottom + bt * 2.0f;
 
+        g.w = width();
+        g.x = x();
+        const float fieldTop = y();
+        const float fieldBottom = fieldTop + height();
+
+        int vis = naturalVis;
+        bool flip = false;
+        bool haveBounds = false;
+        float winW = 0.0f, winH = 0.0f;
         if (const Window* w = window()) {
-            const float winH = static_cast<float>(const_cast<Window*>(w)->height());
-            if (winH > 0.0f) {
-                if (g.y + g.h > winH - kPopupMargin && y() - g.h >= kPopupMargin) {
-                    g.y = y() - g.h;
-                    g.flipped = true;
-                }
-                else if (g.y + g.h > winH - kPopupMargin) {
-                    g.y = winH - kPopupMargin - g.h;
-                }
-                if (g.y < kPopupMargin) g.y = kPopupMargin;
-                g.listTop = g.y + popupBox_.padding.top + bt;
-            }
+            winW = static_cast<float>(const_cast<Window*>(w)->width());
+            winH = static_cast<float>(const_cast<Window*>(w)->height());
+            haveBounds = (winW > 0.0f && winH > 0.0f);
         }
+
+        if (haveBounds) {
+            // 宿主客户区内可用空间（上下各留 kPopupMargin 内边距）
+            const float maxY = winH - kPopupMargin;
+            const float minY = kPopupMargin;
+            const float spaceBelow = std::max(0.0f, maxY - fieldBottom);
+            const float spaceAbove = std::max(0.0f, fieldTop - minY);
+            const float preferredH = g.itemH * static_cast<float>(naturalVis) + chromeH;
+
+            // 下方放不下就翻转；两侧都放不下时优先空间较大的一侧（相等时翻转）
+            if (preferredH <= spaceBelow)      flip = false;
+            else if (preferredH <= spaceAbove) flip = true;
+            else                               flip = (spaceAbove >= spaceBelow);
+
+            // 按所选一侧的可用高度限制可见行数，剩余项通过滚动访问
+            const float avail = flip ? spaceAbove : spaceBelow;
+            const int fit = static_cast<int>((avail - chromeH) / g.itemH);
+            if (fit < vis) vis = std::max(1, fit);
+        }
+
+        g.visible = vis;
+        g.flipped = flip;
+        g.h = g.itemH * static_cast<float>(vis) + chromeH;
+
+        if (haveBounds) {
+            const float minX = kPopupMargin;
+            const float maxX = winW - kPopupMargin;
+            const float minY = kPopupMargin;
+            const float maxY = winH - kPopupMargin;
+
+            // 横向钳制进客户区（必要时收窄，保证右边框/阴影可见）
+            const float maxW = std::max(1.0f, maxX - minX);
+            if (g.w > maxW) g.w = maxW;
+            if (g.x + g.w > maxX) g.x = maxX - g.w;
+            if (g.x < minX) g.x = minX;
+
+            // 纵向：先按翻转/下方基线定位，再钳制到客户区内
+            g.y = flip ? (fieldTop - g.h) : fieldBottom;
+            if (g.y + g.h > maxY) g.y = maxY - g.h;
+            if (g.y < minY) g.y = minY;
+        }
+        else {
+            g.y = fieldBottom;
+        }
+
+        g.listTop = g.y + popupBox_.padding.top + bt;
         return g;
     }
 
@@ -327,9 +366,7 @@ namespace Kit {
         const int n = static_cast<int>(items_.size());
         if (n <= 0) { scroll_ = 0; return; }
 
-        int vis = (maxVisibleItems_ <= 0) ? n : std::min(n, maxVisibleItems_);
-        if (vis < 1) vis = 1;
-
+        const int vis = std::max(1, computePopup().visible);
         const int maxScroll = std::max(0, n - vis);
         scroll_ = std::min(std::max(scroll_, 0), maxScroll);
     }
@@ -338,8 +375,7 @@ namespace Kit {
         const int n = static_cast<int>(items_.size());
         if (n <= 0 || highlight_ < 0) return;
 
-        int vis = (maxVisibleItems_ <= 0) ? n : std::min(n, maxVisibleItems_);
-        if (vis < 1) vis = 1;
+        const int vis = std::max(1, computePopup().visible);
 
         if (highlight_ < scroll_)                  scroll_ = highlight_;
         else if (highlight_ >= scroll_ + vis)      scroll_ = highlight_ - vis + 1;
@@ -349,6 +385,8 @@ namespace Kit {
 
     void ComboBox::requestRepaint() {
         RequestWindowRedraw();
+        // 原生浮层是独立窗口，宿主重绘不会带动它；同步刷新浮层
+        if (OverlayWindow* o = popupOverlay()) o->Repaint();
     }
 
     bool ComboBox::popupActive() const {
@@ -472,8 +510,7 @@ namespace Kit {
         if (!open_) return false;
 
         const int n = static_cast<int>(items_.size());
-        int vis = (maxVisibleItems_ <= 0) ? n : std::min(n, maxVisibleItems_);
-        if (vis < 1) vis = 1;
+        const int vis = std::max(1, computePopup().visible);
         if (n <= vis) return false;
 
         scroll_ += (e.wheelDelta > 0) ? -1 : 1;

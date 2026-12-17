@@ -148,6 +148,11 @@ namespace Kit {
         /// MeasureStripText() paints and measures from the same source.
         virtual float measureStripItem(int index) const;
 
+        /// @brief 条目“自然宽度”：仅用于判断内容是否真的超出内容区，决定是否进入压缩/省略分配。
+        /// @note 默认等同于 measureStripItem；像 Steps 这类自身按可用宽度等分填充的派生类必须重写，
+        /// 返回基于内容的自然宽度，否则可用宽度本身会被误判为溢出导致多余压缩。
+        virtual float measureStripItemNatural(int index) const;
+
         /// @brief Paints item i (default: hover / current item background + centered item text)
         virtual void paintStripItem(FrameCollector& fc, int index, const ItemRect& r) const;
 

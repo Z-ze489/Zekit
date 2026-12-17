@@ -50,7 +50,7 @@ namespace Kit {
             for (size_t j = 0; j < rowN; ++j) {
                 Widget* it = items[k + j];
                 const float ix = cx + static_cast<float>(j) * (cellW + colGap);
-                it->SetPosition(ix, cursorY);
+                LayoutAccess::SetActualPosition(*it, ix, cursorY);
                 LayoutAccess::SetActual(*it, cellW, effectiveHeight(it));
             }
 

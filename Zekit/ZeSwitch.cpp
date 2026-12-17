@@ -297,7 +297,10 @@ namespace Kit {
         if (tm.width <= 0.0f) return;
 
         const float ly = y() + (h - tm.height) * 0.5f;
+        // 文本绘制裁剪到控件内容区（Switch 无 padding/border，内容区即控件矩形）。
+        fc.PushClip(x(), y(), w, h);
         fc.AddText(line, font, textX, ly + tm.ascent, fg);
+        fc.PopClip();
     }
 
 }

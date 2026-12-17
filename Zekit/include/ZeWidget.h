@@ -701,6 +701,8 @@ namespace Kit {
         // Sets the widget position (top-left corner). x = horizontal (pixels, relative to the window client area, Y down);
         // y = vertical (pixels).
         // Equivalent to SetX(x) + SetY(y).
+        /// @note 位置由父布局容器决定：父容器 arrangesChildren() 为 true 时，下一轮布局会覆盖这里设置的位置
+        /// （首次发生时会打印一次提示）；手动定位只对非布局容器（绝对定位）有效。
         void SetPosition(float x, float y);
 
         // Sets the widget size in pixels, clamped to the SetMinSize/SetMaxSize range. Passing 0 on an axis returns that axis to auto sizing.
@@ -892,6 +894,10 @@ namespace Kit {
             children_.push_back(&ref);
             owned_.push_back(std::move(p));               // Take over the lifetime
 
+            // 挂到已附着的窗口下时，与顶层 AddWidget 一致地注入当前主题（否则子控件会保留构造时的 Light 样式，
+            // 在 Dark 主题下出现深色文字配深色背景；已有自定义样式的节点由 applyThemeToPristine 自动跳过）。
+            applyThemeToNewChild(ref);
+
             // 子树结构变化会改变所有祖先容器的 hint 测量结果：
             // 推进布局轮使 hint 缓存失效（子项数键之外的兜底，覆盖祖代聚合值）
             BumpLayoutEpoch();
@@ -990,11 +996,15 @@ namespace Kit {
         // Layout input must depend only on user intent plus this round's available space, never the previous round.
         // Without restoring, w_/h_ hold last round's result and grow/Stretch using it as a baseline becomes a one-way ratchet.
         void restorePrefSize();
+        // 新子控件挂载时注入当前窗口主题（仅未自定义样式的节点）
+        void applyThemeToNewChild(Widget& child);
 
         // Writes the "actual size" directly, never touching pref (layout write-back only).
         // Layout must NEVER write back via the public SetSize, or the result enters pref and the next round uses it as baseline.
         // Called only through LayoutAccess.
         void setActualSize(float w, float h);
+        // 布局写回位置（仅由 LayoutAccess 调用，不触发静默覆盖提示）
+        void setActualPosition(float x, float y);
 
     protected:
 
@@ -1209,6 +1219,11 @@ namespace Kit {
         // Writes a child's actual size (never touches pref)
         static void SetActual(Widget& w, float width, float height) {
             w.setActualSize(width, height);
+        }
+
+        // 布局算法写回子控件位置（不触发"SetPosition 在布局容器内无效"提示）
+        static void SetActualPosition(Widget& w, float x, float y) {
+            w.setActualPosition(x, y);
         }
     };
 }

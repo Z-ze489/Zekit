@@ -735,19 +735,28 @@ namespace Kit {
             Color4f btnText = styleTheme_.value.colors.get(WidgetState::Normal).text;
             if (btnText.a <= 0.0f) btnText = theme.text;
 
+            // 按钮文字统一按可用宽度做省略处理；宽度足够时原样完整显示。
+            const auto paintButtonText = [&](std::string_view text, float bx, float bw,
+                                             const Color4f& col) {
+                const float avail = std::max(0.0f, bw - 8.0f);
+                const std::string shown = drawutil::EllipsizeToWidth(
+                    fc, text, styleTheme_.value.font, avail);
+                if (!shown.empty()) {
+                    drawutil::PaintTextCentered(fc, shown, styleTheme_.value.font,
+                        bx, byy, bw, btnH, col);
+                }
+            };
+
             if (hover_.zone == Zone::Today)
                 drawutil::PaintRoundedRect(fc, todayX, byy, todayW, btnH, 4.0f, hoverBg);
-            drawutil::PaintTextCentered(fc, Kit::UiText(TextId::Today), styleTheme_.value.font,
-                todayX, byy, todayW, btnH, btnText);
+            paintButtonText(Kit::UiText(TextId::Today), todayX, todayW, btnText);
 
             if (hover_.zone == Zone::Cancel)
                 drawutil::PaintRoundedRect(fc, cancelX, byy, cancelW, btnH, 4.0f, hoverBg);
-            drawutil::PaintTextCentered(fc, Kit::UiText(TextId::Cancel), styleTheme_.value.font,
-                cancelX, byy, cancelW, btnH, btnText);
+            paintButtonText(Kit::UiText(TextId::Cancel), cancelX, cancelW, btnText);
 
             drawutil::PaintRoundedRect(fc, confirmX, byy, confirmW, btnH, 4.0f, theme.primary);
-            drawutil::PaintTextCentered(fc, Kit::UiText(TextId::Ok), styleTheme_.value.font,
-                confirmX, byy, confirmW, btnH, theme.onPrimary);
+            paintButtonText(Kit::UiText(TextId::Ok), confirmX, confirmW, theme.onPrimary);
         }
     }
 

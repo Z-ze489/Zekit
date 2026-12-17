@@ -171,6 +171,32 @@ namespace Kit {
 
         if (!hasIcon && !hasText) return;
 
+        // 文本宽度不足时统一走"保留头部 + 尾部省略号"：
+        // 图标与文本横向排布时先从可用宽度里扣掉图标宽度与间距；
+        // 图标在上/下（纵向）时文本独占内容区宽度。截断后再参与整体对齐/居中，
+        // 因此不会出现原来居中偏移为负把首字推到内容区之外的问题。
+        std::string shown = text_;
+        if (hasText) {
+            const bool verticalText = hasIcon
+                && (iconPos_ == IconPosition::Top || iconPos_ == IconPosition::Bottom);
+            const float gapText = hasIcon ? iconGap_ : 0.0f;
+            const float textAvail = verticalText
+                ? cw
+                : (hasIcon ? std::max(0.0f, cw - iw - gapText) : cw);
+            if (tm.width > textAvail) {
+                shown = ellipsizeLine(fc, text_, font, textAvail);
+                if (shown.empty()) {
+                    hasText = false;
+                    tm = TextMetrics{};
+                }
+                else {
+                    tm = fc.MeasureText(shown, font);
+                }
+            }
+        }
+
+        if (!hasIcon && !hasText) return;
+
         const bool  vertical = hasIcon && hasText
             && (iconPos_ == IconPosition::Top || iconPos_ == IconPosition::Bottom);
         const float gap = (hasIcon && hasText) ? iconGap_ : 0.0f;
@@ -241,8 +267,12 @@ namespace Kit {
                 BgImageHAlign::Center, BgImageVAlign::Middle, tint);
         }
 
-        if (hasText)
-            paintTextAt(fc, textX, textTop, tm, cs);
+        if (hasText) {
+            // 文本绘制裁剪到内容区，保证任何情况下都不越出控件 rect。
+            fc.PushClip(cx, cy, cw, ch);
+            paintTextAt(fc, shown, textX, textTop, tm, cs);
+            fc.PopClip();
+        }
     }
 
     bool Button::OnMousePress(MouseEvent& e) {
