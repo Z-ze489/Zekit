@@ -198,6 +198,29 @@ namespace Kit {
     const BoxStyle& TextEditBase::themeBox(const Theme& t) const { return t.input.box; }
     const TextStyle& TextEditBase::themeText(const Theme& t) const { return t.input.text; }
 
+    void TextEditBase::ApplyTheme(const Theme& t) {
+        TextWidget::ApplyTheme(t);
+        if (contentPaddingCustom_) box_.padding = savedContentPadding_;
+    }
+
+    void TextEditBase::SetPadding(float top, float right, float bottom, float left) {
+        BoxWidget::SetPadding(top, right, bottom, left);
+        savedContentPadding_ = box_.padding;
+        contentPaddingCustom_ = true;
+    }
+
+    void TextEditBase::SetPadding(float horizontal, float vertical) {
+        BoxWidget::SetPadding(horizontal, vertical);
+        savedContentPadding_ = box_.padding;
+        contentPaddingCustom_ = true;
+    }
+
+    void TextEditBase::SetPadding(float all) {
+        BoxWidget::SetPadding(all);
+        savedContentPadding_ = box_.padding;
+        contentPaddingCustom_ = true;
+    }
+
     void TextEditBase::SetText(const std::string& text) {
         if (maxLength_ > 0) {
             const std::size_t keep = Utf8ByteLimit(text, maxLength_);
@@ -703,6 +726,11 @@ namespace Kit {
     void TextEditBase::paintContent(FrameCollector& fc) const {
         float cx = 0.f, cy = 0.f, cw = 0.f, ch = 0.f;
         contentRect(cx, cy, cw, ch);
+        const float inset = leadingContentInset();
+        if (inset > 0.0f) {
+            cx += inset;
+            cw = std::max(0.0f, cw - inset);
+        }
         if (cw <= 0.0f || ch <= 0.0f) return;
 
         ensureLayout(fc, cx, cy, cw, ch);
@@ -719,15 +747,18 @@ namespace Kit {
         caretPixelY_ = layout_.areaY + offY + caretLine.top - scrollY_;
         caretLineH_ = layout_.lineHeight;
 
+        // Clip to the content rect (inside padding and any leading gutter): horizontal/vertical
+        // scrolling must never draw text into the padding or over the border.
+        fc.PushClip(cx, cy, cw, ch);
         paintSelection(fc, offX, offY);
         paintLines(fc, offX, offY);
         paintComposition(fc, offX, offY);
 
-        if (!hasFocus()) return;
-        updateImeCaretRect();
-
-        if (imeComposing_) return;
-        paintCaret(fc, offX, offY);
+        if (hasFocus()) {
+            updateImeCaretRect();
+            if (!imeComposing_) paintCaret(fc, offX, offY);
+        }
+        fc.PopClip();
     }
 
     bool TextEditBase::OnMousePress(MouseEvent& e) {
@@ -735,6 +766,7 @@ namespace Kit {
         if (e.button != MouseButton::Left) return false;
         float cx = 0.f, cy = 0.f, cw = 0.f, ch = 0.f;
         contentRect(cx, cy, cw, ch);
+        cx += leadingContentInset();
         pressX_ = e.x - cx + scrollX_;
         pressY_ = e.y - cy + scrollY_;
         hasPress_ = true;
@@ -747,6 +779,7 @@ namespace Kit {
         if (!isEnabled() || !dragging_) return false;
         float cx = 0.f, cy = 0.f, cw = 0.f, ch = 0.f;
         contentRect(cx, cy, cw, ch);
+        cx += leadingContentInset();
         dragX_ = e.x - cx + scrollX_;
         dragY_ = e.y - cy + scrollY_;
         hasDrag_ = true;

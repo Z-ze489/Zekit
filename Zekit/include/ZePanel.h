@@ -128,6 +128,17 @@ namespace Kit {
         /// Must be called before children are painted so the background stays beneath them.
         void Paint(FrameCollector& fc) const override;
 
+    protected:
+        // Library-internal theme injection: write the panel skeleton without calling markStyled().
+        // ApplyTheme must never mark the widget as custom-styled; otherwise a widget whose constructor
+        // calls ApplyTheme(Light()) looks user-styled and attach-time theme injection (dark mode) skips it.
+        void SetPanelStyleForTheme(const Color4f& background, float borderWidth,
+                                   const Color4f& borderColor) {
+            background_ = background;
+            borderColor_ = borderColor;
+            borderWidth_ = (borderWidth > 0.0f) ? borderWidth : 0.0f;
+        }
+
     private:
         Color4f background_{ 0.0f, 0.0f, 0.0f, 0.0f };   /// < background color (default transparent = not painted)
         Color4f borderColor_{ 0.0f, 0.0f, 0.0f, 0.0f };  /// < border color (default transparent = not painted)

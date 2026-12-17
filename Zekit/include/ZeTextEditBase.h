@@ -135,6 +135,21 @@ namespace Kit {
         // No clipboard text = do nothing; never delete the selection.
         bool Paste();
 
+        // Content padding (inside the border, around the text). Defaults come from Theme::input.box.padding
+        // (8/6/8/6 left/top/right/bottom, i.e. horizontal >= 6 and vertical >= 4); explicit values survive theme switches.
+        // SetPadding order matches BoxWidget::SetPadding (top, right, bottom, left).
+        void SetPadding(float top, float right, float bottom, float left);
+        void SetPadding(float horizontal, float vertical);
+        void SetPadding(float all);
+        // Convenience order: left, top, right, bottom (matching Padding struct / CSS shorthand).
+        void SetContentPadding(float left, float top, float right, float bottom) {
+            SetPadding(top, right, bottom, left);
+        }
+        const Padding& contentPadding() const { return box_.padding; }
+
+        /// @brief Re-injects box/text style from the theme, preserving explicitly configured content padding.
+        void ApplyTheme(const Theme& t) override;
+
         // Appearance: caret and placeholder colors default to the theme (primary and muted).
         // SetCaretColor and SetPlaceholderColor override the defaults and request a window redraw.
 
@@ -233,6 +248,10 @@ namespace Kit {
         bool beginVerticalMove(int delta, bool select);
 
         // Theme / painting / events (derived classes usually need no overrides)
+
+        // Extra left inset inside the content rect (pixels); derived widgets such as CodeEditor use it
+        // for a leading gutter. Affects text layout, hit testing and clipping consistently.
+        virtual float leadingContentInset() const { return 0.0f; }
 
         // Default box style from the theme's input section (focused border = primary)
         const BoxStyle& themeBox(const Theme& t) const override;
@@ -351,6 +370,8 @@ namespace Kit {
 
         // State
         std::string placeholder_;
+        Padding     savedContentPadding_{};
+        bool        contentPaddingCustom_ = false;
         Color4f placeholderColor_{};
         bool    placeholderColorSet_ = false;
         Color4f caretColor_{};

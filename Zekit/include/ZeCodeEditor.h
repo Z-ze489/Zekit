@@ -108,6 +108,16 @@ namespace Kit {
         /// @brief Theme injection: sets the background to the code area colors + re-injects each token color
         void ApplyTheme(const Theme& t) override;
 
+        // Line-number gutter (default on): painted in the leading strip with theme code.gutterBackground /
+        // code.lineNumber, separated from the code area (a soft-wrapped logical line shows one number).
+
+        /// @brief Shows / hides the line-number gutter (default true)
+        void SetShowLineNumbers(bool on);
+        bool isShowLineNumbers() const { return showLineNumbers_; }
+
+        /// @brief Paints the code text (with the content inset for the gutter), then the gutter background + numbers
+        void paintContent(FrameCollector& fc) const override;
+
     protected:
         // Layout (same as TextArea: segmentation + soft wrap)
         void buildLayout(FrameCollector& fc, EditLayout& out) const override;
@@ -120,6 +130,9 @@ namespace Kit {
         bool heightDependsOnWidth() const override {
             return autoHeight_ && wordWrap_;
         }
+
+        /// @brief Leading line-number gutter width inside the content rect (0 when line numbers are off)
+        float leadingContentInset() const override;
 
         bool acceptsNewline() const override { return true; }
         bool acceptsTab() const override { return true; }
@@ -159,6 +172,7 @@ namespace Kit {
         /// Whether each category has been taken over by `SetTokenColor` (true = not overwritten on theme change)
         bool    tokenCustom_[static_cast<int>(SyntaxTokenKind::Count)] = {};
         bool    wordWrap_ = true;              /// < soft wrap switch
+        bool    showLineNumbers_ = true;       /// < paint the leading line-number gutter
         bool    autoHeight_ = false;           /// < height adapts to wrapping result (fixed line count by default)
 
         // ---- `hintHeightFor` memo ----

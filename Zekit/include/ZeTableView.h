@@ -97,10 +97,14 @@ namespace Kit {
 
         void SetRowHoverColor(const Color4f& c);
         void SetRowSelectedColor(const Color4f& c);
+        /// @brief Odd-row zebra stripe background (alpha 0 = no stripes; default from theme table.rowStripeColor)
+        void SetRowStripeColor(const Color4f& c);
         /// @brief Color of the vertical cell lines (alpha = 0 means not painted)
         void SetGridColor(const Color4f& c);
         void SetHeaderBackground(const Color4f& c);
         void SetBackground(const Color4f& c);
+        /// @brief Current effective width of column index (resolved layout width; out of range returns 0)
+        float columnWidth(std::size_t index) const;
         /// @brief Table outer border (line width <= 0 = none)
         void SetBorder(float width, const Color4f& c);
 
@@ -120,6 +124,9 @@ namespace Kit {
 
         /// @brief Left button release: commits the selection only when landing on the row that was pressed
         bool OnMouseRelease(MouseEvent& e) override;
+
+        /// @brief Dragging a header column boundary resizes the two adjacent columns
+        bool OnMouseMove(MouseEvent& e) override;
 
         /// @brief Gains focus: paints the highlight of the current selection
         void OnFocusIn() override;
@@ -183,6 +190,11 @@ namespace Kit {
         int selected_ = -1;
         int pressedRow_ = -1;
 
+        // ---- Header column resize (drag) ----
+        int                  resizeBoundary_ = -1;  /// < Right column index of the dragged boundary (-1 = none)
+        float                resizeStartX_ = 0.0f;  /// < Client x where the drag started
+        std::vector<float>   resizeStartWidths_;    /// < Column widths captured at drag start
+
         // ---- Appearance ----
         bool    wrap_ = true;         /// < Whether cells wrap automatically (see SetCellWrap)
         float   rowHeight_ = 28.0f;
@@ -190,6 +202,7 @@ namespace Kit {
         float   cellPadX_ = 8.0f;
         Color4f rowHoverColor_{ 0, 0, 0, 0 };
         Color4f rowSelectedColor_{ 0, 0, 0, 0 };
+        Color4f rowStripeColor_{ 0, 0, 0, 0 };
         Color4f gridColor_{ 0, 0, 0, 0 };
         Color4f headerBackground_{ 0, 0, 0, 0 };
         Color4f background_{ 0, 0, 0, 0 };
