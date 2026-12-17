@@ -188,6 +188,7 @@ namespace Kit {
         Color4f borderColor_{ 0, 0, 0, 0 };
         float   borderWidth_ = 0.0f;
         float   radius_ = 0.0f;
+        Color4f focusColor_{ 0, 0, 0, 0 };   /// < focus ring color (theme primary)
 
         // ---- Callbacks ----
         SelfAction1<int> onSel_;

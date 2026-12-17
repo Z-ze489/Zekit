@@ -120,6 +120,10 @@ namespace Kit {
 
         bool OnMousePress(MouseEvent& e) override;
         bool OnMouseRelease(MouseEvent& e) override;
+        /// @brief Space / Enter activates the focused button (standard button keyboard behavior)
+        bool OnKeyPress(KeyEvent& e) override;
+        /// @brief Paints the 3px focus halo behind the box when focused
+        void Paint(FrameCollector& fc) const override;
 
         // @brief Natural width = content block width (icon + spacing + text per iconPos) + padding + border
         // @note Returns the explicit value when width was set via SetSize;

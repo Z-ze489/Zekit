@@ -2775,7 +2775,14 @@ namespace Kit {
                 std::size_t i = 0;
                 bool found = false;
                 if (focused) {
-                    auto it = std::find(order.begin(), order.end(), focused);
+                    // 内部焦点子控件（如 EditableComboBox 的面内编辑器、非 Tab 目标）时，
+                    // 沿父链找到它在焦点链中的归属控件，保证 Tab / Shift+Tab 从当前控件继续。
+                    Widget* anchor = focused;
+                    auto it = std::find(order.begin(), order.end(), anchor);
+                    while (it == order.end() && anchor && anchor->parent()) {
+                        anchor = anchor->parent();
+                        it = std::find(order.begin(), order.end(), anchor);
+                    }
                     if (it != order.end()) {
                         i = static_cast<std::size_t>(it - order.begin());
                         found = true;

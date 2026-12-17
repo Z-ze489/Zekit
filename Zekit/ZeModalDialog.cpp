@@ -50,6 +50,148 @@ namespace Kit {
         }
     }
 
+    // 自绘卡片 + 标题栏：ModalDialog 的无边框窗口内第一层。
+    // 使用主题 modalDialog 令牌（background / borderColor / titleBarBackground / title / close*），
+    // 标题按 "可用宽度 = 宽 - 左内边距 - 关闭按钮 - 间距" 省略，保证不会压到关闭按钮。
+    class ModalChrome : public Widget {
+    public:
+        explicit ModalChrome(std::weak_ptr<detail::ModalState> state)
+            : state_(std::move(state)) {}
+        ModalChrome(ModalChrome&&) noexcept = default;
+
+        float titleHeight() const {
+            const Window* w = window();
+            const float h = w ? w->theme().modalDialog.titleBarHeight : 0.0f;
+            return h > 0.0f ? h : 34.0f;
+        }
+
+        bool HitTest(float px, float py) const override {
+            if (px < x() || px >= x() + width() || py < y()) return false;
+            return py < y() + titleHeight();
+        }
+
+        void Paint(FrameCollector& fc) const override {
+            std::shared_ptr<detail::ModalState> st = state_.lock();
+            if (!st || !window()) return;
+            const float ox = x(), oy = y(), w = width(), h = height();
+            if (w <= 0.0f || h <= 0.0f) return;
+
+            const Theme& theme = fc.GetTheme();
+            const auto& s = theme.modalDialog;
+            const float th = titleHeight();
+            float radius = (s.radius > 0.0f) ? s.radius : 0.0f;
+            radius = std::min(radius, std::min(w, h) * 0.5f);
+
+            const Color4f bg = (s.background.a > 0.0f) ? s.background : theme.surface;
+            const Color4f bd = (s.borderColor.a > 0.0f) ? s.borderColor : theme.border;
+            const Color4f tbg = (s.titleBarBackground.a > 0.0f) ? s.titleBarBackground : theme.bg;
+
+            drawutil::PaintBox(fc, ox, oy, w, h, radius, 1.0f, bd, bg);
+
+            // 标题栏背景：顶部圆角，下沿与内容区平直衔接
+            const float rr = std::min(radius, th);
+            drawutil::PaintRoundedRect(fc, ox, oy, w, th, rr, tbg);
+            if (th > rr)
+                drawutil::PaintRoundedRect(fc, ox, oy + rr, w, th - rr, 0.0f, tbg);
+
+            const float titlePadL = 14.0f;
+            const float closeW = 44.0f;
+            const float titleGap = 8.0f;
+            const float avail = std::max(0.0f, w - titlePadL - closeW - titleGap);
+            if (avail > 0.0f && !st->title.empty()) {
+                const TextStyle& ts = s.title;
+                const std::string shown =
+                    drawutil::EllipsizeToWidth(fc, st->title, ts.font, avail);
+                if (!shown.empty()) {
+                    const TextMetrics tm = fc.MeasureText(shown, ts.font);
+                    Color4f tc = ts.colors.get(WidgetState::Normal).text;
+                    const float tx = ox + titlePadL;
+                    const float ty = oy + (th - tm.height) * 0.5f;
+                    fc.AddText(shown, ts.font, tx, ty + tm.ascent, tc);
+                }
+            }
+
+            if (st->closable) {
+                Color4f cc = hoverClose_ ? s.closeHoverColor : s.closeColor;
+                if (cc.a <= 0.0f) cc = theme.muted;
+                const float cx = ox + w - closeW * 0.5f;
+                const float cy = oy + th * 0.5f;
+                const float d = 4.5f, thick = 1.6f;
+                drawutil::PaintThickSegment(fc, cx - d, cy - d, cx + d, cy + d, thick, cc);
+                drawutil::PaintThickSegment(fc, cx - d, cy + d, cx + d, cy - d, thick, cc);
+            }
+        }
+
+        bool OnMousePress(MouseEvent& e) override {
+            if (e.button != MouseButton::Left) return false;
+            std::shared_ptr<detail::ModalState> st = state_.lock();
+            if (!st || !window()) return false;
+            if (st->closable && inClose(e.x, e.y)) {
+                pressedClose_ = true;
+                return true;
+            }
+            pressedClose_ = false;
+            window()->StartWindowDrag();
+            return true;
+        }
+
+        bool OnMouseMove(MouseEvent& e) override {
+            std::shared_ptr<detail::ModalState> st = state_.lock();
+            const bool hot = st && st->closable && inClose(e.x, e.y);
+            if (hot != hoverClose_) {
+                hoverClose_ = hot;
+                if (Window* w = window()) w->RequestRedraw();
+            }
+            return hoverClose_;
+        }
+
+        bool OnMouseRelease(MouseEvent& e) override {
+            if (e.button != MouseButton::Left) return false;
+            if (!pressedClose_) return false;
+            pressedClose_ = false;
+            std::shared_ptr<detail::ModalState> st = state_.lock();
+            if (st && st->closable && inClose(e.x, e.y) && window())
+                RequestDialogClose(*window(), st);
+            return true;
+        }
+
+        void OnMouseLeave() override {
+            if (!hoverClose_ && !pressedClose_) return;
+            hoverClose_ = false;
+            pressedClose_ = false;
+            if (Window* w = window()) w->RequestRedraw();
+        }
+
+    private:
+        bool inClose(float px, float py) const {
+            const float th = titleHeight();
+            const float closeW = 44.0f;
+            const float cx = x() + width() - closeW;
+            return px >= cx && px < x() + width()
+                && py >= y() && py < y() + th;
+        }
+
+        std::weak_ptr<detail::ModalState> state_;
+        bool hoverClose_ = false;
+        bool pressedClose_ = false;
+    };
+
+    // 内容根：铺满窗口但把标题栏区域让给 ModalChrome（点击标题栏不被内容根截走）。
+    class ModalContentPanel : public Panel {
+    public:
+        ModalContentPanel() = default;
+        ModalContentPanel(ModalContentPanel&&) noexcept = default;
+        explicit ModalContentPanel(float titleH) : titleH_(titleH) {}
+
+        bool HitTest(float px, float py) const override {
+            if (py < y() + titleH_) return false;
+            return px >= x() && px < x() + width() && py >= y() && py < y() + height();
+        }
+
+    private:
+        float titleH_ = 34.0f;
+    };
+
     class ModalSessionWidget : public Widget {
     public:
         class KeyFilter : public EventFilter {
@@ -310,7 +452,9 @@ namespace Kit {
 
         const int w = static_cast<int>(std::max(opt.width, 120.0f));
         const int h = static_cast<int>(std::max(opt.height, 60.0f));
-        Window& win = host.CreateChildWindow(0, 0, w, h, ChildKind::Owned);
+        // 无边框窗口：卡片与标题栏由 ModalChrome 按 modalDialog 主题令牌自绘（dark 下也跟随主题，
+        // 标题与关闭按钮的几何由库自己控制，长标题按可用宽度省略，不会与关闭按钮重叠）。
+        Window& win = host.CreateChildWindow(0, 0, w, h, ChildKind::Owned, true);
         if (win.IsClosed()) {
             st.win = nullptr;
             return dlg;
@@ -319,9 +463,21 @@ namespace Kit {
 
         win.SetTitle(opt.title);
         win.SetResizable(opt.resizable);
+        if (opt.resizable) win.SetBorderlessResizable(true);
 
-        Panel content;
-        content.SetPadding(16.0f, 14.0f);
+        const float titleH = [&] {
+            const float v = host.theme().modalDialog.titleBarHeight;
+            return v > 0.0f ? v : 34.0f;
+        }();
+
+        ModalChrome chrome(std::weak_ptr<detail::ModalState>(dlg.m_state));
+        chrome.SetObjectName("\xC2\xA7ModalChrome");
+        chrome.SetFillWindow(true);
+        Widget& chromeRef = win.AddWidget(std::move(chrome));
+        st.chrome = &chromeRef;
+
+        ModalContentPanel content(titleH);
+        content.SetPadding(16.0f, titleH + 14.0f, 16.0f, 14.0f);
         content.SetGap(10.0f, 10.0f);
         Panel& c = win.AddWidget(std::move(content));
         st.content = &c;
@@ -369,6 +525,7 @@ namespace Kit {
         if (!m_state || !m_state->win) return;
         m_state->title = std::move(title);
         m_state->win->SetTitle(m_state->title);
+        if (!m_state->win->IsClosed()) m_state->win->RequestRedraw();
     }
 
     const std::string& ModalDialog::title() const {
@@ -432,6 +589,7 @@ namespace Kit {
         if (!m_state || !m_state->win) return;
         m_state->closable = on;
         m_state->win->SetCloseButtonEnabled(on);
+        if (!m_state->win->IsClosed()) m_state->win->RequestRedraw();
     }
 
     bool ModalDialog::isClosable() const {
@@ -475,11 +633,15 @@ namespace Kit {
     }
 
     void ModalDialog::SetDefaultButtonName(std::string name) {
-        if (m_state) m_state->defaultButtonName = std::move(name);
+        if (!m_state) return;
+        m_state->defaultButtonName = std::move(name);
+        onContentChanged();
     }
 
     void ModalDialog::SetCancelButtonName(std::string name) {
-        if (m_state) m_state->cancelButtonName = std::move(name);
+        if (!m_state) return;
+        m_state->cancelButtonName = std::move(name);
+        onContentChanged();
     }
 
     void ModalDialog::SetOnClosed(SelfAction cb) {
@@ -500,6 +662,44 @@ namespace Kit {
 
     Widget* ModalDialog::sender() const {
         return m_state ? static_cast<Widget*>(m_state->content) : nullptr;
+    }
+
+    void ModalDialog::onContentChanged() {
+        if (!m_state || !m_state->win || !m_state->content) return;
+        Window& win = *m_state->win;
+        if (win.IsClosed()) return;
+        Panel& content = *m_state->content;
+
+        content.Invalidate();
+        int cw = 0, ch = 0;
+        win.GetClientSize(cw, ch);
+        if (cw <= 0) cw = static_cast<int>(win.width());
+        if (ch <= 0) ch = static_cast<int>(win.height());
+
+        // 内容自然高度（含标题栏与内边距）超出当前窗口时自动增高，避免长正文把按钮挤出窗口。
+        if (cw > 0) {
+            const float needH = content.hintHeightFor(static_cast<float>(cw));
+            int targetH = std::max(ch, static_cast<int>(std::ceil(needH)));
+            if (m_state->host && !m_state->host->IsClosed()) {
+                int hw = 0, hh = 0;
+                m_state->host->GetClientSize(hw, hh);
+                if (hh > 80) targetH = std::min(targetH, hh - 20);
+            }
+            if (targetH > ch) win.SetSize(cw, targetH);
+        }
+
+        // 初始焦点：已设置默认按钮则落到默认按钮；否则在没有焦点时落到第一个可聚焦控件（如自定义内容里的 InputBox）。
+        Widget* current = win.focusedWidget();
+        Widget* target = nullptr;
+        if (!m_state->defaultButtonName.empty())
+            target = content.FindWidgetDeep<Button>(m_state->defaultButtonName);
+        if (!target && !current) {
+            content.VisitTree([&](Widget& w, int) {
+                if (!target && &w != &content && w.isVisible() && w.isFocusTarget())
+                    target = &w;
+            });
+        }
+        if (target && target != current) win.setFocusedWidget(target);
     }
 
 }

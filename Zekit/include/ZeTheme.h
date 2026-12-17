@@ -1653,7 +1653,19 @@ namespace Kit {
             // ---- ModalDialog ----
             // Same token family as subwindow but more prominent: taller title bar, bigger shadow, heavier scrim.
             // Tokens match, so Dark() only changes tokens and this follows automatically.
-            t.modalDialog.background = t.surface;
+            // 暗色下遮罩与卡片需要可辨层次（WCAG >= 1.3）：surface 与 scrim 后的 bg 太接近，
+            // 向 border 方向混一档得到略亮的卡片面；浅色保持 surface（白卡已足够）。
+            if (Luminance(t.bg) < 0.5f) {
+                constexpr float kMix = 0.55f;
+                t.modalDialog.background = Color4f{
+                    t.surface.r + (t.border.r - t.surface.r) * kMix,
+                    t.surface.g + (t.border.g - t.surface.g) * kMix,
+                    t.surface.b + (t.border.b - t.surface.b) * kMix,
+                    t.surface.a + (t.border.a - t.surface.a) * kMix };
+            }
+            else {
+                t.modalDialog.background = t.surface;
+            }
             t.modalDialog.borderColor = t.border;
             t.modalDialog.radius = t.radiusL;
             t.modalDialog.shadowColor = t.shadow.withAlpha(0.28f);

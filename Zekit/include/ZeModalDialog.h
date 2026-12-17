@@ -37,6 +37,7 @@ namespace Kit {
             Window* host = nullptr;        // Host window (not owned)
             Window* win  = nullptr;        // The dialog window itself (owned by host, not owned here)
             Panel*  content = nullptr;     // Content root (child of win, stretches to fill)
+            Widget* chrome = nullptr;      // Self-drawn card + title bar (first top-level child of win)
 
             std::string title;
 
@@ -114,7 +115,9 @@ namespace Kit {
         // Same shape as win.AddWidget(btn).
         template<class T>
         T& AddWidget(T&& w) {
-            return m_state->content->AddWidget(std::forward<T>(w));
+            T& ref = m_state->content->AddWidget(std::forward<T>(w));
+            onContentChanged();
+            return ref;
         }
 
         // Content root panel (padding and gap preset; SetPadding / SetGap still apply)
@@ -220,6 +223,9 @@ namespace Kit {
         Widget* sender() const;
 
     private:
+        // 内容变化后：按内容自然高度自动增高窗口（不缩小）、并把初始焦点落到默认按钮/第一个可聚焦控件
+        void onContentChanged();
+
         std::shared_ptr<detail::ModalState> m_state;
     };
 

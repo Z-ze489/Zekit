@@ -48,6 +48,12 @@ namespace Kit {
         bool editorHasFocus() const;
 
     protected:
+        /// @brief Focus entry: forward focus to the in-face editor (single logical Tab stop, typing works immediately)
+        void OnFocusIn() override;
+
+        /// @brief While the editor holds focus, the whole combo shows the focused face (border / ring)
+        WidgetState currentState() const override;
+
         /// @brief The text on the face is painted by the embedded edit box -> the base class no longer paints that line
         bool drawsOwnFaceText() const override { return false; }
 

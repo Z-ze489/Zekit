@@ -17,6 +17,22 @@
 namespace Kit {
 
     namespace {
+        class MenuTabFilter : public EventFilter {
+        public:
+            explicit MenuTabFilter(MenuModal* owner) : owner_(owner) {}
+            bool onKey(Window&, KeyEvent& e) override {
+                if (e.type == EventType::KeyPress && e.key == Key::Tab
+                    && owner_ && owner_->isOpen()) {
+                    e.accept();
+                    owner_->Close();
+                    return true;
+                }
+                return false;
+            }
+        private:
+            MenuModal* owner_ = nullptr;
+        };
+
         constexpr float kMinMenuWidth  = 160.0f;
         constexpr float kFallbackRowH  = 30.0f;
         constexpr float kSepSlotH      = 9.0f;
@@ -111,6 +127,17 @@ namespace Kit {
         if (open_ && anchorX_ == x && anchorY_ == y) return;
         if (!hasActivableItem()) return;
 
+        if (!open_) {
+            Window* w = window();
+            prevFocus_ = w ? w->focusedWidget() : nullptr;
+            if (prevFocus_ == this) prevFocus_ = nullptr;
+            suppressFocusRestore_ = false;
+            if (w) {
+                if (!tabFilter_) tabFilter_ = std::make_unique<MenuTabFilter>(this);
+                w->InstallEventFilter(*tabFilter_);
+            }
+        }
+
         open_ = true;
         anchorX_ = x;
         anchorY_ = y;
@@ -146,7 +173,20 @@ namespace Kit {
 
         hideNativePopup();
 
-        clearFocus();
+        Window* w = window();
+        Widget* restore = prevFocus_;
+        prevFocus_ = nullptr;
+        const bool suppress = suppressFocusRestore_;
+        suppressFocusRestore_ = false;
+        if (!suppress && w && restore) {
+            bool alive = false;
+            w->VisitTree([&](Widget& node, int) { if (&node == restore) alive = true; });
+            if (alive) w->setFocusedWidget(restore);
+            else        clearFocus();
+        }
+        else {
+            clearFocus();
+        }
 
         requestRepaint();
 
@@ -518,7 +558,11 @@ namespace Kit {
     }
 
     void MenuModal::OnFocusOut() {
-        if (open_) Close();
+        if (open_) {
+            // 焦点因 Tab/点击移到别处而关闭：不要抢回触发控件
+            suppressFocusRestore_ = true;
+            Close();
+        }
     }
 
     void MenuModal::Paint(FrameCollector& fc) const {

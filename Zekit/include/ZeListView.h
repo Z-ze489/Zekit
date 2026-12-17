@@ -162,6 +162,7 @@ namespace Kit {
         // ---- Selection state ----
         int selected_ = -1;
         int pressedRow_ = -1;   /// < which row the press landed on (selection is committed on release)
+        Color4f focusColor_{ 0.0f, 0.0f, 0.0f, 0.0f };   /// < focus ring color (theme primary)
 
         // ---- Appearance ----
         float   itemHeight_ = 28.0f;

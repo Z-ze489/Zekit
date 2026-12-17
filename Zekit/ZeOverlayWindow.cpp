@@ -7,6 +7,27 @@
 
 namespace Kit {
 
+    namespace {
+        // 弹层打开期间的键盘接管：Tab 关闭弹层并把焦点留在触发控件（不泄漏给 Window 的全局 Tab 链）。
+        class PopupTabFilter : public EventFilter {
+        public:
+            PopupTabFilter(std::function<bool()> isOpen, std::function<void()> dismiss)
+                : isOpen_(std::move(isOpen)), dismiss_(std::move(dismiss)) {}
+            bool onKey(Window&, KeyEvent& e) override {
+                if (e.type == EventType::KeyPress && e.key == Key::Tab
+                    && isOpen_ && isOpen_()) {
+                    e.accept();
+                    if (dismiss_) dismiss_();
+                    return true;
+                }
+                return false;
+            }
+        private:
+            std::function<bool()> isOpen_;
+            std::function<void()> dismiss_;
+        };
+    }
+
     bool OverlayWindow::SupportsNative(const Window& host) {
         return OverlayHost::Supports(host);
     }
@@ -121,6 +142,12 @@ namespace Kit {
     void PopupHostWidget::showPopupOverlay() {
         Window* w = window();
         if (!w || w->IsClosed()) return;
+        if (!tabFilter_) {
+            tabFilter_ = std::make_unique<PopupTabFilter>(
+                [this]() { return open_; },
+                [this]() { dismissPopup(); });
+        }
+        w->InstallEventFilter(*tabFilter_);
         if (!OverlayWindow::SupportsNative(*w)) return;
 
         if (!popupOverlay_) {
