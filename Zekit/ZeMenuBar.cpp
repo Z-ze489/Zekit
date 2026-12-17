@@ -185,7 +185,7 @@ namespace Kit {
             const float h = effectiveHeight(it);
             if (w != it->width())  LayoutAccess::SetActual(*it, w, it->height());
             if (h != it->height()) LayoutAccess::SetActual(*it, it->width(), h);
-            it->SetPosition(cursor + mg.left, centerY(*it));
+            LayoutAccess::SetActualPosition(*it, cursor + mg.left, centerY(*it));
             cursor += iw + colGap;
         }
 
@@ -207,7 +207,7 @@ namespace Kit {
             const float h = effectiveHeight(it);
             if (w != it->width())  LayoutAccess::SetActual(*it, w, it->height());
             if (h != it->height()) LayoutAccess::SetActual(*it, it->width(), h);
-            it->SetPosition(cursor + mg.left, centerY(*it));
+            LayoutAccess::SetActualPosition(*it, cursor + mg.left, centerY(*it));
             cursor += iw + colGap;
         }
 
@@ -221,7 +221,7 @@ namespace Kit {
             redge -= w + mg.right;
             if (w != it->width())  LayoutAccess::SetActual(*it, w, it->height());
             if (h != it->height()) LayoutAccess::SetActual(*it, it->width(), h);
-            it->SetPosition(redge, centerY(*it));
+            LayoutAccess::SetActualPosition(*it, redge, centerY(*it));
             redge -= mg.left + colGap;
         }
 

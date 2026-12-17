@@ -218,11 +218,55 @@ namespace Kit {
         if (!isVertical()) {
             const float h = std::min(itemH, ah);
             const float ty = ay + (ah - h) * 0.5f;
+            const std::size_t n = items_.size();
+
+            std::vector<float> widths(n, 0.0f);
+            float naturalItems = 0.0f;
+            for (std::size_t i = 0; i < n; ++i) {
+                widths[i] = std::max(0.0f, measureStripItem(static_cast<int>(i)));
+                // 自然宽度可能不同于实际分配宽度（例如 Steps 的等分填充），
+                // 仅按自然宽度判断内容是否真的放不下，放得下时沿用原有几何。
+                naturalItems += std::max(0.0f, measureStripItemNatural(static_cast<int>(i)));
+            }
+            const float sepTotal = (n > 1) ? sepW * static_cast<float>(n - 1) : 0.0f;
+
+            // 横向总宽超出内容区时，把可用宽度重新分配给各个 item（按 crumb 单独省略）：
+            // 自然宽度放得下的短 item 保持原宽，剩余空间平均分给需要省略的长 item；
+            // 每个 item 的文本仍由 paintStripItem 用共享 Ellipsize 保留头部 + 尾部省略号，
+            // 保证首字不被裁掉、字形不中断，也不会画出控件右边界。
+            if (n > 0 && naturalItems + sepTotal > aw) {
+                const float availItems = std::max(0.0f, aw - sepTotal);
+                std::vector<bool> fixed(n, false);
+                float remaining = availItems;
+                std::size_t unfixed = n;
+                bool changed = true;
+                while (changed && unfixed > 0) {
+                    changed = false;
+                    const float share = remaining / static_cast<float>(unfixed);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        if (fixed[i]) continue;
+                        if (widths[i] <= share) {
+                            fixed[i] = true;
+                            remaining = std::max(0.0f, remaining - widths[i]);
+                            --unfixed;
+                            changed = true;
+                        }
+                    }
+                }
+                if (unfixed > 0) {
+                    const float share = (remaining > 0.0f)
+                        ? remaining / static_cast<float>(unfixed) : 0.0f;
+                    for (std::size_t i = 0; i < n; ++i) {
+                        if (!fixed[i]) widths[i] = share;
+                    }
+                }
+            }
+
             float cx = ax;
-            for (std::size_t i = 0; i < items_.size(); ++i) {
+            for (std::size_t i = 0; i < n; ++i) {
                 if (i > 0 && sepW > 0.0f) cx += sepW;
 
-                const float iw = std::max(0.0f, measureStripItem(static_cast<int>(i)));
+                const float iw = widths[i];
 
                 ItemRect r;
                 r.x = cx; r.y = ty; r.w = iw; r.h = h;
@@ -291,6 +335,10 @@ namespace Kit {
         if (textW <= 0.0f) return minW;
 
         return std::max(minW, textW + padX * 2.0f);
+    }
+
+    float ItemStripBase::measureStripItemNatural(int index) const {
+        return measureStripItem(index);
     }
 
     void ItemStripBase::paintStripItem(FrameCollector& fc, int index, const ItemRect& r) const {
@@ -419,12 +467,16 @@ namespace Kit {
 
         ensureGeometry();
 
+        // 条目与分隔符统一裁剪到内容区：即使极端窄宽/布局异常也绝不画出控件边界。
+        float ax = 0.0f, ay = 0.0f, aw = 0.0f, ah = 0.0f;
+        stripArea(ax, ay, aw, ah);
+        const bool clip = (aw > 0.0f && ah > 0.0f);
+        if (clip) fc.PushClip(ax, ay, aw, ah);
+
         paintStripBackground(fc);
 
         const float sepW = std::max(0.0f, separatorWidth());
         if (sepW > 0.0f) {
-            float ax = 0.0f, ay = 0.0f, aw = 0.0f, ah = 0.0f;
-            stripArea(ax, ay, aw, ah);
             for (std::size_t i = 1; i < geom_.size(); ++i) {
                 ItemRect sr;
                 if (!isVertical()) {
@@ -445,6 +497,8 @@ namespace Kit {
 
         for (std::size_t i = 0; i < geom_.size(); ++i)
             paintStripItem(fc, static_cast<int>(i), geom_[i]);
+
+        if (clip) fc.PopClip();
     }
 
     bool ItemStripBase::HitTest(float px, float py) const {

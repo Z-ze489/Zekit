@@ -3,8 +3,13 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <set>
 #include <string>
+#include <typeinfo>
+#if defined(__GNUG__)
+#  include <cxxabi.h>
+#endif
 
 #if defined(_WIN32)
 #  include <windows.h>
@@ -548,6 +553,41 @@ namespace Kit {
     }
 
     void Widget::SetPosition(float x, float y) {
+        // 静默覆盖提示：父容器是布局容器时，位置每轮都会被排版结果重写（与 SetSize 交叉轴被 Stretch 覆盖同类）。
+        // 只提示一次，不改变布局结果。
+        if (parent_ && parent_->arrangesChildren() && (x_ != x || y_ != y)) {
+            static std::atomic<bool> warned{ false };
+            if (!warned.exchange(true, std::memory_order_relaxed)) {
+                char* demangled = nullptr;
+#if defined(__GNUG__)
+                int st = 0;
+                demangled = abi::__cxa_demangle(typeid(*this).name(), nullptr, nullptr, &st);
+                if (st != 0) { std::free(demangled); demangled = nullptr; }
+#endif
+                const char* typeName = demangled ? demangled : typeid(*this).name();
+                char buf[512];
+                std::snprintf(buf, sizeof(buf),
+                    "[Zekit] %s 的 SetPosition 在布局容器内会被排版结果覆盖：位置由父布局决定，"
+                    "SetPosition 仅对非布局容器（绝对定位）有效（此提示只打印一次）\n",
+                    typeName);
+                std::fputs(buf, stderr);
+                std::fflush(stderr);
+                if (demangled) std::free(demangled);
+            }
+        }
+
+        const float ox = x_, oy = y_;
+        x_ = x;
+        y_ = y;
+        if (x_ == ox && y_ == oy) return;
+        notifyLayoutInputChanged();
+    }
+
+    void Widget::applyThemeToNewChild(Widget& child) {
+        if (Window* win = child.window()) win->applyThemeToPristine(child);
+    }
+
+    void Widget::setActualPosition(float x, float y) {
         const float ox = x_, oy = y_;
         x_ = x;
         y_ = y;

@@ -280,8 +280,13 @@ namespace Kit {
             vh = static_cast<float>(w->height());
         }
         if (vw > 0.0f) {
-            if (px + L.panel.w > vw - kWindowMargin) px = vw - kWindowMargin - L.panel.w;
-            if (px < kWindowMargin) px = kWindowMargin;
+            // 浮层阴影会向面板外扩张 spread (+1px 抗锯齿)，横向钳制时一并预留，
+            // 保证「面板 + 阴影」整体距离宿主客户区左右边缘都至少保留 kWindowMargin。
+            const Shadow& sh = styleTheme_.panel.shadow;
+            const float shadowExtent = (sh.enabled && sh.spread > 0.0f) ? (sh.spread + 1.0f) : 0.0f;
+            const float edgeMargin = kWindowMargin + shadowExtent;
+            if (px + L.panel.w > vw - edgeMargin) px = vw - edgeMargin - L.panel.w;
+            if (px < edgeMargin) px = edgeMargin;
         }
         if (vh > 0.0f && py + L.panel.h > vh - kWindowMargin) {
             const float above = y() - gap - L.panel.h;

@@ -73,6 +73,12 @@ namespace Kit {
         return std::max(kMinItemWidth, avail / static_cast<float>(n));
     }
 
+    float Steps::measureStripItemNatural(int index) const {
+        // 等分填充的 measureStripItem 会随可用宽度变化，不能用来判断“内容是否放得下”；
+        // 这里复用基类的文本自然宽度（标题宽 + 内边距，且不小于最小宽度）。
+        return ItemStripBase::measureStripItem(index);
+    }
+
     float Steps::separatorWidth() const {
         return resolvedCircle() * 0.5f;
     }

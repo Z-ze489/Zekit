@@ -249,13 +249,24 @@ namespace Kit {
 
         if (text_.empty()) return;
 
-        const TextMetrics tm = fc.MeasureText(text_, textStyle_.font);
+        const float textX = ix + ind + spacing_;
+        // 文本可用宽度 = 内容区右边界 - 文本起点（扣掉指示器与间距）；
+        // 宽度不足时复用共享的"保留头部 + 尾部省略号"截断，并按内容区裁剪绘制。
+        const float textAvail = std::max(0.0f, (cx + cw) - textX);
+        std::string shown = text_;
+        TextMetrics tm = fc.MeasureText(shown, textStyle_.font);
+        if (tm.width > textAvail) {
+            shown = ellipsizeLine(fc, text_, textStyle_.font, textAvail);
+            if (shown.empty()) return;
+            tm = fc.MeasureText(shown, textStyle_.font);
+        }
         if (tm.width <= 0.0f && tm.height <= 0.0f) return;
 
-        const float textX = ix + ind + spacing_;
         const float textTop = rowTop + (rowH - tm.height) * 0.5f;
 
         const ColorSet cs = resolvedTextColors(st);
-        fc.AddText(text_, textStyle_.font, textX, textTop + tm.ascent, cs.text);
+        fc.PushClip(cx, cy, cw, ch);
+        fc.AddText(shown, textStyle_.font, textX, textTop + tm.ascent, cs.text);
+        fc.PopClip();
     }
 }

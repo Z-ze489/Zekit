@@ -369,10 +369,14 @@ namespace Kit {
             return out;
         }
 
-        // Truncate one line of text to the available width, appending U+2026 ("...").
+        // Shared text-overflow helper (the single implementation used by all widgets):
+        // truncates one line of text to the available width, keeping the HEAD and appending U+2026 ("…").
         // fc: measurer (same glyph metrics as drawing); line: whole original line (UTF-8); font: the font;
         // avail: available width.
-        // Returns the truncated string (ellipsis included), or empty when even the ellipsis does not fit. Call only when it does NOT fit.
+        // - Ellipsis width is measured with the real font metrics (never estimated by character count).
+        // - Cuts only at UTF-8 character boundaries, so a glyph is never split in half.
+        // - Returns the truncated string (ellipsis included), or empty when even the ellipsis does not fit.
+        // Call only when it does NOT fit (EllipsizeToWidth below does the fit check).
         inline std::string Ellipsize(FrameCollector& fc, std::string_view line,
             const FontDesc& font, float avail) {
             if (line.empty() || avail <= 0.0f) return std::string();
@@ -384,17 +388,18 @@ namespace Kit {
             const std::vector<std::size_t> b = Utf8Boundaries(line);
             if (b.size() <= 1) return std::string();
 
-            // Find the last character boundary where "content + ellipsis" still fits
-            std::size_t best = 0;
-            for (std::size_t k = 1; k + 1 < b.size(); ++k) {
-                std::string_view piece = line.substr(0, b[k]);
-                if (fc.MeasureText(piece, font).width + ellipsisW <= avail)
-                    best = k;
-                else
-                    break;                                  // width grows monotonically, everything after is wider
+            // 二分查找能容纳 "前缀 + 省略号" 的最后一个字符边界（宽度随字符数单调增）。
+            // b[0] = 0，b.back() = line.size()；最多只能取到 b.size()-2 对应的整字符。
+            std::size_t lo = 0;
+            std::size_t hi = (b.size() >= 2) ? (b.size() - 2) : 0;
+            while (lo < hi) {
+                const std::size_t mid = lo + (hi - lo + 1) / 2;
+                const float w = fc.MeasureText(line.substr(0, b[mid]), font).width + ellipsisW;
+                if (w <= avail) lo = mid;
+                else            hi = mid - 1;
             }
 
-            std::string out(line.substr(0, b[best]));
+            std::string out(line.substr(0, b[lo]));
             while (!out.empty() && out.back() == ' ') out.pop_back();   // eat trailing spaces
             out += kEllipsis;
             return out;

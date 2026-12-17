@@ -434,7 +434,7 @@ namespace Kit {
             const bool vis = n.hw > 0.5f && n.hh > 0.5f;
             h->SetVisible(vis);
             if (vis) {
-                h->SetPosition(n.hx, n.hy);
+                LayoutAccess::SetActualPosition(*h, n.hx, n.hy);
                 // Actual size only (never the user-intent pref): this runs inside
                 // DoLayout, and RestorePref on the next round must not fight it.
                 LayoutAccess::SetActual(*h, std::max(1.0f, n.hw), std::max(1.0f, n.hh));
@@ -1319,7 +1319,7 @@ namespace Kit {
                 const float strip = (visiblePaneCount(n) > 1) ? tabStripHeight() : 0.0f;
                 const float top = y + strip;
                 const float availH = std::max(0.0f, h - strip);
-                active->SetPosition(x, top);
+                LayoutAccess::SetActualPosition(*active, x, top);
                 LayoutAccess::SetActual(*active, std::max(0.0f, w), availH);
             }
             return;
@@ -1378,7 +1378,7 @@ namespace Kit {
         if (root_ < 0) {
             for (DockPane* p : panes_) {
                 if (!p) continue;
-                p->SetPosition(cx, cy);
+                LayoutAccess::SetActualPosition(*p, cx, cy);
                 LayoutAccess::SetActual(*p, 0.0f, 0.0f);
             }
             syncSplitterHandles();
