@@ -250,13 +250,27 @@ namespace Kit {
         const float inset = std::min(knobInset_, th * 0.5f);
         const float knobD = std::max(0.0f, th - inset * 2.0f);
 
+        const WidgetState st = currentState();
         const bool on = isEnabled();
         Color4f track = checked_ ? (on ? onColor_ : onDisabledColor_)
                                  : (on ? offColor_ : offDisabledColor_);
         Color4f knob = on ? knobColor_ : knobDisabledColor_;
 
+        // State-aware track: hover/pressed darken the track (matches primaryHover/primaryPress tokens);
+        // disabled uses the dedicated faded colors above.
+        if (on) {
+            if (st == WidgetState::Pressed) track = track.darken(0.16f);
+            else if (st == WidgetState::Hover) track = track.darken(0.10f);
+        }
+
         track.a *= box_.opacity;
         knob.a *= box_.opacity;
+
+        // Focus ring: 3px halo behind the track.
+        if (on && hasFocus()) {
+            drawutil::PaintRoundedRect(fc, x() - 3.0f, ty - 3.0f, tw + 6.0f, th + 6.0f,
+                (th + 6.0f) * 0.5f, onColor_.withAlpha(0.30f));
+        }
 
         drawutil::PaintRoundedRect(fc, x(), ty, tw, th, th * 0.5f, track);
 
@@ -271,7 +285,7 @@ namespace Kit {
         if (avail <= 0.0f) return;
 
         const FontDesc& font = textStyle_.font;
-        Color4f fg = textStyle_.colors.get(isEnabled() ? WidgetState::Normal : WidgetState::Disabled).text;
+        Color4f fg = textStyle_.colors.get(st).text;
         fg.a *= box_.opacity;
 
         std::string line = text_;

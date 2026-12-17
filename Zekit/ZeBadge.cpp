@@ -100,7 +100,12 @@ namespace Kit {
     }
 
     void Badge::syncTextColor() {
-        textStyle_.colors.get(WidgetState::Normal).text = toneForeground();
+        // TextWidget 绘制时按 currentState() 取色：只写 Normal 会让 Hover/Pressed/Focused/Disabled
+        // 落回 ColorSet 默认的不透明黑色（浅色/深色主题下蓝底黑字，悬停/禁用时标签直接变黑）。
+        // Badge 的语义色是单一值（见 BadgeStyle 注释），这里把所有状态都同步为同一个前景色。
+        const Color4f fg = toneForeground();
+        for (int i = 0; i < static_cast<int>(WidgetState::Count); ++i)
+            textStyle_.colors.sets[i].text = fg;
     }
 
     void Badge::ApplyTheme(const Theme& t) {

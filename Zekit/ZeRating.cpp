@@ -316,6 +316,15 @@ namespace Kit {
 
         const float cy = y() + h * 0.5f;
 
+        // Focus indicator: 1.5px ring around the star band using the hover/preview accent.
+        if (isEnabled() && hasFocus()) {
+            const float bandW = s * static_cast<float>(maxStars_)
+                              + g * static_cast<float>(maxStars_ - 1);
+            drawutil::PaintBox(fc, x() + 0.5f, cy - s * 0.5f - 0.5f,
+                std::min(w, bandW) + 8.0f, s + 4.0f, 6.0f, 1.5f,
+                hoverColor_.withAlpha(0.90f), Color4f{ 0.0f, 0.0f, 0.0f, 0.0f });
+        }
+
         for (int i = 0; i < maxStars_; ++i) {
             const float cx = x() + s * 0.5f + st * static_cast<float>(i);
 

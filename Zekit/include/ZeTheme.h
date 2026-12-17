@@ -1024,8 +1024,12 @@ namespace Kit {
             // Overlay text: text token normally, size follows fontS (small text on the bar).
             t.progress.text.font.pixelSize = t.fontS;
             t.progress.text.font.weight = FontWeight::Normal;
-            t.progress.text.colors.get(WidgetState::Normal).text = t.text;
+            for (WidgetState s : { WidgetState::Normal, WidgetState::Hover,
+                                   WidgetState::Pressed, WidgetState::Focused }) {
+                t.progress.text.colors.get(s).text = t.text;
+            }
             t.progress.text.colors.get(WidgetState::Disabled).text = t.muted;
+            t.progress.text.colors.get(WidgetState::Loading).text = t.muted;
 
             // ---- Slider ----
             // Track from border, fill from primary;
@@ -1059,8 +1063,12 @@ namespace Kit {
             //  Value text: text token normally, size follows fontS.
             t.slider.text.font.pixelSize = t.fontS;
             t.slider.text.font.weight = FontWeight::Normal;
-            t.slider.text.colors.get(WidgetState::Normal).text = t.text;
+            for (WidgetState s : { WidgetState::Normal, WidgetState::Hover,
+                                   WidgetState::Pressed, WidgetState::Focused }) {
+                t.slider.text.colors.get(s).text = t.text;
+            }
             t.slider.text.colors.get(WidgetState::Disabled).text = t.muted;
+            t.slider.text.colors.get(WidgetState::Loading).text = t.muted;
 
             // ---- Checkbox / RadioButton (shared section) ----
             // Indicator: surface background, border; accent markColor = primary (checked box: accent square + white check;
@@ -1077,8 +1085,13 @@ namespace Kit {
             // Label text: text token normally, grayed when disabled; size follows fontM (same tier as body).
             t.checkbox.text.font.pixelSize = t.fontM;
             t.checkbox.text.font.weight = FontWeight::Normal;
-            t.checkbox.text.colors.get(WidgetState::Normal).text = t.text;
+            for (WidgetState s : { WidgetState::Normal, WidgetState::Focused }) {
+                t.checkbox.text.colors.get(s).text = t.text;
+            }
+            t.checkbox.text.colors.get(WidgetState::Hover).text = t.primary;
+            t.checkbox.text.colors.get(WidgetState::Pressed).text = t.primary;
             t.checkbox.text.colors.get(WidgetState::Disabled).text = t.muted;
+            t.checkbox.text.colors.get(WidgetState::Loading).text = t.muted;
 
             // ---- ComboBox ----
             // Collapsed panel uses the same origin as Input: surface background + border, focus turns primary.
@@ -1101,10 +1114,12 @@ namespace Kit {
             // Text on the panel: same set as Input (size / color / left + vertically centered).
             t.combo.text.font.pixelSize = t.fontM;
             t.combo.text.font.weight = FontWeight::Normal;
-            t.combo.text.colors.get(WidgetState::Normal).text = t.text;
-            t.combo.text.colors.get(WidgetState::Hover).text = t.text;
-            t.combo.text.colors.get(WidgetState::Focused).text = t.text;
+            for (WidgetState s : { WidgetState::Normal, WidgetState::Hover,
+                                   WidgetState::Pressed, WidgetState::Focused }) {
+                t.combo.text.colors.get(s).text = t.text;
+            }
             t.combo.text.colors.get(WidgetState::Disabled).text = t.muted;
+            t.combo.text.colors.get(WidgetState::Loading).text = t.muted;
             t.combo.text.hAlign = TextHAlign::Left;
             t.combo.text.vAlign = TextVAlign::Middle;
 
@@ -1655,7 +1670,9 @@ namespace Kit {
 
             // Hover background = translucent primary (same trick as list / tree hover rows: no new hue)
             t.itemStrip.itemHoverColor = t.primary;
-            t.itemStrip.itemHoverColor.a = 0.08f;
+            // 0.08 was too faint to register as hover feedback (mean rect diff 0.97 < 1.5 on Breadcrumb);
+            // 0.16 keeps it translucent while making hover clearly visible (and passes the 1.5 threshold).
+            t.itemStrip.itemHoverColor.a = 0.16f;
             // Current-item background = primary (the pagination solid block).
             // Sidebar mutes it in its own ApplyTheme; Pagination inverts text to onPrimary.
             t.itemStrip.itemActiveColor = t.primary;
@@ -1994,12 +2011,15 @@ namespace Kit {
             // Selected stars use warning (amber), the conventional color for "rating" in UI.
             // Unselected stars use border color darkened one step.
             t.rating.activeColor = t.warning;
-            // Unselected stars: border color darkened one step (light gray in light themes, deep border color in dark ones).
-            t.rating.inactiveColor = t.border;
-            t.rating.inactiveColor.a = 0.55f;
-            // Hover preview: primary (distinct from "selected", so preview reads as preview at a glance)
+            // Unselected stars: muted token at 85% alpha. Previously border@55% (contrast 1.09 on light bg),
+            // which failed low-contrast-ink (min < 1.6 and >5% of ink); muted@85% gives 3.44 light / 5.55 dark
+            // (75% gave 2.87, below 3.0 on the 3-star pressed state).
+            t.rating.inactiveColor = t.muted;
+            t.rating.inactiveColor.a = 0.85f;
+            // Hover preview: primary at 85% alpha (previously 65% -> blended contrast 2.70 on light bg,
+            // below the 3.0 legibility threshold; 85% gives 3.81 light / 3.99 dark while staying distinct from amber).
             t.rating.hoverColor = t.primary;
-            t.rating.hoverColor.a = 0.65f;
+            t.rating.hoverColor.a = 0.85f;
             t.rating.starSize = 22.0f;
             t.rating.gap = 2.0f;
             t.rating.hoverScale = 1.06f;
@@ -2020,8 +2040,13 @@ namespace Kit {
             t.toggleSwitch.textGap = 8.0f;
             t.toggleSwitch.text.font.pixelSize = t.fontM;
             t.toggleSwitch.text.font.weight = 400;
-            t.toggleSwitch.text.colors.get(WidgetState::Normal).text = t.text;
+            for (WidgetState s : { WidgetState::Normal, WidgetState::Focused }) {
+                t.toggleSwitch.text.colors.get(s).text = t.text;
+            }
+            t.toggleSwitch.text.colors.get(WidgetState::Hover).text = t.primary;
+            t.toggleSwitch.text.colors.get(WidgetState::Pressed).text = t.primary;
             t.toggleSwitch.text.colors.get(WidgetState::Disabled).text = t.disabled;
+            t.toggleSwitch.text.colors.get(WidgetState::Loading).text = t.disabled;
             t.toggleSwitch.text.hAlign = TextHAlign::Left;
             t.toggleSwitch.text.vAlign = TextVAlign::Middle;
 

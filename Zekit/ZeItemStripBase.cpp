@@ -299,14 +299,25 @@ namespace Kit {
 
         const Item& it = items_[static_cast<std::size_t>(index)];
         const bool active = (index == current_);
-        const bool enabled = it.enabled;
+        const bool widgetEnabled = isEnabled();
+        const bool enabled = it.enabled && widgetEnabled;
+        const bool hovered = enabled && (index == hover_);
+        const bool pressed = enabled && (index == pressed_);
 
         Color4f bg{ 0.0f, 0.0f, 0.0f, 0.0f };
-        if (active)                                  bg = styleTheme_.itemActiveColor;
-        else if (enabled && index == hover_)         bg = styleTheme_.itemHoverColor;
+        if (active) {
+            bg = styleTheme_.itemActiveColor;
+            if (widgetEnabled && pressed)      bg.a = std::min(bg.a, 0.34f);
+            else if (widgetEnabled && hovered) bg.a = std::min(bg.a, 0.26f);
+            else if (bg.a > 0.0f)              bg.a = std::min(bg.a, kActiveTintAlpha);
+        } else if (pressed && styleTheme_.itemActiveColor.a > 0.0f) {
+            bg = styleTheme_.itemActiveColor;
+            bg.a = std::min(bg.a, 0.28f);
+        } else if (hovered) {
+            bg = styleTheme_.itemHoverColor;
+        }
 
-        if (active && bg.a > 0.0f)
-            bg.a = std::min(bg.a, kActiveTintAlpha);
+        if (!widgetEnabled) bg = Color4f{ 0.0f, 0.0f, 0.0f, 0.0f };
 
         if (bg.a > 0.0f)
             drawutil::PaintRoundedRect(fc, r.x, r.y, r.w, r.h, styleTheme_.radius, bg);
@@ -316,6 +327,12 @@ namespace Kit {
 
         if (!enabled && styleTheme_.disabledColor.a > 0.0f)
             fg = styleTheme_.disabledColor;
+
+        // Focus indicator: 2px underline under the current item while the strip holds keyboard focus.
+        if (widgetEnabled && hasFocus() && active && styleTheme_.itemActiveColor.a > 0.0f) {
+            drawutil::PaintRoundedRect(fc, r.x + 2.0f, r.y + r.h - 2.0f,
+                std::max(0.0f, r.w - 4.0f), 2.0f, 1.0f, styleTheme_.itemActiveColor);
+        }
 
         const FontDesc& font = ts.font;
         const float textAvail = std::max(0.0f, r.w - 6.0f);
