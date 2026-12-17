@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "include/ZeModalDialog.h"
+#include "include/ZeButton.h"
 #include "include/Zekit.h"
 
 #include "ZeFrameCollector.h"
@@ -27,34 +28,80 @@ namespace Kit {
         constexpr const char* kSessionName = "\xC2\xA7""ModalSession";
     }
 
+    // 友元访问器：查询按钮是否挂了 OnClick（不改变公开 API，仅新增私有友元声明）。
+    struct ModalButtonAccess {
+        static bool hasClickHandler(const Button& b) {
+            return static_cast<bool>(b.onClick_) || static_cast<bool>(b.selfOnClick_);
+        }
+    };
+
+    namespace {
+        // 按“用户关闭请求”路径关闭对话框：先问对话框窗口上的 OnCloseRequest 钩子
+        //（其中会调用用户注册的 onRequestClose 否决回调），放行后再关闭。
+        bool RequestDialogClose(Window& dialog, const std::shared_ptr<detail::ModalState>& s) {
+            if (!s || s->closed) return false;
+            if (dialog.IsClosed()) return false;
+            if (const std::function<bool(Window&)> ask = dialog.OnCloseRequest()) {
+                if (!ask(dialog)) return false;
+            }
+            s->forceClose = true;
+            dialog.Close();
+            return true;
+        }
+    }
+
     class ModalSessionWidget : public Widget {
     public:
         class KeyFilter : public EventFilter {
         public:
-            explicit KeyFilter(ModalSessionWidget* owner) : owner_(owner) {}
+            KeyFilter(ModalSessionWidget* owner,
+                      const std::shared_ptr<detail::ModalState>& state)
+                : owner_(owner), state_(state) {}
 
             bool onKey(Window& win, KeyEvent& e) override {
                 if (e.type != EventType::KeyPress) return false;
-                if (!owner_ || !owner_->active_) return false;
+                if (!owner_ || !owner_->isActive()) return false;
 
-                detail::ModalState* s = owner_->state_.get();
-                if (!s) return false;
+                std::shared_ptr<detail::ModalState> s = state_.lock();
+                if (!s || !s->active) return false;
 
                 switch (e.key) {
-                case Key::Escape:
-                    win.Close();
+                case Key::Escape: {
                     e.accept();
+                    // 优先触发 cancelButtonName 指定的取消按钮。
+                    if (!s->cancelButtonName.empty() && s->content) {
+                        if (Button* btn = s->content->FindWidgetDeep<Button>(s->cancelButtonName)) {
+                            if (ModalButtonAccess::hasClickHandler(*btn)) {
+                                btn->Activate();
+                            } else {
+                                // 按钮没有点击回调：等价于 Reject()（仍经过 onRequestClose 否决）。
+                                RequestDialogClose(win, s);
+                            }
+                            return true;
+                        }
+                    }
+                    // 未设置取消按钮（或找不到）：走用户关闭请求路径，必须经过 onRequestClose 否决。
+                    RequestDialogClose(win, s);
                     return true;
+                }
 
-                case Key::Enter:
-                    if (!s->defaultButtonName.empty()) {
+                case Key::Enter: {
+                    if (s->defaultButtonName.empty()) return false;
+                    e.accept();
+                    Button* btn = s->content
+                        ? s->content->FindWidgetDeep<Button>(s->defaultButtonName)
+                        : nullptr;
+                    if (btn) {
+                        // 找到默认按钮：触发按钮本身（而不是直接跳过它调用 onAccepted）。
+                        btn->Activate();
+                    } else {
+                        // 找不到：保持现有 onAccepted 行为。
                         if (s->onAccepted && s->content) s->onAccepted(*s->content);
                         s->forceClose = true;
                         win.Close();
-                        e.accept();
-                        return true;
                     }
-                    return false;
+                    return true;
+                }
 
                 default:
                     return false;
@@ -63,56 +110,98 @@ namespace Kit {
 
         private:
             ModalSessionWidget* owner_ = nullptr;
+            std::weak_ptr<detail::ModalState> state_;
         };
 
         ModalSessionWidget() { SetVisible(false); }
 
-        void activate(Window& host, Window& dialog,
-                      std::shared_ptr<detail::ModalState> state) {
+        // 压入一层模态会话：宿主保持禁用/按钮禁用，宿主关闭钩子由会话统一拦截。
+        void push(Window& host, Window& dialog, std::shared_ptr<detail::ModalState> state) {
+            const bool first = stack_.empty();
             host_ = &host;
-            state_ = std::move(state);
+            if (first) {
+                savedHostAsk_ = host.OnCloseRequest();
+                savedMin_   = host.MinimizeButtonEnabled();
+                savedMax_   = host.MaximizeButtonEnabled();
+                savedClose_ = host.CloseButtonEnabled();
+                sessionAsk_ = [this](Window& w) -> bool {
+                    if (active_) {
+#if defined(_WIN32)
+                        ::MessageBeep(MB_ICONEXCLAMATION);
+#else
+                        (void)w;
+#endif
+                        return false;
+                    }
+                    return savedHostAsk_ ? savedHostAsk_(w) : true;
+                };
+            }
+
+            if (state) {
+                state->active = true;
+                state->closed = false;
+            }
+
+            Layer layer;
+            layer.dialog = &dialog;
+            layer.state = std::move(state);
+            layer.filter = std::make_unique<KeyFilter>(this, layer.state);
+            dialog.InstallEventFilter(*layer.filter);
+            stack_.push_back(std::move(layer));
+
             active_ = true;
             SetVisible(true);
 
-            dialog_ = &dialog;
-            filter_ = std::make_unique<KeyFilter>(this);
-            dialog.InstallEventFilter(*filter_);
-
-            prevCloseAsk_ = host.OnCloseRequest();
-            host.SetOnCloseRequest([this](Window& w) -> bool {
-                if (active_) {
-#if defined(_WIN32)
-                    ::MessageBeep(MB_ICONEXCLAMATION);
-#else
-                    (void)w;
-#endif
-                    return false;
-                }
-                return prevCloseAsk_ ? prevCloseAsk_(w) : true;
-            });
-
-            savedMin_   = host.MinimizeButtonEnabled();
-            savedMax_   = host.MaximizeButtonEnabled();
-            savedClose_ = host.CloseButtonEnabled();
+            host.SetOnCloseRequest(sessionAsk_);
             host.SetMinimizeButtonEnabled(false);
             host.SetMaximizeButtonEnabled(false);
             host.SetCloseButtonEnabled(false);
         }
 
-        void dismiss() {
-            if (!active_) return;
-            active_ = false;
-            SetVisible(false);
-            dialog_ = nullptr;
-            filter_.reset();
-            if (host_ && !host_->IsClosed()) {
-                host_->SetOnCloseRequest(std::move(prevCloseAsk_));
-                host_->SetMinimizeButtonEnabled(savedMin_);
-                host_->SetMaximizeButtonEnabled(savedMax_);
-                host_->SetCloseButtonEnabled(savedClose_);
+        // 弹出指定 state 所在的层（幂等；宿主已关闭时也不触碰宿主）。
+        bool dismiss(const detail::ModalState* state) {
+            std::size_t idx = stack_.size();
+            if (state) {
+                for (std::size_t i = stack_.size(); i-- > 0; ) {
+                    if (stack_[i].state.get() == state) { idx = i; break; }
+                }
+            } else if (!stack_.empty()) {
+                idx = stack_.size() - 1;
             }
-            prevCloseAsk_ = nullptr;
-            state_.reset();
+            if (idx >= stack_.size()) {
+                if (stack_.empty()) {
+                    active_ = false;
+                    SetVisible(false);
+                }
+                return false;
+            }
+
+            std::shared_ptr<detail::ModalState> removed = stack_[idx].state;
+            std::unique_ptr<KeyFilter> filter = std::move(stack_[idx].filter);
+            stack_.erase(stack_.begin() + static_cast<std::ptrdiff_t>(idx));
+            if (removed) removed->active = false;
+            filter.reset();
+
+            const bool hostUsable = host_ != nullptr && !host_->IsClosed();
+            if (stack_.empty()) {
+                active_ = false;
+                SetVisible(false);
+                // 最后一层出栈：恢复宿主原始状态（关闭钩子 / 三个按钮 / 可用性）。
+                if (hostUsable) {
+                    host_->SetOnCloseRequest(savedHostAsk_);
+                    host_->SetMinimizeButtonEnabled(savedMin_);
+                    host_->SetMaximizeButtonEnabled(savedMax_);
+                    host_->SetCloseButtonEnabled(savedClose_);
+                    host_->SetEnabled(true);
+                }
+                savedHostAsk_ = nullptr;
+                sessionAsk_ = nullptr;
+                host_ = nullptr;
+            } else if (hostUsable) {
+                // 仍有外层模态：宿主保持禁用，并恢复当前栈顶的关闭拦截钩子。
+                host_->SetOnCloseRequest(sessionAsk_);
+            }
+            return true;
         }
 
         bool isActive() const { return active_; }
@@ -139,9 +228,10 @@ namespace Kit {
 
             bool draw = true;
             Color4f color{ 0.0f, 0.0f, 0.0f, 0.0f };
-            if (state_) {
-                draw = state_->scrimEnabled;
-                color = state_->scrimColor;
+            if (!stack_.empty() && stack_.back().state) {
+                const detail::ModalState& s = *stack_.back().state;
+                draw = s.scrimEnabled;
+                color = s.scrimColor;
             }
             if (!draw) return;
 
@@ -153,12 +243,17 @@ namespace Kit {
         }
 
     private:
+        struct Layer {
+            Window* dialog = nullptr;
+            std::shared_ptr<detail::ModalState> state;
+            std::unique_ptr<KeyFilter> filter;
+        };
+
         Window* host_ = nullptr;
-        Window* dialog_ = nullptr;
-        std::shared_ptr<detail::ModalState> state_;
+        std::vector<Layer> stack_;
         bool    active_ = false;
-        std::unique_ptr<KeyFilter> filter_;
-        std::function<bool(Window&)> prevCloseAsk_;
+        std::function<bool(Window&)> savedHostAsk_;
+        std::function<bool(Window&)> sessionAsk_;
         bool savedMin_ = true, savedMax_ = true, savedClose_ = true;
     };
 
@@ -234,17 +329,24 @@ namespace Kit {
         win.CenterInHost();
 
         ModalSessionWidget* sess = ensureSession(host);
-        sess->activate(host, win, dlg.m_state);
+        sess->push(host, win, dlg.m_state);
 
         Window* hostPtr = &host;
         std::weak_ptr<detail::ModalState> wst = dlg.m_state;
         win.SetOnClosed([hostPtr, wst](Window&) {
             auto s = wst.lock();
+            if (s) s->active = false;
 
-            hostPtr->SetEnabled(true);
-            if (ModalSessionWidget* sess = findSession(*hostPtr)) sess->dismiss();
+            // 宿主析构/已关闭时不触碰宿主对象（IsClosed 在析构期也返回 true），
+            // 避免子窗口销毁回调访问半销毁的宿主；ModalState 自身仍完成幂等清理。
+            if (hostPtr && !hostPtr->IsClosed()) {
+                if (ModalSessionWidget* sess = findSession(*hostPtr))
+                    sess->dismiss(s ? s.get() : nullptr);
+            }
 
-            if (s && s->onClosed && s->content) s->onClosed(*s->content);
+            if (!s || s->closed) return;
+            s->closed = true;
+            if (s->onClosed && s->content) s->onClosed(*s->content);
         });
 
         win.SetOnCloseRequest([wst](Window&) -> bool {
@@ -322,7 +424,8 @@ namespace Kit {
 
     void ModalDialog::Reject() {
         if (!m_state || !m_state->win) return;
-        Close();
+        // Reject 走 OnRequestClose 钩子（可被否决），而不是程序化强制 Close()。
+        RequestDialogClose(*m_state->win, m_state);
     }
 
     void ModalDialog::SetClosable(bool on) {

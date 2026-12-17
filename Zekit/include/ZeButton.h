@@ -141,6 +141,9 @@ namespace Kit {
         bool contentBlockSize(float& w, float& h) const;
 
     private:
+        // 友元访问器：仅用于模态框键盘处理查询按钮是否挂有 OnClick（不新增公开 API）。
+        friend struct ModalButtonAccess;
+
         // ---- Icon (foreground image) ----
         // Path only: decoding and texture upload belong to the render layer (ZeImageStore), so these fields can be set
         // during the configuration phase before a window exists and are moved along with the value by AddWidget.

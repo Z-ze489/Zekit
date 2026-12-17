@@ -230,7 +230,15 @@ namespace Kit {
 
     void TitleBar::fireClose() {
         if (onClose_) { onClose_(); return; }
-        if (Window* w = window()) w->Close();
+        Window* w = window();
+        if (!w) return;
+        // 绘制型标题栏的关闭按钮属于“用户关闭请求”：仍受关闭按钮开关与 OnCloseRequest 否决约束；
+        // Window::Close() 本身是程序化强制关闭路径，必须先生效这两道用户闸门后再调用。
+        if (!w->CloseButtonEnabled()) return;
+        if (const std::function<bool(Window&)> ask = w->OnCloseRequest()) {
+            if (!ask(*w)) return;
+        }
+        w->Close();
     }
 
     void TitleBar::RequestMinimize()        { fireMinimize(); }

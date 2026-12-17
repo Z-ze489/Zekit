@@ -868,6 +868,25 @@ namespace Kit {
 
         bool m_enabled = true;
 
+        // 尺寸沉降后的延迟校验：SetSize 只是“请求”，平台可能静默钳制，也可能先送来旧的
+        // ConfigureNotify（例如 Show/map 时默认初始尺寸），因此不能把“下一条 Resize 事件”
+        // 当作请求的回声——陈旧 ConfigureNotify 与真实钳制在事件流上无法区分，按事件比对会误报。
+        // 改为在帧循环里延迟若干帧且距最后一次 SetSize 至少 100ms 再读真实客户区比对。
+        int  m_reqW = 0;
+        int  m_reqH = 0;
+        unsigned m_reqGen = 0;        // 每次 SetSize 自增，旧请求作废
+        bool m_reqChecking = false;
+        int  m_reqFrames = 0;
+        std::chrono::steady_clock::time_point m_reqAt{};
+
+        // 程序化关闭标记：Window::Close() 置位，仅有下一条平台 Close 事件消费；
+        // 用户点关闭按钮 / WM_DELETE 不会置位，仍受关闭按钮与 OnCloseRequest 否决约束。
+        bool m_programmaticClose = false;
+
+        // 析构期标记：Window::~Window 一开始置位，IsClosed() 立即返回 true，
+        // 让宿主的子窗口在宿主析构期间的回调不再触碰宿主半销毁状态。
+        bool m_destroying = false;
+
         std::function<void(Window&)> m_onClosed;
 
         std::function<bool(Window&)> m_onCloseRequest;
@@ -994,6 +1013,8 @@ namespace Kit {
                 return true;
 
             case Plat::EventKind::Resize: {
+                // 不在这里比对 SetSize 请求值：ConfigureNotify 可能只是窗口 map 时的陈旧初始尺寸，
+                // 与真实钳制无法区分；钳制校验统一在帧循环里延迟进行（见 TickSizeRequestCheck）。
                 float l = 0, t = 0, r = 0, b = 0;
                 win->GetSafeAreaInsets(l, t, r, b);
                 if (l != m_lastSaL || t != m_lastSaT || r != m_lastSaR || b != m_lastSaB) {
@@ -1111,10 +1132,18 @@ namespace Kit {
             }
 
             case Plat::EventKind::Close: {
-                if (!m_closeBtnEnabled) return true;
-                if (m_onCloseRequest && m_ownerWindow) {
-                    std::function<bool(Window&)> ask = m_onCloseRequest;
-                    if (!ask(*m_ownerWindow)) return true;
+                // 窗口关闭：放弃尚未完成的尺寸校验，避免析构后读客户区。
+                m_reqChecking = false;
+                const bool programmatic = m_programmaticClose;
+                m_programmaticClose = false;
+                // 程序化 Close() 必须真正关闭：跳过关闭按钮与 OnCloseRequest 否决；
+                // 用户/WM 发起的关闭仍完整走两道闸门（真模态必须保住）。
+                if (!programmatic) {
+                    if (!m_closeBtnEnabled) return true;
+                    if (m_onCloseRequest && m_ownerWindow) {
+                        std::function<bool(Window&)> ask = m_onCloseRequest;
+                        if (!ask(*m_ownerWindow)) return true;
+                    }
                 }
                 const bool sharedDeps = hasSharedDependents();
                 if (Plat::TraceLifecycle())
@@ -1318,6 +1347,7 @@ namespace Kit {
         }
 
         void OnNativeClosed() override {
+            m_reqChecking = false;   // 原生窗口已关闭：放弃延迟尺寸校验
             m_nativeHandle = nullptr;
 
             UnregisterHeir(this);
@@ -1531,6 +1561,47 @@ namespace Kit {
             frameAfterInput();
         }
 
+        // 延迟尺寸校验：只有连续走过 kReqCheckFrames 帧、且距最后一次 SetSize 至少
+        // kReqCheckDelayMs 毫秒之后，才读取真实客户区与最新请求值比较（两者取较晚者）。
+        // 期间若再次 SetSize 则由调用方覆盖请求值、归零帧计数，旧请求不会事后告警。
+        void TickSizeRequestCheck() {
+            if (!m_reqChecking) return;
+            if (m_destroying || !m_native || m_native->IsClosed()
+                || (m_ownerWindow && m_ownerWindow->IsClosed())) {
+                m_reqChecking = false;
+                return;
+            }
+            ++m_reqFrames;
+            if (m_reqFrames >= kReqCheckFrames) {
+                const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - m_reqAt).count();
+                if (elapsedMs >= kReqCheckDelayMs) {
+                    const unsigned gen = m_reqGen;
+                    int actualW = 0, actualH = 0;
+                    m_native->GetClientSize(actualW, actualH);
+                    if (gen == m_reqGen && actualW > 0 && actualH > 0
+                        && (actualW != m_reqW || actualH != m_reqH)) {
+                        static std::atomic<bool> warned{ false };
+                        if (!warned.exchange(true, std::memory_order_relaxed)) {
+                            char buf[256];
+                            std::snprintf(buf, sizeof(buf),
+                                "[Zekit] 请求的客户区 %dx%d 被平台钳制为 %dx%d（超上限部分被丢弃，未返回错误）\n",
+                                m_reqW, m_reqH, actualW, actualH);
+                            std::fputs(buf, stderr);
+                            std::fflush(stderr);
+                        }
+                    }
+                    if (gen == m_reqGen) m_reqChecking = false;
+                    return;
+                }
+            }
+            // 尚未到期：预约下一次唤醒，保证 EventDriven 模式下也持续推进帧计数与时间条件。
+            m_native->RequestWakeup(16);
+        }
+
+        static constexpr int kReqCheckFrames = 5;
+        static constexpr int kReqCheckDelayMs = 100;
+
         void RenderFrame() {
             if (m_inFrame) return;
             if (!m_native || m_native->IsClosed()) return;
@@ -1542,6 +1613,9 @@ namespace Kit {
             // painted right after instead of being lost.
             if (!m_native->SurfaceReady()) return;
             if (!ensureBackend()) return;
+
+            // 帧循环必经点：本帧事件已在 PollEvent 阶段处理完，这里推进延迟尺寸校验。
+            TickSizeRequestCheck();
 
             const bool traceFrame = Plat::TraceFrame();
             const auto tFrame0 = std::chrono::steady_clock::now();
@@ -2271,6 +2345,7 @@ namespace Kit {
         int m_pumpRound = 0;
 
         ~Impl() {
+            m_reqChecking = false;
             if (m_timerPrecisionHeld && m_native) m_native->SetTimerPrecision(false);
         }
     };
@@ -3438,12 +3513,18 @@ namespace Kit {
     }
 
     void Window::Close() {
+        // 窗口已进入关闭流程：放弃尚未到期的延迟尺寸校验，之后不再读客户区。
+        if (m_impl) m_impl->m_reqChecking = false;
         if (m_impl->m_emulated) { m_impl->m_emulated->Close(); return; }
-        if (m_impl->m_native) m_impl->m_native->PostClose();
+        if (m_impl->m_native && !m_impl->m_native->IsClosed()) {
+            m_impl->m_programmaticClose = true;
+            m_impl->m_native->PostClose();
+        }
     }
 
     bool Window::IsClosed() const {
         if (!m_impl) return true;
+        if (m_impl->m_destroying) return true;
 
         if (m_impl->m_emulated) {
             if (m_impl->m_emulatedClosed) return true;
@@ -3482,23 +3563,17 @@ namespace Kit {
             m_impl->m_emulated->SetWindowSize(static_cast<float>(w), static_cast<float>(h));
             return;
         }
+        // 平台可能静默钳制尺寸（无返回值）：记录本次请求值，交给帧循环延迟校验
+        // （连续 5 帧且距本次 SetSize 至少 100ms 后再读真实客户区；不依赖 Resize 事件，
+        // 因为 Show/map 时的陈旧 ConfigureNotify 会冒充“回执”造成假阳性）。
+        // 期间再次 SetSize 会用最新请求值覆盖并归零帧计数，旧请求作废。
+        m_impl->m_reqW = w;
+        m_impl->m_reqH = h;
+        ++m_impl->m_reqGen;
+        m_impl->m_reqChecking = true;
+        m_impl->m_reqFrames = 0;
+        m_impl->m_reqAt = std::chrono::steady_clock::now();
         m_impl->m_native->SetClientSize(w, h);
-        // 平台可能静默钳制尺寸（无返回值）：读回实际客户区并与请求值比较，不一致时一次性告警。
-        {
-            int actualW = 0, actualH = 0;
-            GetClientSize(actualW, actualH);
-            if (actualW != w || actualH != h) {
-                static std::atomic<bool> warned{ false };
-                if (!warned.exchange(true, std::memory_order_relaxed)) {
-                    char buf[256];
-                    std::snprintf(buf, sizeof(buf),
-                        "[Zekit] 请求的客户区 %dx%d 被平台钳制为 %dx%d（超上限部分被丢弃，未返回错误）\n",
-                        w, h, actualW, actualH);
-                    std::fputs(buf, stderr);
-                    std::fflush(stderr);
-                }
-            }
-        }
         // 程序化改尺寸必须穿透静止帧早退，保证立刻按新尺寸重排重绘。
         m_impl->m_forceDraw = true;
         // Ask for a frame right away. X11 and Win32 echo the new size through
@@ -4422,6 +4497,7 @@ namespace Kit {
     }
 
     Window::~Window() {
+        if (m_impl) m_impl->m_destroying = true;
         Detail::UnregisterLiveWindow(this);
         Impl::UnregisterHeir(m_impl.get());
         m_impl->m_onInherited = nullptr;
