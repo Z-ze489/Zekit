@@ -196,6 +196,33 @@ namespace Kit {
         // Current clip stack depth; recording uses it to confirm a widget left the stack in balance.
         int ClipDepth() const { return static_cast<int>(clipStack_.size()); }
 
+        // ---- 整体透明度栈（显示型控件 disabled 时整体淡出用）----
+        // 契约：作用域内所有颜色发射入口（AddRect/AddDashedRect/AddGeometry/AddShape/
+        // AddTriangles/AddText/AddImage*）都会把颜色 alpha 乘以当前倍率，保证背景、描边、
+        // 文字、图片在同一 disabled 表达下一致变淡；不影响几何位置与布局。Push/Pop 必须成对。
+        void PushOpacity(float mul) {
+            const float cur = opacityStack_.empty() ? 1.0f : opacityStack_.back();
+            if (mul < 0.0f) mul = 0.0f;
+            if (mul > 1.0f) mul = 1.0f;
+            opacityStack_.push_back(cur * mul);
+        }
+        void PopOpacity() { if (!opacityStack_.empty()) opacityStack_.pop_back(); }
+        float CurrentOpacity() const { return opacityStack_.empty() ? 1.0f : opacityStack_.back(); }
+
+        // RAII 守卫：mul >= 1 时不入栈（normal 状态零开销、像素零变化）；析构自动出栈。
+        class OpacityGuard {
+        public:
+            OpacityGuard(FrameCollector& fc, float mul) : fc_(&fc) {
+                if (mul < 1.0f) { fc.PushOpacity(mul); active_ = true; }
+            }
+            ~OpacityGuard() { if (active_) fc_->PopOpacity(); }
+            OpacityGuard(const OpacityGuard&) = delete;
+            OpacityGuard& operator=(const OpacityGuard&) = delete;
+        private:
+            FrameCollector* fc_;
+            bool active_ = false;
+        };
+
         // Injected by Window every frame (borrowed, not owned).
         void SetFontRenderer(FontRenderer* fr) { font_ = fr; }
 
@@ -216,6 +243,18 @@ namespace Kit {
         FontRenderer* font_ = nullptr;
         const Theme*  theme_ = nullptr;
         ImageStore*   images_ = nullptr;   // Image cache (borrowed, injected by Window each frame)
+
+        // 颜色 alpha 乘以当前整体透明度倍率（normal 时倍率为 1，原样返回）。
+        Color4f OpacityScaled(const Color4f& c) const {
+            const float op = CurrentOpacity();
+            if (op >= 1.0f) return c;
+            Color4f out = c;
+            out.a *= op;
+            return out;
+        }
+
+        // ---- 整体透明度栈 ----
+        std::vector<float> opacityStack_;
 
         // ---- Clip stack ----
         // 每层存储“压栈后的生效矩形”（已与下层求交），PopClip 直接取新栈顶，O(1)。

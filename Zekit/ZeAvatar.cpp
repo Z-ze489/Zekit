@@ -142,6 +142,9 @@ namespace Kit {
         const float w = width();
         const float h = height();
         if (w <= 0.0f || h <= 0.0f) return;
+        // disabled 整体淡出（默认 0.45，theme.disabledOpacity 可配置）；normal 状态倍率 1，不入栈。
+        const FrameCollector::OpacityGuard disabledFade(fc,
+            isEnabled() ? 1.0f : fc.GetTheme().disabledOpacity);
 
         const float d = std::min(w, h);
         const float rx = x() + (w - d) * 0.5f;
