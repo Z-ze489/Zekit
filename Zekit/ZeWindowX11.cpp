@@ -543,25 +543,59 @@ namespace {
 		return 96;
 	}
 
-	void WorkArea(Display* dpy, int screen, int& x, int& y, int& w, int& h) {
-		x = 0; y = 0;
-		w = DisplayWidth(dpy, screen);
-		h = DisplayHeight(dpy, screen);
+	// 读取 EWMH 工作区（_NET_WORKAREA 按桌面排列，每个桌面 4 个 CARDINAL）；
+	// 优先取当前桌面（_NET_CURRENT_DESKTOP）对应的条目。
+	// 属性缺失、格式异常、值非正或超出屏幕范围时返回 false，由调用方安全回退到整屏。
+	bool ReadWorkAreaChecked(Display* dpy, int screen, int& x, int& y, int& w, int& h) {
+		x = y = 0;
+		w = h = 0;
+		if (!dpy) return false;
 
+		const ::Window root = RootWindow(dpy, screen);
 		Atom type = 0L; int fmt = 0;
 		unsigned long n = 0, after = 0;
 		unsigned char* data = nullptr;
-		if (XGetWindowProperty(dpy, RootWindow(dpy, screen), XS().netWmWorkarea,
-			0, 4, False, XA_CARDINAL, &type, &fmt, &n, &after, &data) == Success && data) {
-			if (n >= 4) {
-				const long* v = reinterpret_cast<const long*>(data);
-				x = static_cast<int>(v[0]);
-				y = static_cast<int>(v[1]);
-				w = static_cast<int>(v[2]);
-				h = static_cast<int>(v[3]);
+		bool ok = false;
+		if (XGetWindowProperty(dpy, root, XS().netWmWorkarea, 0, 4L * 64L, False,
+				XA_CARDINAL, &type, &fmt, &n, &after, &data) == Success
+			&& data && type == XA_CARDINAL && fmt == 32 && n >= 4) {
+			const unsigned long* v = reinterpret_cast<const unsigned long*>(data);
+			const unsigned long desks = n / 4;
+
+			unsigned long cur = 0;
+			Atom t2 = 0L; int f2 = 0;
+			unsigned long n2 = 0, a2 = 0;
+			unsigned char* d2 = nullptr;
+			if (XGetWindowProperty(dpy, root, XS().netCurrentDesktop, 0, 1, False,
+					XA_CARDINAL, &t2, &f2, &n2, &a2, &d2) == Success && d2) {
+				if (t2 == XA_CARDINAL && f2 == 32 && n2 >= 1)
+					cur = reinterpret_cast<const unsigned long*>(d2)[0];
+				XFree(d2);
 			}
-			XFree(data);
+			if (cur >= desks) cur = 0;
+
+			const int px = static_cast<int>(v[cur * 4 + 0]);
+			const int py = static_cast<int>(v[cur * 4 + 1]);
+			const int pw = static_cast<int>(v[cur * 4 + 2]);
+			const int ph = static_cast<int>(v[cur * 4 + 3]);
+			const int sw = DisplayWidth(dpy, screen);
+			const int sh = DisplayHeight(dpy, screen);
+			// 多显示器 / 坏属性防御：只接受落在当前屏幕范围内的非空矩形。
+			if (pw > 0 && ph > 0 && px >= 0 && py >= 0 &&
+				px <= sw && py <= sh && px + pw <= sw && py + ph <= sh) {
+				x = px; y = py; w = pw; h = ph;
+				ok = true;
+			}
 		}
+		if (data) XFree(data);
+		return ok;
+	}
+
+	void WorkArea(Display* dpy, int screen, int& x, int& y, int& w, int& h) {
+		if (ReadWorkAreaChecked(dpy, screen, x, y, w, h)) return;
+		x = 0; y = 0;
+		w = DisplayWidth(dpy, screen);
+		h = DisplayHeight(dpy, screen);
 	}
 
 	bool PixelTransparentCapable(Display* dpy, int screen) {
@@ -848,6 +882,11 @@ namespace Plat {
 		bool m_closeBtnEnabled = true;
 
 		struct Geom { int x = 0, y = 0, w = 0, h = 0; } m_savedGeom{};
+		// 最大化前的客户区位置/尺寸（无 EWMH WM 时由客户端自己还原）。
+		Geom m_savedMaxGeom{};
+		bool m_hasSavedMaxGeom = false;
+		// 每次最大化最多纠正两次，避免与不合作 WM 互相改尺寸形成死循环。
+		int m_maximizeFitAttempts = 0;
 
 		unsigned long long m_wakeDeadlineMs = 0;
 		bool m_wakeExpired = false;
@@ -863,6 +902,69 @@ namespace Plat {
 		int m_exitCode = 0;
 
 		bool Alive() const { return m_win != 0; }
+
+		// 把最大化窗口的实际外框对准 _NET_WORKAREA（扣除任务栏/面板等 strut）。
+		// 标准 EWMH WM 通常已经这样做；本方法负责在 WM 缺位、WM 忽略工作区或
+		// 根窗口工作区属性被外部更新的情况下兜底，并在无属性/非法属性时回退到整屏。
+		// 已对齐时直接返回，不产生多余的 Configure 往返。
+		void FitMaximizedToWorkArea() {
+			if (!Alive()) return;
+			if (m_isChild || m_isOwned || m_popup) return;
+			if (m_minimized || m_fullscreen) return;
+			if (m_maximizeFitAttempts >= 2) return;
+
+			int waX = 0, waY = 0, waW = 0, waH = 0;
+			WorkArea(m_dpy, m_screen, waX, waY, waW, waH);
+			if (waW <= 0 || waH <= 0) return;
+
+			// WM 装饰边距（无 WM / 无 _NET_FRAME_EXTENTS 时为 0）。
+			int fl = 0, ft = 0, fr = 0, fb = 0;
+			{
+				Atom type = 0L; int fmt = 0;
+				unsigned long n = 0, after = 0;
+				unsigned char* data = nullptr;
+				if (XGetWindowProperty(m_dpy, m_win, XS().netFrameExtents, 0, 4, False,
+						XA_CARDINAL, &type, &fmt, &n, &after, &data) == Success && data) {
+					if (type == XA_CARDINAL && fmt == 32 && n >= 4) {
+						const unsigned long* v = reinterpret_cast<const unsigned long*>(data);
+						fl = static_cast<int>(v[0]);
+						ft = static_cast<int>(v[1]);
+						fr = static_cast<int>(v[2]);
+						fb = static_cast<int>(v[3]);
+					}
+					XFree(data);
+				}
+			}
+
+			const int targetX = waX + fl;
+			const int targetY = waY + ft;
+			const int targetW = std::max(1, waW - fl - fr);
+			const int targetH = std::max(1, waH - ft - fb);
+
+			int cx = 0, cy = 0;
+			::Window child = 0;
+			if (!XTranslateCoordinates(m_dpy, m_win,
+					RootWindow(m_dpy, m_screen), 0, 0, &cx, &cy, &child)) {
+				cx = targetX; cy = targetY;
+			}
+			const int outerX = cx - fl;
+			const int outerY = cy - ft;
+			const int outerW = m_w + fl + fr;
+			const int outerH = m_h + ft + fb;
+			if (outerX == waX && outerY == waY &&
+				outerW == waW && outerH == waH)
+				return;
+
+			++m_maximizeFitAttempts;
+			XMoveResizeWindow(m_dpy, m_win, targetX, targetY,
+				static_cast<unsigned int>(targetW), static_cast<unsigned int>(targetH));
+			m_w = targetW;
+			m_h = targetH;
+			ApplyWindowShape();
+			Emit(EventKind::Resize);
+			if (m_mapped) SyncShadow();
+			XFlush(m_dpy);
+		}
 
 		bool Emit(EventKind kind) {
 			Event e;
@@ -1584,6 +1686,9 @@ namespace Plat {
 			}
 			// Also fires on moves: keep the shadow helper aligned with the window.
 			if (m_mapped) SyncShadow();
+			// 最大化后若 WM 把窗口铺满整屏（覆盖任务栏），按 _NET_WORKAREA 纠偏；
+			// 已与工作区一致时该调用直接返回。
+			if (m_maximized) FitMaximizedToWorkArea();
 			break;
 		}
 
@@ -1756,6 +1861,11 @@ namespace Plat {
 					// Maximized windows go back to a plain rectangle; restored ones re-round.
 					ApplyWindowShape();
 					if (m_mapped) SyncShadow();
+					if (m_maximized) {
+						// 外部（WM 快捷键 / 其他客户端）触发最大化时同样对齐工作区。
+						m_maximizeFitAttempts = 0;
+						FitMaximizedToWorkArea();
+					}
 					Event ev;
 					ev.kind = EventKind::StateChanged;
 					ev.stateMaximized = m_maximized;
@@ -3252,8 +3362,32 @@ namespace Plat {
 			m_impl->SendActiveWindow();
 			m_impl->m_minimized = false;
 		}
+		// 记录最大化前的客户区几何，供无 EWMH WM 时 Restore 还原。
+		if (!m_impl->m_maximized) {
+			int cx = 0, cy = 0;
+			::Window child = 0;
+			if (XTranslateCoordinates(m_impl->m_dpy, m_impl->m_win,
+					RootWindow(m_impl->m_dpy, m_impl->m_screen), 0, 0, &cx, &cy, &child)) {
+				m_impl->m_savedMaxGeom.x = cx;
+				m_impl->m_savedMaxGeom.y = cy;
+			}
+			XWindowAttributes wa{};
+			if (XGetWindowAttributes(m_impl->m_dpy, m_impl->m_win, &wa)) {
+				m_impl->m_savedMaxGeom.w = wa.width;
+				m_impl->m_savedMaxGeom.h = wa.height;
+			} else {
+				m_impl->m_savedMaxGeom.w = m_impl->m_w;
+				m_impl->m_savedMaxGeom.h = m_impl->m_h;
+			}
+			m_impl->m_hasSavedMaxGeom =
+				(m_impl->m_savedMaxGeom.w > 0 && m_impl->m_savedMaxGeom.h > 0);
+		}
+		m_impl->m_maximizeFitAttempts = 0;
 		m_impl->SendWmState(XS().netWmStateMaxHorz, XS().netWmStateMaxVert, 1);
 		m_impl->m_maximized = true;
+		// 按 _NET_WORKAREA 立即对齐（无 WM / WM 不处理最大化时也能生效；
+		// 标准 WM 随后给出的几何若再次偏离会在 ConfigureNotify 中纠偏）。
+		m_impl->FitMaximizedToWorkArea();
 	}
 
 	void X11Window::Restore() {
@@ -3267,6 +3401,17 @@ namespace Plat {
 		if (m_impl->m_maximized) {
 			m_impl->SendWmState(XS().netWmStateMaxHorz, XS().netWmStateMaxVert, 0);
 			m_impl->m_maximized = false;
+			m_impl->m_maximizeFitAttempts = 0;
+			// 没有 EWMH WM 时没人响应 _NET_WM_STATE，由客户端恢复保存的几何。
+			if (!HasEwmhWm(m_impl->m_dpy) && m_impl->m_hasSavedMaxGeom) {
+				const auto g = m_impl->m_savedMaxGeom;
+				XMoveResizeWindow(m_impl->m_dpy, m_impl->m_win, g.x, g.y,
+					static_cast<unsigned int>(g.w), static_cast<unsigned int>(g.h));
+				m_impl->m_w = g.w; m_impl->m_h = g.h;
+				m_impl->ApplyWindowShape();
+				m_impl->Emit(EventKind::Resize);
+			}
+			m_impl->m_hasSavedMaxGeom = false;
 		}
 		XFlush(m_impl->m_dpy);
 	}
@@ -3663,41 +3808,7 @@ namespace Plat {
 
 	namespace {
 		bool ReadEwmhWorkArea(Display* dpy, int screen, int& x, int& y, int& w, int& h) {
-			x = y = 0;
-			w = h = 0;
-			if (!dpy) return false;
-
-			const ::Window root = RootWindow(dpy, screen);
-			Atom type = 0L; int fmt = 0;
-			unsigned long n = 0, after = 0;
-			unsigned char* data = nullptr;
-			bool ok = false;
-			if (XGetWindowProperty(dpy, root, XS().netWmWorkarea, 0, 4L * 64L, False,
-					XA_CARDINAL, &type, &fmt, &n, &after, &data) == Success
-				&& data && type == XA_CARDINAL && fmt == 32 && n >= 4) {
-				const unsigned long* v = reinterpret_cast<const unsigned long*>(data);
-				const unsigned long desks = n / 4;
-
-				unsigned long cur = 0;
-				Atom t2 = 0L; int f2 = 0;
-				unsigned long n2 = 0, a2 = 0;
-				unsigned char* d2 = nullptr;
-				if (XGetWindowProperty(dpy, root, XS().netCurrentDesktop, 0, 1, False,
-						XA_CARDINAL, &t2, &f2, &n2, &a2, &d2) == Success && d2) {
-					if (t2 == XA_CARDINAL && f2 == 32 && n2 >= 1)
-						cur = reinterpret_cast<const unsigned long*>(d2)[0];
-					XFree(d2);
-				}
-				if (cur >= desks) cur = 0;
-
-				x = static_cast<int>(v[cur * 4 + 0]);
-				y = static_cast<int>(v[cur * 4 + 1]);
-				w = static_cast<int>(v[cur * 4 + 2]);
-				h = static_cast<int>(v[cur * 4 + 3]);
-				ok = (w > 0 && h > 0);
-			}
-			if (data) XFree(data);
-			return ok;
+			return ReadWorkAreaChecked(dpy, screen, x, y, w, h);
 		}
 	}
 

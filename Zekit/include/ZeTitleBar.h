@@ -207,6 +207,9 @@ namespace Kit {
         bool    titleAtLeading_ = false; // Title label moved into the leading zone
         bool    titleWidthClamped_ = false; // DoLayout pinned the title width to fit
         bool    barPressed_ = false;   // A custom bar press is currently held
+        bool    dragPending_ = false;  // 空白区已按下，等待移动超过阈值后再启动窗口拖动
+        float   dragPendingX_ = 0.0f;
+        float   dragPendingY_ = 0.0f;
         Action  onMinimize_;
         Action  onMaximize_;
         Action  onClose_;
