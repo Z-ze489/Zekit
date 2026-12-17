@@ -830,6 +830,22 @@ namespace Kit {
     };
 #endif
 
+    float ToastNotifier::NotifierToast::hintWidth() const {
+        Window* w = window();
+        if (!w || w->IsClosed()) return 0.0f;
+        int cw = 0, ch = 0;
+        w->GetClientSize(cw, ch);
+        return cw > 0 ? static_cast<float>(cw) : 0.0f;
+    }
+
+    float ToastNotifier::NotifierToast::hintHeight() const {
+        Window* w = window();
+        if (!w || w->IsClosed()) return 0.0f;
+        int cw = 0, ch = 0;
+        w->GetClientSize(cw, ch);
+        return ch > 0 ? static_cast<float>(ch) : 0.0f;
+    }
+
     void ToastNotifier::NotifierToast::Paint(FrameCollector& fc) const {
         Toast::Paint(fc);
         owner_.syncWindow();
@@ -957,48 +973,55 @@ namespace Kit {
         const int m = static_cast<int>(std::lround(margin_));
         int ax = 0, ay = 0;
 
+        int wkX = 0, wkY = 0, wkW = 0, wkH = 0;
+        const bool haveWork = win_->GetScreenWorkArea(wkX, wkY, wkW, wkH);
+
         if (anchor_ == NotifyAnchor::Custom) {
             ax = static_cast<int>(std::lround(customX_));
             ay = static_cast<int>(std::lround(customY_));
         }
+        else if (haveWork) {
+            switch (anchor_) {
+            case NotifyAnchor::TopLeft:
+                ax = wkX + m;                ay = wkY + m; break;
+            case NotifyAnchor::TopCenter:
+                ax = wkX + (wkW - iw) / 2;   ay = wkY + m; break;
+            case NotifyAnchor::TopRight:
+                ax = wkX + wkW - m - iw;     ay = wkY + m; break;
+            case NotifyAnchor::BottomLeft:
+                ax = wkX + m;                ay = wkY + wkH - m - ih; break;
+            case NotifyAnchor::BottomRight:
+            default:
+                ax = wkX + wkW - m - iw;     ay = wkY + wkH - m - ih; break;
+            }
+        }
         else {
-            int wkX = 0, wkY = 0, wkW = 0, wkH = 0;
-            const bool haveWork = win_->GetScreenWorkArea(wkX, wkY, wkW, wkH);
+            int hw = 0, hh = 0;
+            host_.GetClientSize(hw, hh);
+            switch (anchor_) {
+            case NotifyAnchor::TopLeft:
+                ax = m;                ay = m; break;
+            case NotifyAnchor::TopCenter:
+                ax = (hw - iw) / 2;    ay = m; break;
+            case NotifyAnchor::TopRight:
+                ax = hw - m - iw;      ay = m; break;
+            case NotifyAnchor::BottomLeft:
+                ax = m;                ay = hh - m - ih; break;
+            case NotifyAnchor::BottomRight:
+            default:
+                ax = hw - m - iw;      ay = hh - m - ih; break;
+            }
+            if (ax < 0) ax = 0;
+            if (ay < 0) ay = 0;
+        }
 
-            if (haveWork) {
-                switch (anchor_) {
-                case NotifyAnchor::TopLeft:
-                    ax = wkX + m;                ay = wkY + m; break;
-                case NotifyAnchor::TopCenter:
-                    ax = wkX + (wkW - iw) / 2;   ay = wkY + m; break;
-                case NotifyAnchor::TopRight:
-                    ax = wkX + wkW - m - iw;     ay = wkY + m; break;
-                case NotifyAnchor::BottomLeft:
-                    ax = wkX + m;                ay = wkY + wkH - m - ih; break;
-                case NotifyAnchor::BottomRight:
-                default:
-                    ax = wkX + wkW - m - iw;     ay = wkY + wkH - m - ih; break;
-                }
-            }
-            else {
-                int hw = 0, hh = 0;
-                host_.GetClientSize(hw, hh);
-                switch (anchor_) {
-                case NotifyAnchor::TopLeft:
-                    ax = m;                ay = m; break;
-                case NotifyAnchor::TopCenter:
-                    ax = (hw - iw) / 2;    ay = m; break;
-                case NotifyAnchor::TopRight:
-                    ax = hw - m - iw;      ay = m; break;
-                case NotifyAnchor::BottomLeft:
-                    ax = m;                ay = hh - m - ih; break;
-                case NotifyAnchor::BottomRight:
-                default:
-                    ax = hw - m - iw;      ay = hh - m - ih; break;
-                }
-                if (ax < 0) ax = 0;
-                if (ay < 0) ay = 0;
-            }
+        // 任何锚点（尤其 Custom + SetPosition）都把窗口钳制在工作区内：
+        // 右/下边缘或负坐标越界时贴边显示，而不是把通知推出一部分到屏幕外。
+        if (haveWork && wkW > 0 && wkH > 0) {
+            const int maxX = wkX + std::max(0, wkW - iw);
+            const int maxY = wkY + std::max(0, wkH - ih);
+            ax = std::clamp(ax, wkX, maxX);
+            ay = std::clamp(ay, wkY, maxY);
         }
 
         // Wayland has no global window coordinates: SetPosition is a no-op for
@@ -1041,9 +1064,14 @@ namespace Kit {
             applyGeometry();
             visible_ = true;
             win_->Show();
+            return;
         }
 
-        win_->RequestRedraw();
+        // 不在这里无条件 RequestRedraw：syncWindow 由 NotifierToast::Paint 每帧调用，
+        // 无条件请求会让 X11 的 PollEvent 在排空事件时不断投递重绘，形成无节流的
+        // 自激循环（~1500fps），宿主定时器被饿死。真正的重绘由内容变化
+        // （Toast 的 requestRepaint / SetSize / SetTheme）与动画的 RequestFrameWake(16)
+        // 驱动；这里只负责几何同步。
     }
 
     void ToastNotifier::Show(std::string text, ToastLevel level, int durationMs) {

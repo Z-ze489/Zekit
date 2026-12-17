@@ -207,10 +207,13 @@ namespace Kit {
 
         // Compute the stack geometry; pure query, no state written.
         StackGeom computeStack() const;
-        // Height of one strip: lines x line height + vertical padding + border.
-        float itemHeight(const Item& it) const;
+        // Height of one strip: wrapped line count x line height + vertical padding + border.
+        // rowWidth is the final strip width (wrapping depends on it).
+        float itemHeight(const Item& it, float rowWidth) const;
         // Natural width of one strip: longest line + accent bar + horizontal padding + border.
         float itemWidth(const Item& it) const;
+        // Horizontal chrome taken by accent bar/icon/close button/padding/border (everything except text).
+        float textChromeWidth() const;
         // Visual height of one text line; measured from the window when available, else estimated.
         float lineHeight() const;
         // Current opacity of one strip in 0..1, linear at both fade ends.
@@ -218,8 +221,11 @@ namespace Kit {
         // Remove expired strips and decide whether another frame is needed.
         // const is the established shape for in-library animation; items_ is mutable.
         void  stepAnimation() const;
-        // Whether the stack needs another frame right now.
+        // Whether the stack needs a future frame (fade in/out or scheduled boundary).
         bool  needNextFrame(long long nowMs) const;
+        // Milliseconds until the next frame is due; -1 = nothing pending.
+        // Continuous fade = 16ms throttle; plateau = delay until fade-out starts.
+        long long nextFrameDelayMs(long long nowMs) const;
         // Request a repaint, waking the main loop across threads.
         void  requestRepaint();
 

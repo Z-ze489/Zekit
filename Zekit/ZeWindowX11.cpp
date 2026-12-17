@@ -2731,8 +2731,6 @@ namespace Plat {
 	}
 
 	int X11Window::ComputeWaitTimeoutMs(int requestedMs) {
-		if (requestedMs >= 0) return requestedMs;
-
 		bool synth = false;
 		unsigned long long earliest = 0;
 		for (auto& kv : XS().windows) {
@@ -2744,12 +2742,21 @@ namespace Plat {
 				earliest = im->m_wakeDeadlineMs;
 		}
 
-		if (synth) return 0;
-		if (earliest == 0) return -1;
+		// 所有原生窗口共享同一个 X 连接：requestedMs（宿主定时器/宿主唤醒）只是上限，
+		// 子窗口（通知窗等）的 RequestWakeup(16) 截止时间必须能把阻塞等待提前唤醒，
+		// 否则宿主挂着定时器时子窗口动画帧会被拖到定时器到点才出现。
+		int platformMs = -1;
+		if (synth) platformMs = 0;
+		else if (earliest != 0) {
+			const unsigned long long now = NowMs();
+			platformMs = (earliest <= now)
+				? 0
+				: static_cast<int>(std::min<unsigned long long>(earliest - now, INT_MAX));
+		}
 
-		const unsigned long long now = NowMs();
-		if (earliest <= now) return 0;
-		return static_cast<int>(std::min<unsigned long long>(earliest - now, INT_MAX));
+		if (requestedMs < 0) return platformMs;
+		if (platformMs < 0) return requestedMs;
+		return std::min(requestedMs, platformMs);
 	}
 
 	void X11Window::MarkExpiredWakeups() {

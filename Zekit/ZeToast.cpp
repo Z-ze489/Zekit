@@ -37,6 +37,64 @@ namespace Kit {
                               box.border.width[2], box.border.width[3] });
         }
 
+        // UTF-8 码点边界（只取首字节需要的字节数，不引入额外依赖）。
+        std::size_t Utf8UnitLen(unsigned char c) {
+            if (c < 0x80) return 1;
+            if ((c & 0xE0) == 0xC0) return 2;
+            if ((c & 0xF0) == 0xE0) return 3;
+            if ((c & 0xF8) == 0xF0) return 4;
+            return 1;
+        }
+
+        // 按可用宽度贪心折行：保留显式 '\n'，逐码点测量。
+        // measure 与绘制共用同一字体度量（MeasureText 是 advance 累加，无字偶距，
+        // 因此逐码点累加与整行测量一致）。
+        template <typename MeasureFn>
+        std::vector<std::string> WrapLines(std::string_view text, float availW, MeasureFn measure) {
+            std::vector<std::string> out;
+            if (availW <= 0.0f) return drawutil::SplitLines(text);
+
+            std::size_t paraStart = 0;
+            while (true) {
+                const std::size_t nl = text.find('\n', paraStart);
+                const std::string_view para = (nl == std::string_view::npos)
+                    ? text.substr(paraStart)
+                    : text.substr(paraStart, nl - paraStart);
+
+                if (para.empty()) {
+                    out.emplace_back();
+                }
+                else if (measure(para) <= availW) {
+                    out.emplace_back(para);
+                }
+                else {
+                    std::string cur;
+                    float curW = 0.0f;
+                    std::size_t i = 0;
+                    while (i < para.size()) {
+                        std::size_t len = Utf8UnitLen(static_cast<unsigned char>(para[i]));
+                        if (i + len > para.size()) len = para.size() - i;
+                        const std::string_view unit = para.substr(i, len);
+                        const float uw = measure(unit);
+                        if (!cur.empty() && curW + uw > availW) {
+                            out.push_back(std::move(cur));
+                            cur.clear();
+                            curW = 0.0f;
+                        }
+                        cur.append(unit);
+                        curW += uw;
+                        i += len;
+                    }
+                    if (!cur.empty() || para.empty()) out.push_back(std::move(cur));
+                }
+
+                if (nl == std::string_view::npos) break;
+                paraStart = nl + 1;
+            }
+            if (out.empty()) out.emplace_back();
+            return out;
+        }
+
         void PaintGlyph(FrameCollector& fc, ToastLevel level, float cx, float cy,
             float d, const Color4f& color) {
             const float t = d * 0.105f;
@@ -343,9 +401,26 @@ namespace Kit {
         return kFallbackLineH;
     }
 
-    float Toast::itemHeight(const Item& it) const {
+    float Toast::textChromeWidth() const {
         const float bt = BorderOf(box_);
-        const std::size_t n = drawutil::SplitLines(it.text).size();
+        const float closeSpan = interactive_ ? (kCloseSize + kCloseGap) : 0.0f;
+        return accentWidth_ + iconSpan() + closeSpan
+            + box_.padding.left + box_.padding.right + bt * 2.0f;
+    }
+
+    float Toast::itemHeight(const Item& it, float rowWidth) const {
+        const float bt = BorderOf(box_);
+        const float availW = std::max(0.0f, rowWidth - textChromeWidth());
+        std::size_t n = 0;
+        if (Window* w = window()) {
+            auto measure = [w, this](std::string_view s) {
+                return w->MeasureText(s, textStyle_.font).width;
+            };
+            n = WrapLines(it.text, availW, measure).size();
+        }
+        else {
+            n = drawutil::SplitLines(it.text).size();
+        }
         const float textH = lineHeight() * static_cast<float>(n)
             + box_.padding.top + box_.padding.bottom + bt * 2.0f;
         if (iconSize_ > 0.0f) {
@@ -375,16 +450,19 @@ namespace Kit {
         if (items_.empty()) return false;
 
         float widest = 0.0f;
-        float totalH = 0.0f;
-        for (const Item& it : items_) {
+        for (const Item& it : items_)
             widest = std::max(widest, itemWidth(it));
-            totalH += itemHeight(it);
-        }
-        totalH += itemGap_ * static_cast<float>(items_.size() - 1);
 
         if (maxWidth_ > 0.0f) widest = std::min(widest, maxWidth_);
+        widest = std::max(widest, 1.0f);
 
-        width = std::max(widest, 1.0f);
+        // 行数取决于最终条宽（长文本会折行），所以先定宽再逐条算高。
+        float totalH = 0.0f;
+        for (const Item& it : items_)
+            totalH += itemHeight(it, widest);
+        totalH += itemGap_ * static_cast<float>(items_.size() - 1);
+
+        width = widest;
         height = std::max(totalH, 1.0f);
         return true;
     }
@@ -394,12 +472,8 @@ namespace Kit {
         if (items_.empty()) return g;
 
         float widest = 0.0f;
-        std::vector<float> hs;
-        hs.reserve(items_.size());
-        for (const Item& it : items_) {
+        for (const Item& it : items_)
             widest = std::max(widest, itemWidth(it));
-            hs.push_back(itemHeight(it));
-        }
 
         float w = widest;
         if (maxWidth_ > 0.0f) w = std::min(w, maxWidth_);
@@ -411,8 +485,14 @@ namespace Kit {
         if (winW > 0.0f) w = std::min(w, std::max(1.0f, winW - margin_ * 2.0f));
         w = std::max(w, 1.0f);
 
+        std::vector<float> hs;
+        hs.reserve(items_.size());
         float totalH = 0.0f;
-        for (float h : hs) totalH += h;
+        for (const Item& it : items_) {
+            const float h = itemHeight(it, w);
+            hs.push_back(h);
+            totalH += h;
+        }
         totalH += itemGap_ * static_cast<float>(hs.size() - 1);
 
         float x = 0.0f, y = 0.0f;
@@ -457,12 +537,31 @@ namespace Kit {
         return 1.0f;
     }
 
-    bool Toast::needNextFrame(long long nowMs) const {
+    long long Toast::nextFrameDelayMs(long long nowMs) const {
+        const long long fade = static_cast<long long>(fadeMs_ > 0 ? fadeMs_ : 1);
+        long long best = -1;
         for (const Item& it : items_) {
-            if (it.durationMs > 0) return true;
-            if (nowMs - it.bornMs < fadeMs_) return true;
+            const long long age = nowMs - it.bornMs;
+            long long d = -1;
+            if (age < 0) {
+                d = 0;
+            }
+            else if (age < fade) {
+                d = 16;   // 淡入中：按 ~16ms 节流
+            }
+            else if (it.durationMs > 0) {
+                const long long remain = static_cast<long long>(it.durationMs) - age;
+                if (remain <= 0)      d = 0;                 // 已到期，本帧清除
+                else if (remain <= fade) d = 16;             // 淡出中：按 ~16ms 节流
+                else                  d = remain - fade;     // 静置期：预约淡出起点
+            }
+            if (d >= 0 && (best < 0 || d < best)) best = d;
         }
-        return false;
+        return best;
+    }
+
+    bool Toast::needNextFrame(long long nowMs) const {
+        return nextFrameDelayMs(nowMs) >= 0;
     }
 
     void Toast::stepAnimation() const {
@@ -475,14 +574,25 @@ namespace Kit {
                 }),
             items_.end());
 
-        if (needNextFrame(now)) {
-            if (Window* w = window()) w->RequestFrameWake(16);
+        const long long delay = nextFrameDelayMs(now);
+        if (delay >= 0) {
+            if (Window* w = window()) w->RequestFrameWake(static_cast<int>(delay));
         }
     }
 
     bool Toast::wantsAnimationFrame() const {
         if (items_.empty()) return false;
-        return needNextFrame(detail::NowMs());
+        const long long now = detail::NowMs();
+        const long long fade = static_cast<long long>(fadeMs_ > 0 ? fadeMs_ : 1);
+        for (const Item& it : items_) {
+            const long long age = now - it.bornMs;
+            if (age < fade) return true;   // 淡入中（含 age < 0）
+            if (it.durationMs > 0) {
+                const long long remain = static_cast<long long>(it.durationMs) - age;
+                if (remain <= fade) return true;   // 淡出中或待清除
+            }
+        }
+        return false;
     }
 
     Toast::~Toast() = default;
@@ -689,13 +799,13 @@ namespace Kit {
                 PaintGlyph(fc, it.level, circleCx, circleCy, iconSize_, glyph);
             }
 
-            const auto lines = drawutil::SplitLines(it.text);
             const float textLeft = r.x + accentWidth_ + box_.padding.left
                 + iconSpan();
-            const float closeSpan = interactive_ ? (kCloseSize + kCloseGap) : 0.0f;
-            const float availW = std::max(0.0f,
-                r.w - accentWidth_ - iconSpan() - closeSpan
-                - box_.padding.left - box_.padding.right - bt * 2.0f);
+            const float availW = std::max(0.0f, r.w - textChromeWidth());
+            const std::vector<std::string> lines = WrapLines(it.text, availW,
+                [&fc, this](std::string_view s) {
+                    return fc.MeasureText(s, textStyle_.font).width;
+                });
 
             float ty = r.y + bt + box_.padding.top;
             for (const std::string& line : lines) {

@@ -239,6 +239,10 @@ namespace Kit {
         class NotifierToast : public Toast {
         public:
             explicit NotifierToast(ToastNotifier& owner) : owner_(owner) {}
+            // 顶层浮层控件不参与宿主布局，默认 hint 为 0 会让 AutoSize 把 bounds 置成 0x0；
+            // 这里按通知窗客户区给出真实尺寸，使绘制/命中/追踪与窗口几何一致。
+            float hintWidth() const override;
+            float hintHeight() const override;
         protected:
             /// @brief Paints as usual first (includes stepAnimation: purge expired + renew frame), then syncs window geometry
             void Paint(FrameCollector& fc) const override;
