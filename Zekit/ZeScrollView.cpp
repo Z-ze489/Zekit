@@ -215,7 +215,8 @@ namespace Kit {
 
         Widget* best = nullptr;
         float bestY = 1e30f, bestX = 1e30f;
-        for (Widget* c : visibleChildren()) {
+        // L2：复用缓冲视图，免去本次收集的堆分配
+        for (Widget* c : visibleChildrenBuf()) {
             if (testY) {
                 if (c->y() + c->height() <= vTop + 0.5f) continue;
                 if (c->y() >= vBot - 0.5f) continue;
@@ -255,7 +256,8 @@ namespace Kit {
             availWidth - padding_.left - padding_.right - reservedRight(), 0.0f);
 
         const float inner = padding_.top + padding_.bottom;
-        const std::vector<Widget*> items = visibleChildren();
+        // L2：复用缓冲视图，免去本次收集的堆分配
+        const std::span<Widget*> items = visibleChildrenBuf();
         if (items.empty()) return inner;
 
         float sum = 0.0f;

@@ -41,6 +41,24 @@ namespace Kit {
         Expanding  // Takes as much remaining space as possible (container content area, scroll view axis)
     };
 
+    // =========================================================================
+    // 布局轮版本号（hint 测量记忆化的失效键，库内部使用，应用代码无需关心）
+    // =========================================================================
+    // 任何可能改变布局测量结果的输入（尺寸/最小最大约束/边距/flexGrow/对齐/可见性、
+    // 子树增删、文本内容、字体/DPI/主题变化）都会推进该版本号；
+    // 带缓存的测量入口（LayoutBase::hintWidth/hintHeight/hintHeightFor）按版本号判断缓存是否仍有效。
+    // 保守兜底：RenderFrame 每帧布局轮开始再推进一次，因此即使个别变化点漏标，
+    // 缓存也最多多活一帧而不是永久卡住旧尺寸。
+
+    /// @brief 当前全局布局轮版本号（hint 测量缓存的生效键；库内部使用）
+    /// @return 单调递增的版本号；任何布局输入变化或新一帧布局轮开始都会使其前进
+    uint64_t LayoutEpochNow();
+
+    /// @brief 推进全局布局轮版本号，使所有 hint 测量缓存失效（库内部使用）
+    /// @note 内容型控件（文本等）修改影响测量的内容时也应调用；
+    ///       漏调不会永久卡旧尺寸——每帧布局轮开始会自动推进一次兜底。
+    void BumpLayoutEpoch();
+
     // Widget base class.
 
     struct TooltipContent;   // Tooltip content (ZeTooltip.h) - forward declaration only,
@@ -868,6 +886,10 @@ namespace Kit {
             ref.parent_ = this;
             children_.push_back(&ref);
             owned_.push_back(std::move(p));               // Take over the lifetime
+
+            // 子树结构变化会改变所有祖先容器的 hint 测量结果：
+            // 推进布局轮使 hint 缓存失效（子项数键之外的兜底，覆盖祖代聚合值）
+            BumpLayoutEpoch();
 
             // This widget does not arrange children, so this child has no arranger and nothing writes its geometry.
             // Auto-sizing on attach is the only remedy on this path; only when arranges == false, since a layout

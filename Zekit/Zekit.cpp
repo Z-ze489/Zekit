@@ -32,7 +32,9 @@
 #include <mutex>
 #include <string>
 #include <vector>
+#include <deque>
 #include <unordered_map>
+#include <unordered_set>
 
 #define ZEKIT_VERSION "1.0.0"
 
@@ -483,6 +485,13 @@ namespace Kit {
 
         bool m_sawNativeSurface = false;
 
+        // —— 布局传播去抖（L3）：帧前统一触发的布局回调队列 ——
+        // push_front 保持"最远祖先先触发"的旧逐层即时语义；set 用于去重。
+        // 注意：必须声明在 m_owned 之前——成员按声明逆序析构，控件（m_owned）析构时
+        // ~LayoutBase 会调用 removeLayoutChanged 访问本队列，晚于控件析构才安全。
+        std::deque<LayoutBase*>         m_pendingLayoutCallbacks;
+        std::unordered_set<LayoutBase*> m_pendingLayoutCallbackSet;
+
         std::vector<std::unique_ptr<Widget>> m_owned;
 
         std::vector<std::unique_ptr<Window>> m_childWindows;
@@ -494,6 +503,9 @@ namespace Kit {
         uint64_t             m_themeEpoch = 1;
         std::atomic<bool>    m_allPaintDirty{ false };
         bool                 m_frameAllDirty = false;
+
+        // —— L1：上次帧的字体渲染缩放（DPI 变化检测 → hint 缓存失效）——
+        float m_lastFontScale = -1.0f;
 
         std::atomic<uint32_t> m_frameRequests{ 0 };
         uint32_t              m_frameRequestLogs = 0;
@@ -1426,6 +1438,8 @@ namespace Kit {
             syncBackdropColor();
 
             ++m_themeEpoch;
+            // L1：主题切换会重新注入字体/样式，文本测量结果可能改变 → hint 缓存失效
+            BumpLayoutEpoch();
 
             if (Plat::TraceTheme())
                 std::cerr << "[Zekit/theme] ★ applyTheme：画布底色 " << ThemeHex(m_theme.bg)
@@ -1513,6 +1527,15 @@ namespace Kit {
             const FrameDepthGuard frameDepthGuard;
             m_frameRequests.store(0, std::memory_order_relaxed);
             m_frameRequestLogs = 0;
+
+            // L1：新布局轮开始——推进全局版本号，使上一轮的 hint 测量缓存统一失效。
+            // 这是保守兜底：即使个别内容变化点漏标，缓存也只会多活一帧而非永久卡旧尺寸；
+            // 帧内（布局稳定期）的多次查询则共享本轮缓存，O(n²)→O(n)。
+            BumpLayoutEpoch();
+
+            // L3：帧前统一处理——把上行传播去抖后延迟的布局回调一次性触发。
+            // 回调里改树会重新登记，循环直到收敛（此时无树遍历在途，回调内改树安全）。
+            if (m_ownerWindow) m_ownerWindow->flushPendingLayoutCallbacks();
 
             if (m_lastInputAt.time_since_epoch().count() != 0)
                 inputAgeAtStart = std::chrono::duration<double, std::milli>(
@@ -1610,7 +1633,13 @@ namespace Kit {
             FrameCollector& fc = m_collector;
             fc.Clear();
 
-            m_fontRenderer.SetScale(m_native->RenderScale());
+            const float fontScale = m_native->RenderScale();
+            if (fontScale != m_lastFontScale) {
+                // L1：DPI/缩放变化——所有文本测量结果改变，hint 缓存失效
+                m_lastFontScale = fontScale;
+                BumpLayoutEpoch();
+            }
+            m_fontRenderer.SetScale(fontScale);
 
             fc.SetFontRenderer(&m_fontRenderer);
             fc.SetImageStore(&m_imageStore);
@@ -2140,6 +2169,57 @@ namespace Kit {
     void Window::requestHoverResync() {
         if (!m_impl) return;
         m_impl->m_hoverStale = true;
+    }
+
+    void Window::scheduleLayoutChanged(LayoutBase& lb) {
+        if (!m_impl) return;
+        // 去重：同一节点在一次"帧前统一触发"里只发一次
+        if (m_impl->m_pendingLayoutCallbackSet.insert(&lb).second) {
+            // push_front：链尾（最远祖先）先触发，与旧"逐层即时回调"的触发顺序一致
+            m_impl->m_pendingLayoutCallbacks.push_front(&lb);
+        }
+    }
+
+    void Window::removeLayoutChanged(LayoutBase& lb) {
+        if (!m_impl) return;
+        auto& q = m_impl->m_pendingLayoutCallbacks;
+        for (auto it = q.begin(); it != q.end(); ++it) {
+            if (*it == &lb) { q.erase(it); break; }
+        }
+        m_impl->m_pendingLayoutCallbackSet.erase(&lb);
+    }
+
+    void Window::flushPendingLayoutCallbacks() {
+        if (!m_impl) return;
+        auto& pending = m_impl->m_pendingLayoutCallbacks;
+        auto& pendingSet = m_impl->m_pendingLayoutCallbackSet;
+        int fired = 0;
+        while (!pending.empty()) {
+            if (fired >= 4096) {
+                // 防病态回调自激死循环：旧同步路径靠 propagating_ 门自然收敛；
+                // 统一触发后由触发数上限兜底（正常收敛循环远低于此数）。
+                if (Plat::TraceFrame())
+                    std::cerr << "[Zekit/layout] 布局回调连续重入超过 4096 次，强制停止本轮统一触发\n";
+                pending.clear();
+                pendingSet.clear();
+                break;
+            }
+
+            // 一次只取链尾一个节点触发（front = 最远祖先，与旧逐层即时触发顺序一致）。
+            // 关键：绝不先拷贝整批——回调里可能销毁其他待触发容器，被销毁者由
+            // ~LayoutBase 从本队列与集合中同步摘除，活队列遍历天然免悬挂指针。
+            LayoutBase* lb = pending.front();
+            pending.pop_front();
+            pendingSet.erase(lb);
+            ++fired;
+
+            if (!lb) continue;
+            // 节点可能已被前面的回调移出窗口（未销毁）：跳过游离节点
+            if (!m_impl->isAliveInWindow(lb)) continue;
+            // 触发语义与旧路径一致：无 sender 先、带 sender 后
+            if (lb->onLayoutChanged_)     lb->onLayoutChanged_();
+            if (lb->selfOnLayoutChanged_) lb->selfOnLayoutChanged_(*lb);
+        }
     }
 
     void Window::resyncHover() {
@@ -2701,6 +2781,8 @@ namespace Kit {
         }
 
         ++m_impl->m_themeEpoch;
+        // L1：全局样式/主题再注入可能改变字体等测量输入 → hint 缓存失效
+        BumpLayoutEpoch();
 
         for (Widget* w : m_impl->m_widgets)
             if (w) applyThemeToAll(*w);
@@ -2718,6 +2800,8 @@ namespace Kit {
         // enough; the epoch bump keeps the paint cache from serving the
         // pre-switch frame.
         ++m_impl->m_themeEpoch;
+        // L1：子树样式再注入可能改变字体等测量输入 → hint 缓存失效
+        BumpLayoutEpoch();
         applyThemeToAll(root);
 
         m_impl->frameAfterInput();

@@ -14,7 +14,8 @@ namespace Kit {
     }
 
     float FlowLayout::hintHeightFor(float availWidth) const {
-        const std::vector<Widget*> items = visibleChildren();
+        // L2：复用缓冲视图，免去本次收集的堆分配
+        const std::span<Widget*> items = visibleChildrenBuf();
 
         const float innerW = std::max(availWidth - padding().left - padding().right, 0.0f);
 

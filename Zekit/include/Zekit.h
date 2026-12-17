@@ -963,6 +963,19 @@ namespace Kit {
 		// Only library geometry paths should call it; apps never need it.
 		void requestHoverResync();
 
+		// —— 布局传播去抖（L3）——
+		// 登记一个布局容器：其 onLayoutChanged 回调挪到下一帧开始时统一触发。
+		// 去重登记（同一节点一帧只发一次）；触发时保持"无 sender 先、带 sender 后"语义。
+		// 未挂载窗口的子树不走此路径（保持旧的同步触发）。
+		void scheduleLayoutChanged(LayoutBase& lb);
+
+		// 把登记的布局容器从"帧前统一触发"队列中摘除（容器析构时调用，避免悬挂指针）。
+		void removeLayoutChanged(LayoutBase& lb);
+
+		// 帧前统一触发所有登记的布局回调；回调里改树会重新登记，循环直到收敛。
+		// 仅在 RenderFrame 开头调用（此时无树遍历在途，回调内改树安全）。
+		void flushPendingLayoutCallbacks();
+
 		// Recomputes the hovered widget and cursor shape from the cached pointer position (idempotent).
 		// Same semantics as dispatchMouseMove edge detection: old hover Leaves first, new hover Enters after, both marked dirty.
 		void resyncHover();
@@ -1117,6 +1130,13 @@ namespace Kit {
 		static void ResyncHover(Window& w) { w.resyncHover(); }
 		static void Touch(Window& w, TouchEvent& e) { w.dispatchTouch(e); }
 		static void CancelPointerCapture(Window& w) { w.cancelPointerCapture(); }
+
+		// —— 布局传播去抖（L3）的窗口侧通道（与上同理的内部桥）——
+		// 经传播上下文（O(1) 窗口定位）直达，替代每层 window() 链查找。
+		static void RequestFrameOnly(Window& w, const Widget* from) { w.requestFrameOnly(from); }
+		static void RequestHoverResync(Window& w) { w.requestHoverResync(); }
+		static void ScheduleLayoutChanged(Window& w, LayoutBase& lb) { w.scheduleLayoutChanged(lb); }
+		static void RemoveLayoutChanged(Window& w, LayoutBase& lb) { w.removeLayoutChanged(lb); }
 	};
 
 	// =====================================================================

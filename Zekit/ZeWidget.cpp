@@ -1,6 +1,7 @@
 #include "pch.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <set>
 #include <string>
@@ -12,9 +13,25 @@
 #include "include/ZeWidget.h"
 #include "include/ZeTooltip.h"
 #include "include/Zekit.h"
+#include "ZeLayoutInternal.h"
 #include "ZePaintCache.h"
 
 namespace Kit {
+
+    namespace {
+        // 全局布局轮版本号：hint 测量缓存的失效键（声明见 ZeWidget.h 的 LayoutEpochNow/BumpLayoutEpoch）。
+        // 保守失效策略：任何布局输入变化都推进；RenderFrame 每帧布局轮开始再推进一次兜底，
+        // 因此漏标失效点只会让缓存多活一帧，不会永久卡旧尺寸。
+        std::atomic<std::uint64_t> g_layoutEpoch{ 1 };
+    }
+
+    uint64_t LayoutEpochNow() {
+        return g_layoutEpoch.load(std::memory_order_relaxed);
+    }
+
+    void BumpLayoutEpoch() {
+        g_layoutEpoch.fetch_add(1, std::memory_order_relaxed);
+    }
 
     Widget::Widget(Widget&& other) noexcept
         : x_(other.x_), y_(other.y_), w_(other.w_), h_(other.h_)
@@ -317,6 +334,9 @@ namespace Kit {
         auto& v = children_;
         v.erase(std::remove(v.begin(), v.end(), &child), v.end());
         if (child.parent_ == this) child.parent_ = nullptr;
+
+        // 子树结构变化：祖先容器的 hint 聚合值改变，推进布局轮使缓存失效
+        BumpLayoutEpoch();
     }
 
     bool Widget::DestroyWidget(Widget& child) {
@@ -362,6 +382,9 @@ namespace Kit {
             if (child.parent_ == this) child.parent_ = nullptr;
             std::unique_ptr<Widget> p = std::move(*it);
             owned.erase(it);
+
+            // 子树结构变化：hint 缓存失效
+            BumpLayoutEpoch();
             return p;
         }
         return nullptr;
@@ -372,6 +395,9 @@ namespace Kit {
         ref.parent_ = this;
         children_.push_back(&ref);
         owned_.push_back(std::move(p));
+
+        // 子树结构变化：hint 缓存失效
+        BumpLayoutEpoch();
         return ref;
     }
 
@@ -459,7 +485,25 @@ namespace Kit {
     }
 
     void Widget::notifyLayoutInputChanged() {
+        // L3：上行传播只标脏/登记回调，窗口侧动作（布局轮推进/帧请求/hover 重同步）
+        // 整条传播只做一次；窗口定位惰性化——只有未被 laying_/propagating_ 门过滤的
+        // 层级才真正做一次 window() 上行查找（布局写回路径整条链被门过滤，零额外开销）。
+        detail::PropagationCtx& ctx = detail::g_propCtx;
+        const bool outermost = (ctx.depth == 0);
+        if (outermost) {
+            ctx.origin = this;
+            ctx.win = nullptr;
+            ctx.winResolved = false;
+            ctx.windowTouched = false;
+        }
+        ++ctx.depth;
         if (parent_) parent_->OnLayoutInputChanged();
+        --ctx.depth;
+        if (outermost) {
+            ctx.win = nullptr;
+            ctx.origin = nullptr;
+            ctx.winResolved = false;
+        }
     }
 
     void Widget::SetPosition(float x, float y) {

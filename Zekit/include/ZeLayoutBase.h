@@ -9,6 +9,7 @@
 #include "ZeSelfAction.h"   // Event protocol: self is injected by the library
 
 #include <algorithm>   // std::max (non-negative clamp in effectiveWidth/Height)
+#include <span>        // std::span - visibleChildrenBuf() 的免分配视图
 #include <unordered_map>   // measuredH_ (height cache for width-dependent children)
 
 namespace Kit {
@@ -24,8 +25,12 @@ namespace Kit {
 
     class LayoutBase : public Widget {
     public:
+        // 帧前统一触发布局回调（L3）时需要读取本类的回调存储。
+        friend class Window;
         LayoutBase() = default;
-        ~LayoutBase() override = default;
+        // L3：析构时把本容器从窗口的"帧前统一触发"队列中摘除（避免悬挂指针）。
+        // 定义在 ZeLayoutBase.cpp；此刻 window()/parent_ 仍有效。
+        ~LayoutBase() override;
 
         LayoutBase(const LayoutBase&) = delete;
         LayoutBase& operator=(const LayoutBase&) = delete;
@@ -184,6 +189,12 @@ namespace Kit {
         /// @brief List of visible child widgets (arrangement skips hidden items)
         std::vector<Widget*> visibleChildren() const;
 
+        /// @brief visibleChildren() 的免分配版本：把可见子项写入内部复用缓冲并返回视图。
+        /// @return 指向内部缓冲的 span；下一次调用（含任何内部测量）会覆盖内容，请勿跨调用持有。
+        /// @note 库内所有布局算法已改走此入口（每轮布局省去多次堆分配）；
+        ///       保留 visibleChildren() 仅为公开派生类的兼容入口。
+        std::span<Widget*> visibleChildrenBuf() const;
+
         // Measurement protocol helpers: uniformly decide "how big this child wants to be"
         /// @brief The child's effective width: pref if the user set it, otherwise hint.
         /// @param c Child widget (non-null)
@@ -303,6 +314,24 @@ namespace Kit {
         // both are called during dispatch.
         LayoutChangedAction onLayoutChanged_;      /// < Without sender
         SelfAction          selfOnLayoutChanged_;  /// < With sender
+
+        // —— L1：hint 测量记忆化（布局轮内有效）——
+        // 缓存键 = 全局布局轮版本号（ZeWidget.h 的 LayoutEpochNow）+ 子项数。
+        // 失效覆盖：所有布局输入变化（Set*/子树增删）推进版本号；文本/字体/主题/DPI 变化
+        // 同样推进；RenderFrame 每帧布局轮开始再推进一次兜底——漏标失效点最多让缓存
+        // 多活一帧而非永久卡旧尺寸。默认移动构造随整个对象整体搬移这些标量，无需枚举。
+        mutable float    hintCacheW_ = -1.0f;              /// < hintWidth() 结果缓存（<0 = 无效）
+        mutable float    hintCacheH_ = -1.0f;              /// < hintHeight() 结果缓存
+        mutable float    hintCacheForAvailW_ = -1.0f;      /// < hintHeightFor() 的 availWidth 键
+        mutable float    hintCacheForH_ = -1.0f;           /// < hintHeightFor() 结果缓存
+        mutable bool     hintCacheHDW_ = false;            /// < heightDependsOnWidth() 结果缓存
+        mutable bool     hintCacheHDWValid_ = false;       /// < 该缓存是否有效
+        mutable uint64_t hintCacheEpoch_ = 0;              /// < 缓存写入时的布局轮版本号
+        mutable size_t   hintCacheChildCount_ = 0;         /// < 缓存写入时的子项数（增删检测）
+
+        // —— L2：visibleChildrenBuf() 的复用缓冲（免分配收集）——
+        /// @note UI 线程独占契约内使用；每次调用覆盖上一份内容，不要跨调用持有。
+        mutable std::vector<Widget*> visibleBuf_;
     };
 
 } // namespace Kit

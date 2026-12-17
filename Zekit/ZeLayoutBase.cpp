@@ -1,10 +1,19 @@
 #include "pch.h"
 #include "include/ZeLayoutBase.h"
 #include "include/Zekit.h"
+#include "ZeLayoutInternal.h"
+#include "ZePaintCache.h"
 
 #include <algorithm>
 
 namespace Kit {
+
+    LayoutBase::~LayoutBase() {
+        // L3：把本容器从窗口的"帧前统一触发"队列中摘除，避免悬挂指针。
+        // 此刻（LayoutBase 析构段）window()/parent_ 仍有效；派生段已析构但不需要它们。
+        if (Window* win = window())
+            WindowAccess::RemoveLayoutChanged(*win, *this);
+    }
 
     void LayoutBase::SetDirection(FlexDirection d) {
         if (style_.direction == d) return;
@@ -66,6 +75,10 @@ namespace Kit {
     void LayoutBase::Invalidate() {
         dirty_ = true;
 
+        // L1：布局输入变化（padding/spacing/direction/...）会改变本容器及其祖先的
+        // hint 聚合值——推进布局轮使所有 hint 测量缓存失效。
+        BumpLayoutEpoch();
+
         if (!laying_) {
             noteHoverResync();
         }
@@ -79,15 +92,32 @@ namespace Kit {
         if (laying_) return;
         if (propagating_) return;
 
-        Invalidate();
+        // L3：上行传播去抖——每层只标脏 + 登记回调；不再逐层即时触发回调。
+        // 回调挪到窗口下一帧开始时统一触发（去重：同一节点一帧只发一次）。
+        dirty_ = true;
+        PaintCacheAccess::MarkDirty(*this);
+
+        if (Window* win = detail::ResolvePropagationWindow()) {
+            // 传播上下文已定位窗口（O(1)，见 Widget::notifyLayoutInputChanged）：
+            // 轮推进 / 帧请求 / hover 重同步整条传播只做一次（窗口侧幂等合并）。
+            if (!detail::PropagationWindowTouched()) {
+                detail::MarkPropagationWindowTouched();
+                BumpLayoutEpoch();
+                WindowAccess::RequestFrameOnly(*win, this);
+                WindowAccess::RequestHoverResync(*win);
+            }
+            WindowAccess::ScheduleLayoutChanged(*win, *this);
+        } else {
+            // 整条链未挂载窗口：保持旧语义——回调同步触发（构建期子树无帧可依）。
+            BumpLayoutEpoch();
+            if (onLayoutChanged_)     onLayoutChanged_();
+            if (selfOnLayoutChanged_) selfOnLayoutChanged_(*this);
+        }
 
         {
             const PropagatingGuard guard(propagating_);
             notifyLayoutInputChanged();
         }
-
-        if (onLayoutChanged_)     onLayoutChanged_();
-        if (selfOnLayoutChanged_) selfOnLayoutChanged_(*this);
     }
 
     void LayoutBase::EnsureLayout() {
@@ -116,17 +146,24 @@ namespace Kit {
         return std::max(0.0f, height() - padding_.top - padding_.bottom - reservedBottom());
     }
 
-    std::vector<Widget*> LayoutBase::visibleChildren() const {
-        std::vector<Widget*> out;
-        out.reserve(children().size());
-        for (Widget* c : children()) {
-            if (c && c->isVisible()) out.push_back(c);
+    std::span<Widget*> LayoutBase::visibleChildrenBuf() const {
+        visibleBuf_.clear();
+        const std::vector<Widget*>& kids = children();
+        visibleBuf_.reserve(kids.size());
+        for (Widget* c : kids) {
+            if (c && c->isVisible()) visibleBuf_.push_back(c);
         }
-        return out;
+        return std::span<Widget*>(visibleBuf_.data(), visibleBuf_.size());
+    }
+
+    std::vector<Widget*> LayoutBase::visibleChildren() const {
+        // 兼容入口：公开派生类仍可用；库内布局算法一律走 visibleChildrenBuf()。
+        const std::span<Widget*> view = visibleChildrenBuf();
+        return std::vector<Widget*>(view.begin(), view.end());
     }
 
     float LayoutBase::stripHintWidth(float gap) const {
-        const std::vector<Widget*> kids = visibleChildren();
+        const std::span<Widget*> kids = visibleChildrenBuf();
         float total = 0.0f;
         for (std::size_t i = 0; i < kids.size(); ++i) {
             if (i > 0) total += gap;
@@ -138,7 +175,7 @@ namespace Kit {
     }
 
     float LayoutBase::stripHintHeight() const {
-        const std::vector<Widget*> kids = visibleChildren();
+        const std::span<Widget*> kids = visibleChildrenBuf();
         float tallest = 0.0f;
         for (Widget* c : kids) {
             const Margin& m = c->margin();
@@ -149,98 +186,159 @@ namespace Kit {
     }
 
     float LayoutBase::hintWidth() const {
-        const std::vector<Widget*> items = visibleChildren();
+        // L1：记忆化短路——本布局轮（版本号 + 子项数）内已测过且输入未变则直接复用。
+        // 深层嵌套下把"每层每次查询都向下递归"降为"每层每轮只测一次"，O(n²)→O(n)。
+        const uint64_t ep = LayoutEpochNow();
+        if (hintCacheEpoch_ == ep && hintCacheChildCount_ == children().size()
+            && hintCacheW_ >= 0.0f) {
+            return hintCacheW_;
+        }
+
+        const std::span<Widget*> items = visibleChildrenBuf();
         const float inner = padding_.left + padding_.right;
 
-        if (items.empty()) return inner;
-
-        if (style_.direction == FlexDirection::Row) {
-            float sum = 0.0f;
-            for (Widget* c : items) sum += effectiveWidth(c) + c->margin().left + c->margin().right;
-            sum += style_.columnGap * static_cast<float>(items.size() - 1);
-            return sum + inner;
+        float result = inner;
+        if (!items.empty()) {
+            if (style_.direction == FlexDirection::Row) {
+                float sum = 0.0f;
+                for (Widget* c : items) sum += effectiveWidth(c) + c->margin().left + c->margin().right;
+                sum += style_.columnGap * static_cast<float>(items.size() - 1);
+                result = sum + inner;
+            } else {
+                float widest = 0.0f;
+                for (Widget* c : items) {
+                    const Margin& m = c->margin();
+                    widest = std::max(widest, effectiveWidth(c) + m.left + m.right);
+                }
+                result = widest + inner;
+            }
         }
 
-        float widest = 0.0f;
-        for (Widget* c : items) {
-            const Margin& m = c->margin();
-            widest = std::max(widest, effectiveWidth(c) + m.left + m.right);
-        }
-        return widest + inner;
+        hintCacheEpoch_ = ep;
+        hintCacheChildCount_ = children().size();
+        hintCacheW_ = result;
+        return result;
     }
 
     float LayoutBase::hintHeight() const {
-        const std::vector<Widget*> items = visibleChildren();
+        // L1：记忆化短路（同 hintWidth）
+        const uint64_t ep = LayoutEpochNow();
+        if (hintCacheEpoch_ == ep && hintCacheChildCount_ == children().size()
+            && hintCacheH_ >= 0.0f) {
+            return hintCacheH_;
+        }
+
+        const std::span<Widget*> items = visibleChildrenBuf();
         const float inner = padding_.top + padding_.bottom;
 
-        if (items.empty()) return inner;
-
-        if (style_.direction == FlexDirection::Column) {
-            float sum = 0.0f;
-            for (Widget* c : items) sum += effectiveHeight(c) + c->margin().top + c->margin().bottom;
-            sum += style_.rowGap * static_cast<float>(items.size() - 1);
-            return sum + inner;
+        float result = inner;
+        if (!items.empty()) {
+            if (style_.direction == FlexDirection::Column) {
+                float sum = 0.0f;
+                for (Widget* c : items) sum += effectiveHeight(c) + c->margin().top + c->margin().bottom;
+                sum += style_.rowGap * static_cast<float>(items.size() - 1);
+                result = sum + inner;
+            } else {
+                float tallest = 0.0f;
+                for (Widget* c : items) {
+                    const Margin& m = c->margin();
+                    tallest = std::max(tallest, effectiveHeight(c) + m.top + m.bottom);
+                }
+                result = tallest + inner;
+            }
         }
 
-        float tallest = 0.0f;
-        for (Widget* c : items) {
-            const Margin& m = c->margin();
-            tallest = std::max(tallest, effectiveHeight(c) + m.top + m.bottom);
-        }
-        return tallest + inner;
+        hintCacheEpoch_ = ep;
+        hintCacheChildCount_ = children().size();
+        hintCacheH_ = result;
+        return result;
     }
 
     bool LayoutBase::heightDependsOnWidth() const {
+        // L1：记忆化短路（键与 hint 缓存相同：布局轮版本号 + 子项数）。
+        // 该查询在 layoutLinear/measureWidthDependentHeights 里对每个子项调用一次，
+        // 每次递归整棵子树——不缓存时深层嵌套为 O(n²)。
+        const uint64_t ep = LayoutEpochNow();
+        if (hintCacheEpoch_ == ep && hintCacheChildCount_ == children().size()
+            && hintCacheHDWValid_) {
+            return hintCacheHDW_;
+        }
+
+        bool result = false;
         for (const Widget* c : children()) {
             if (!c || !c->isVisible()) continue;
-            if (c->heightDependsOnWidth()) return true;
+            if (c->heightDependsOnWidth()) { result = true; break; }
         }
-        return false;
+
+        hintCacheEpoch_ = ep;
+        hintCacheChildCount_ = children().size();
+        hintCacheHDW_ = result;
+        hintCacheHDWValid_ = true;
+        return result;
     }
 
     float LayoutBase::hintHeightFor(float availWidth) const {
+        // L1：记忆化短路——键 = 布局轮版本号 + 子项数 + availWidth（结果随可用宽度变化）。
+        const uint64_t ep = LayoutEpochNow();
+        if (hintCacheEpoch_ == ep && hintCacheChildCount_ == children().size()
+            && hintCacheForAvailW_ == availWidth && hintCacheForH_ >= 0.0f) {
+            return hintCacheForH_;
+        }
+
+        float result = 0.0f;
+
         if (style_.direction != FlexDirection::Column) {
-            const std::vector<Widget*> items = visibleChildren();
-            if (items.empty() || availWidth <= 0.0f) return hintHeight();
+            const std::span<Widget*> items = visibleChildrenBuf();
+            if (items.empty() || availWidth <= 0.0f) {
+                result = hintHeight();
+            } else {
+                const float inner = std::max(
+                    availWidth - padding_.left - padding_.right - reservedRight(), 0.0f);
 
-            const float inner = std::max(
-                availWidth - padding_.left - padding_.right - reservedRight(), 0.0f);
-
-            float fixed = (items.size() > 1)
-                ? style_.columnGap * static_cast<float>(items.size() - 1) : 0.0f;
-            int nWrap = 0;
-            for (Widget* c : items) {
-                const Margin& m = c->margin();
-                if (c->heightDependsOnWidth() && c->prefWidth() <= 0.0f) {
-                    ++nWrap;
+                float fixed = (items.size() > 1)
+                    ? style_.columnGap * static_cast<float>(items.size() - 1) : 0.0f;
+                int nWrap = 0;
+                for (Widget* c : items) {
+                    const Margin& m = c->margin();
+                    if (c->heightDependsOnWidth() && c->prefWidth() <= 0.0f) {
+                        ++nWrap;
+                    } else {
+                        fixed += effectiveWidth(c) + m.left + m.right;
+                    }
+                }
+                if (nWrap == 0) {
+                    result = hintHeight();
                 } else {
-                    fixed += effectiveWidth(c) + m.left + m.right;
+                    measuredH_.clear();
+                    const float each = std::max(inner - fixed, 0.0f) / static_cast<float>(nWrap);
+                    for (Widget* c : items) {
+                        if (!c->heightDependsOnWidth() || c->prefWidth() > 0.0f) continue;
+                        const Margin& m = c->margin();
+                        const float w = std::max(each - m.left - m.right, 0.0f);
+                        measuredH_[c] = c->hintHeightFor(w);
+                    }
+                    result = hintHeight();
                 }
             }
-            if (nWrap == 0) return hintHeight();
+        } else {
+            const float innerW = std::max(
+                availWidth - padding_.left - padding_.right - reservedRight(), 0.0f);
 
-            measuredH_.clear();
-            const float each = std::max(inner - fixed, 0.0f) / static_cast<float>(nWrap);
-            for (Widget* c : items) {
-                if (!c->heightDependsOnWidth() || c->prefWidth() > 0.0f) continue;
+            for (Widget* c : children()) {
+                if (!c || !c->isVisible()) continue;
+                if (c->prefHeight() > 0.0f) continue;
+                if (!c->heightDependsOnWidth()) continue;
                 const Margin& m = c->margin();
-                const float w = std::max(each - m.left - m.right, 0.0f);
-                measuredH_[c] = c->hintHeightFor(w);
+                measuredH_[c] = c->hintHeightFor(std::max(innerW - m.left - m.right, 0.0f));
             }
-            return hintHeight();
+            result = hintHeight();
         }
 
-        const float innerW = std::max(
-            availWidth - padding_.left - padding_.right - reservedRight(), 0.0f);
-
-        for (Widget* c : children()) {
-            if (!c || !c->isVisible()) continue;
-            if (c->prefHeight() > 0.0f) continue;
-            if (!c->heightDependsOnWidth()) continue;
-            const Margin& m = c->margin();
-            measuredH_[c] = c->hintHeightFor(std::max(innerW - m.left - m.right, 0.0f));
-        }
-        return hintHeight();
+        hintCacheEpoch_ = ep;
+        hintCacheChildCount_ = children().size();
+        hintCacheForAvailW_ = availWidth;
+        hintCacheForH_ = result;
+        return result;
     }
 
     void LayoutBase::measureWidthDependentHeights() {
@@ -248,7 +346,8 @@ namespace Kit {
 
         const float availW = contentAvailableW();
 
-        for (Widget* c : visibleChildren()) {
+        // L2：复用缓冲视图，免去本次收集的堆分配
+        for (Widget* c : visibleChildrenBuf()) {
             if (!c) continue;
 
             if (c->prefHeight() > 0.0f) continue;
@@ -333,7 +432,8 @@ namespace Kit {
     }
 
     void LayoutBase::layoutLinear(bool vertical) {
-        const std::vector<Widget*> items = visibleChildren();
+        // L2：复用缓冲视图（整个函数期间内可见子项不再变化——写回路径被 laying_ 门过滤）
+        const std::span<Widget*> items = visibleChildrenBuf();
 
         for (Widget* c : items) LayoutAccess::RestorePref(*c);
 
@@ -583,7 +683,8 @@ namespace Kit {
     }
 
     void LayoutBase::layoutFlow() {
-        const std::vector<Widget*> items = visibleChildren();
+        // L2：复用缓冲视图
+        const std::span<Widget*> items = visibleChildrenBuf();
 
         for (Widget* it : items) LayoutAccess::RestorePref(*it);
 

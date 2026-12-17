@@ -61,6 +61,8 @@ namespace Kit {
         lineHCustom_ = true;
         savedLineHeight_ = (lineHeight > 0.0f) ? lineHeight : 0.0f;
         textStyle_.lineHeight = savedLineHeight_;
+        // L1：行高是 hint 测量的输入 → 推进布局轮使缓存失效
+        BumpLayoutEpoch();
         RequestWindowRedraw();
     }
 
@@ -68,6 +70,8 @@ namespace Kit {
         letterCustom_ = true;
         savedLetterSpacing_ = letterSpacing;
         textStyle_.letterSpacing = letterSpacing;
+        // L1：字距是 hint 测量的输入 → 推进布局轮使缓存失效
+        BumpLayoutEpoch();
         RequestWindowRedraw();
     }
 
@@ -75,6 +79,8 @@ namespace Kit {
         fontCustom_ = true;
         savedFont_ = font;
         textStyle_.font = font;
+        // L1：字体是文本测量的输入 → 推进布局轮使缓存失效
+        BumpLayoutEpoch();
         RequestWindowRedraw();
     }
 

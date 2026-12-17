@@ -149,7 +149,8 @@ namespace Kit {
     }
 
     void MenuBar::DoLayout() {
-        const std::vector<Widget*> items = visibleChildren();
+        // L2：复用缓冲视图，免去本次收集的堆分配
+        const std::span<Widget*> items = visibleChildrenBuf();
 
         for (Widget* it : items) LayoutAccess::RestorePref(*it);
 
