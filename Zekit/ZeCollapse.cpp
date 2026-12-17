@@ -368,6 +368,12 @@ namespace Kit {
             const bool enabled = it.enabled;
             const bool expanded = it.expanded;
             const bool hovered = enabled && (i == hover_);
+            int focusedHeader = focus_;
+            if (focusedHeader < 0 && hasFocus()) {
+                for (int k = 0; k < static_cast<int>(items_.size()); ++k)
+                    if (items_[static_cast<std::size_t>(k)].enabled) { focusedHeader = k; break; }
+            }
+            const bool focusedHere = enabled && hasFocus() && i == focusedHeader;
 
             Color4f headBg{ 0.0f, 0.0f, 0.0f, 0.0f };
             if (expanded)                              headBg = styleTheme_.headActiveColor;
@@ -375,6 +381,13 @@ namespace Kit {
             else                                       headBg = styleTheme_.headColor;
             if (headBg.a > 0.0f)
                 drawutil::PaintRoundedRect(fc, hx, hy, hw, hh, 0.0f, headBg);
+
+            if (focusedHere) {
+                // 键盘焦点环：2px primary 内描边（深/浅主题均跟 primary token，保证 dark 下可见）
+                drawutil::PaintBox(fc, hx + 1.0f, hy + 1.0f,
+                    std::max(0.0f, hw - 2.0f), std::max(0.0f, hh - 2.0f),
+                    0.0f, 2.0f, fc.GetTheme().primary, Color4f{ 0.0f, 0.0f, 0.0f, 0.0f });
+            }
 
             const bool lastItem = (i + 1 == static_cast<int>(items_.size()));
             if (styleTheme_.dividerColor.a > 0.0f && !(lastItem && !expanded)) {
@@ -462,8 +475,9 @@ namespace Kit {
         switch (e.key) {
         case Key::UpArrow:
         case Key::DownArrow: {
-            int cur = (focus_ >= 0) ? focus_ : 0;
             const int dir = (e.key == Key::DownArrow) ? 1 : -1;
+            // 首次按键（focus_ < 0）按方向从边界进入：Down -> 第一个，Up -> 最后一个
+            int cur = (focus_ >= 0) ? focus_ : (dir > 0 ? -1 : 0);
             for (int k = 0; k < n; ++k) {
                 cur = (cur + dir + n) % n;
                 if (isItemEnabled(cur)) { focus_ = cur; requestRepaint(); break; }
@@ -474,8 +488,13 @@ namespace Kit {
 
         case Key::Space:
         case Key::Enter: {
-            const int idx = (focus_ >= 0) ? focus_ : 0;
-            if (isItemEnabled(idx)) toggleByUser(idx);
+            int idx = (focus_ >= 0) ? focus_ : 0;
+            if (!isItemEnabled(idx)) {
+                idx = -1;
+                for (int k = 0; k < n; ++k)
+                    if (isItemEnabled(k)) { idx = k; break; }
+            }
+            if (idx >= 0 && isItemEnabled(idx)) toggleByUser(idx);
             e.accept();
             return true;
         }

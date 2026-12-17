@@ -208,6 +208,7 @@ namespace Kit {
         Color4f background_{ 0, 0, 0, 0 };
         Color4f borderColor_{ 0, 0, 0, 0 };
         float   borderWidth_ = 0.0f;
+        Color4f focusColor_{ 0, 0, 0, 0 };   /// < focus ring color (theme primary)
 
         TextStyle headerTextStyle_;
         TextStyle cellTextStyle_;

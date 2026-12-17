@@ -470,6 +470,11 @@ namespace Kit {
                            borderWidth_, borderColor_, background_);
 
         ScrollView::Paint(fc);
+
+        if (isEnabled() && hasFocus()) {
+            drawutil::PaintBox(fc, x(), y(), width(), height(), radius_,
+                               2.0f, focusColor_, Color4f{ 0.0f, 0.0f, 0.0f, 0.0f });
+        }
     }
 
     void TreeView::SetRowHeight(float h) {
@@ -557,6 +562,7 @@ namespace Kit {
         borderColor_ = t.tree.borderColor;
         borderWidth_ = (t.tree.borderWidth > 0.0f) ? t.tree.borderWidth : 0.0f;
         radius_ = (t.tree.radius > 0.0f) ? t.tree.radius : 0.0f;
+        focusColor_ = t.primary;
 
         SetPadding(borderWidth_, borderWidth_);
 

@@ -5,6 +5,7 @@
 #include "include/ZeButton.h"
 #include "include/Zekit.h"
 #include "ZeFrameCollector.h"
+#include "ZeDrawUtil.h"
 
 namespace Kit {
 
@@ -12,6 +13,7 @@ namespace Kit {
         : TextWidget(std::move(text)) {
         ApplyTheme(Themes::Light());
 
+        SetFocusable(true);
         SetDefaultSize(160.0f, 36.0f);
     }
 
@@ -37,6 +39,29 @@ namespace Kit {
 
     void Button::SetOnClick(SelfAction handler) {
         selfOnClick_ = std::move(handler);
+    }
+
+    bool Button::OnKeyPress(KeyEvent& e) {
+        if (!isEnabled()) return false;
+        if (e.key == Key::Space || e.key == Key::Enter) {
+            Activate();
+            e.accept();
+            return true;
+        }
+        return false;
+    }
+
+    void Button::Paint(FrameCollector& fc) const {
+        // 焦点环：按钮本身是实心主色，Focused 态仅 1px 边框变化（深色主题下几乎不可见），
+        // 这里在盒子外侧画 3px primary 晕圈（与 Checkbox / Switch 同款），再交给基类画本体。
+        if (isEnabled() && hasFocus()) {
+            const Theme& th = fc.GetTheme();
+            const float r = BoxWidget::resolveRadius(box_, th);
+            drawutil::PaintRoundedRect(fc, x() - 3.0f, y() - 3.0f,
+                width() + 6.0f, height() + 6.0f, r + 3.0f,
+                th.primary.withAlpha(0.35f));
+        }
+        BoxWidget::Paint(fc);
     }
 
     void Button::Activate() {

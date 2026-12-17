@@ -304,7 +304,7 @@ namespace Kit {
         int                      selected_ = -1; // Selected index (-1 = none).
 
         // ---- Open state / interaction transients ----
-        bool open_ = false;                      // Whether open.
+        // open_ is owned by PopupHostWidget (shared with the popup Tab filter); do not shadow it here.
         int  highlight_ = -1;                    // Keyboard / default highlighted row.
         int  hoverRow_ = -1;                     // Mouse-hovered row (-1 = none).
         int  scroll_ = 0;                        // Index of the first visible row (scroll offset).

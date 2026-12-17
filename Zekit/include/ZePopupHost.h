@@ -117,6 +117,9 @@ namespace Kit {
 
         /// @brief Native carrier (null when capability is insufficient / not popped yet; shared per layer, see OverlayHost)
         std::unique_ptr<OverlayWindow> popupOverlay_;
+
+        /// @brief Window-level filter that lets an open popup claim Tab (closes the popup, keeps focus on the trigger)
+        std::unique_ptr<EventFilter> tabFilter_;
     };
 
 } // namespace Kit

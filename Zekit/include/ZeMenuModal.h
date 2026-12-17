@@ -210,6 +210,9 @@ namespace Kit {
         /// @brief Whether currently open
         bool isOpen() const { return open_; }
 
+        /// @brief Closed MenuModal is a pure overlay and must not be a Tab stop; while open it takes focus
+        bool isFocusTarget() const override { return open_ && isEnabled(); }
+
         /// @brief Opens the menu at window coordinates (x, y);
         /// the anchor is clamped into the window with a 4px margin on all sides.
         /// @note No-op when there is no activatable item (all separators / empty list). Opening takes keyboard focus (Esc / arrow keys work immediately).
@@ -404,6 +407,11 @@ namespace Kit {
         /// @brief Requests a repaint;
         /// silently skipped when no window is available, since an unmounted widget needs no repaint.
         void requestRepaint();
+
+        // ---- Focus restoration / popup Tab capture ----
+        Widget* prevFocus_ = nullptr;       /// < focused widget before OpenAt (to restore on Esc / Tab close)
+        bool    suppressFocusRestore_ = false;  /// < true when closing due to focus moving elsewhere (Tab traversal)
+        std::unique_ptr<EventFilter> tabFilter_; /// < consumes Tab while open (closes + restores trigger focus)
 
         // ---- Data (moved with value semantics) ----
         std::vector<MenuItem> items_;   /// < menu items (including separators)

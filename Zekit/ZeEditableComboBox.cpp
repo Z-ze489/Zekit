@@ -17,6 +17,41 @@ namespace Kit {
         public:
             using InputBox::InputBox;
 
+            /// 面内编辑器不是独立 Tab 停靠点：Tab 落在外层 EditableComboBox，由 OnFocusIn 转交焦点。
+            bool isFocusTarget() const override { return false; }
+
+            /// 编辑器持焦点时，弹层导航键交给父 EditableComboBox（ComboBox OnKeyPress 处理打开/上下/确认/Esc）
+            bool OnKeyPress(KeyEvent& e) override {
+                if (auto* ecb = dynamic_cast<EditableComboBox*>(parent())) {
+                    if (ecb->isOpen()) {
+                        switch (e.key) {
+                        case Key::UpArrow:
+                        case Key::DownArrow:
+                        case Key::Enter:
+                        case Key::Escape:
+                        case Key::Home:
+                        case Key::End:
+                            return false;   // bubble to ComboBox
+                        default: break;
+                        }
+                    } else if (e.key == Key::DownArrow || e.key == Key::UpArrow) {
+                        return false;       // bubble: ComboBox::OnKeyPress opens the popup
+                    } else if (e.key == Key::Space && !isReadOnly()) {
+                        // 编辑框里的空格：吃掉 KeyPress，避免冒泡到 ComboBox 打开下拉；
+                        // 具体空格字符由紧随其后的 CharInput 插入。
+                        e.accept();
+                        return true;
+                    }
+                }
+                return InputBox::OnKeyPress(e);
+            }
+
+            void OnFocusOut() override {
+                InputBox::OnFocusOut();
+                if (auto* ecb = dynamic_cast<EditableComboBox*>(parent()))
+                    ecb->Close();
+            }
+
             void ApplyTheme(const Theme& t) override {
                 InputBox::ApplyTheme(t);
                 MakeTransparent();
@@ -107,6 +142,18 @@ namespace Kit {
 
     bool EditableComboBox::editorHasFocus() const {
         return editor_ && editor_->hasFocus();
+    }
+
+    void EditableComboBox::OnFocusIn() {
+        if (editor_ && !editor_->hasFocus()) {
+            if (Window* w = window()) w->setFocusedWidget(editor_);
+        }
+    }
+
+    WidgetState EditableComboBox::currentState() const {
+        if (!isEnabled()) return WidgetState::Disabled;
+        if (hasFocus() || (editor_ && editor_->hasFocus())) return WidgetState::Focused;
+        return ComboBox::currentState();
     }
 
     void EditableComboBox::SetOnTextChanged(std::function<void(const std::string&)> handler) {

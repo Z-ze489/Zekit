@@ -233,6 +233,7 @@ namespace Kit {
         itemHeight_ = (t.list.itemHeight > 0.0f) ? t.list.itemHeight : 28.0f;
         itemHoverColor_ = t.list.itemHoverColor;
         itemSelectedColor_ = t.list.itemSelectedColor;
+        focusColor_ = t.primary;
         itemTextStyle_ = t.list.item;
 
         SetPadding(borderWidth_, borderWidth_);
@@ -329,5 +330,10 @@ namespace Kit {
                            borderWidth_, borderColor_, background_);
 
         ScrollView::Paint(fc);
+
+        if (isEnabled() && hasFocus()) {
+            drawutil::PaintBox(fc, x(), y(), width(), height(), radius_,
+                               2.0f, focusColor_, Color4f{ 0.0f, 0.0f, 0.0f, 0.0f });
+        }
     }
 }

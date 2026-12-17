@@ -539,6 +539,7 @@ namespace Kit {
         background_ = t.table.background;
         borderColor_ = t.table.borderColor;
         borderWidth_ = (t.table.borderWidth > 0.0f) ? t.table.borderWidth : 0.0f;
+        focusColor_ = t.primary;
         headerTextStyle_ = t.table.header;
         cellTextStyle_ = t.table.cell;
 
@@ -716,6 +717,11 @@ namespace Kit {
         }
 
         Panel::Paint(fc);
+
+        if (isEnabled() && hasFocus()) {
+            drawutil::PaintBox(fc, x(), y(), width(), height(), 0.0f,
+                               2.0f, focusColor_, Color4f{ 0.0f, 0.0f, 0.0f, 0.0f });
+        }
 
         const float w = width();
         const float hh = headerHeight_;
