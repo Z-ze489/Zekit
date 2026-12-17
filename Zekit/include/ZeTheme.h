@@ -4,6 +4,10 @@
 // Theme takes no part in rendering, layout, or events; it shares the Window's lifetime, not a global singleton.
 
 #pragma once
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <unordered_map>
 #include <string>
 #include <map>
 #include <vector>
@@ -755,6 +759,10 @@ namespace Kit {
         Color4f text = Color4f::FromHex(0x0F172A);
         Color4f muted = Color4f::FromHex(0x64748B);
         Color4f disabled = Color4f::FromHex(0x94A3B8);
+        // 展示型控件（ProgressBar/Badge/Divider/Avatar/Loading/Tooltip/Watermark/Icon/Image）
+        // 禁用时的整体不透明度倍率：绘制期把背景/描边/文字/图片统一乘上该 alpha。
+        // 0.45 为默认占位表达；需更强/更弱的禁用感时直接改此 token（会经 ApplyTheme 生效）。
+        float disabledOpacity = 0.45f;
 
         Color4f primary = Color4f::FromHex(0x2563EB);
         Color4f primaryHover = Color4f::FromHex(0x1D4ED8);
@@ -883,6 +891,135 @@ namespace Kit {
             return c;
         }
 
+        // WCAG 2.x 相对亮度（sRGB 线性化）与对比度，用于强制禁用态文字仍可读。
+        inline float WcagLuminance(const Color4f& c) {
+            auto lin = [](float x) {
+                return (x <= 0.03928f) ? x / 12.92f
+                                       : std::pow((x + 0.055f) / 1.055f, 2.4f);
+            };
+            return 0.2126f * lin(c.r) + 0.7152f * lin(c.g) + 0.0722f * lin(c.b);
+        }
+        inline float WcagContrast(const Color4f& a, const Color4f& b) {
+            const float la = WcagLuminance(a), lb = WcagLuminance(b);
+            const float hi = (la >= lb) ? la : lb;
+            const float lo = (la >= lb) ? lb : la;
+            return (hi + 0.05f) / (lo + 0.05f);
+        }
+
+        namespace Detail {
+
+            // EnsureContrast 纯函数结果的缓存键：按 float 位模式记录 fg/bg 的 RGB 与 minRatio。
+            // 用实际颜色值而非 Theme/Widget 指针作键，主题或 token 被改动后一定产生新键，
+            // 绝不会把旧主题的结果复用给新颜色。
+            struct ContrastKey {
+                uint32_t f[7];
+                bool operator==(const ContrastKey& o) const noexcept {
+                    for (int i = 0; i < 7; ++i) {
+                        if (f[i] != o.f[i]) return false;
+                    }
+                    return true;
+                }
+            };
+            struct ContrastKeyHash {
+                size_t operator()(const ContrastKey& k) const noexcept {
+                    uint64_t h = 1469598103934665603ull;
+                    for (int i = 0; i < 7; ++i) {
+                        h ^= k.f[i];
+                        h *= 1099511628211ull;
+                    }
+                    return static_cast<size_t>(h ^ (h >> 32));
+                }
+            };
+            inline uint32_t FloatBits(float v) noexcept {
+                uint32_t u = 0;
+                std::memcpy(&u, &v, sizeof(u));
+                return u;
+            }
+            inline ContrastKey MakeContrastKey(const Color4f& fg, const Color4f& bg,
+                                               float minRatio) noexcept {
+                ContrastKey k{};
+                k.f[0] = FloatBits(fg.r);
+                k.f[1] = FloatBits(fg.g);
+                k.f[2] = FloatBits(fg.b);
+                k.f[3] = FloatBits(bg.r);
+                k.f[4] = FloatBits(bg.g);
+                k.f[5] = FloatBits(bg.b);
+                k.f[6] = FloatBits(minRatio);
+                return k;
+            }
+
+            // 原始 40 次二分实现（保留用于首次遇到某组 (fg,bg,minRatio) 时计算，保证结果逐位不变）。
+            inline Color4f ComputeContrastAdjusted(const Color4f& fg, const Color4f& bg,
+                                                   float minRatio) {
+                auto q8 = [](float v) {
+                    const float s = v * 255.0f + 0.5f;
+                    const float c = (s <= 0.0f) ? 0.0f : (s >= 255.0f ? 255.0f : s);
+                    return c / 255.0f;
+                };
+                auto quant = [&](const Color4f& c) {
+                    return Color4f(q8(c.r), q8(c.g), q8(c.b), c.a);
+                };
+                auto ratio = [&](const Color4f& c) {
+                    return WcagContrast(quant(c), quant(bg));
+                };
+                if (ratio(fg) >= minRatio) return fg;
+                const bool towardBlack = WcagLuminance(fg) < WcagLuminance(bg);
+                const Color4f pole{ towardBlack ? 0.0f : 1.0f, towardBlack ? 0.0f : 1.0f,
+                                    towardBlack ? 0.0f : 1.0f, fg.a };
+                float lo = 0.0f, hi = 1.0f;
+                for (int i = 0; i < 40; ++i) {
+                    const float mid = (lo + hi) * 0.5f;
+                    if (ratio(fg.mix(pole, mid)) >= minRatio) hi = mid;
+                    else                                       lo = mid;
+                }
+                Color4f c = fg.mix(pole, hi);
+                // 量化阶梯上再补一小步，避免边界落在 8bit 舍入的阴面。
+                for (int i = 0; i < 64 && ratio(c) < minRatio && hi < 1.0f; ++i) {
+                    hi = (hi + 1.0f / 64.0f < 1.0f) ? (hi + 1.0f / 64.0f) : 1.0f;
+                    c = fg.mix(pole, hi);
+                }
+                c.a = fg.a;
+                return c;
+            }
+        } // namespace Detail
+
+        // 把 fg 朝“远离 bg 亮度”的极点混合，直到满足 minRatio（按 8bit 量化后判定，
+        // 保证渲染到帧缓冲再测量时也达标；原本就达标的颜色原样返回，保证其它主题不回归）。
+        // 结果按 (fg RGB, bg RGB, minRatio) 精确位模式做 memo：
+        //   - 单控件构造时会经 ApplyTheme -> Light() -> Derive 调用一次，20000 个控件即 20000 次；
+        //   - 首次计算仍走原二分（结果与旧实现逐位一致），之后 O(1) 命中，成本不再随控件数量放大；
+        //   - 缓存是 thread_local（无锁、无跨线程竞争），每线程只保存少量 token 对；
+        //     键包含真实颜色值而非指针，主题被修改/换成自定义主题时会按新颜色重新计算。
+        inline Color4f EnsureContrast(const Color4f& fg, const Color4f& bg, float minRatio) {
+            struct Cache {
+                bool hasLast = false;
+                Detail::ContrastKey lastKey{};
+                Color4f lastRgb{};
+                std::unordered_map<Detail::ContrastKey, Color4f, Detail::ContrastKeyHash> table;
+            };
+            thread_local Cache cache;
+
+            const Detail::ContrastKey key = Detail::MakeContrastKey(fg, bg, minRatio);
+            Color4f rgb;
+            if (cache.hasLast && cache.lastKey == key) {
+                rgb = cache.lastRgb;   // 最常见路径：同一 token 对连续查询，不碰哈希表
+            } else {
+                auto it = cache.table.find(key);
+                if (it != cache.table.end()) {
+                    rgb = it->second;
+                } else {
+                    rgb = Detail::ComputeContrastAdjusted(fg, bg, minRatio);
+                    rgb.a = 1.0f;   // alpha 不参与对比度计算，输出时恢复为 fg.a
+                    cache.table.emplace(key, rgb);
+                }
+                cache.lastKey = key;
+                cache.lastRgb = rgb;
+                cache.hasLast = true;
+            }
+            rgb.a = fg.a;
+            return rgb;
+        }
+
         // Re-derive all component styles from the current tokens.
         inline void Derive(Theme& t) {
             // ---- Scrollbar (derived tokens: computed from existing tokens, no hard-coded colors) ----
@@ -917,9 +1054,17 @@ namespace Kit {
             setBtn(WidgetState::Normal, t.primary, t.primaryHover, t.onPrimary);
             setBtn(WidgetState::Hover, t.primaryHover, t.primaryPress, t.onPrimary);
             setBtn(WidgetState::Pressed, t.primaryPress, t.primaryPress, t.onPrimary);
-            setBtn(WidgetState::Disabled, t.disabled, t.disabled, t.muted);
+            // 禁用态前景：旧值 t.muted 在浅色禁用底 #94A3B8 上仅 1.86:1，实际界面几乎读不出。
+            // 统一用 EnsureContrast 提到 >= 2.5（浅色由 #64748B 压暗；深色原本 2.96:1 不变），
+            // 既保留明显弱于可用态的禁用感，又达到可读下限；Hover/Pressed/Normal 等其它态不受影响。
+            // 该 section 由 Button 及所有 filled 变体（StyleSlot 指向 t.button）共用。
+            // 目标 2.5:1；取 2.6 预留 8bit 混合/抗锯齿导致的 0.005~0.02 测量回落，实测仍 >= 2.5。
+            constexpr float kDisabledButtonMinContrast = 2.6f;
+            const Color4f buttonDisabledFg =
+                EnsureContrast(t.muted, t.disabled, kDisabledButtonMinContrast);
+            setBtn(WidgetState::Disabled, t.disabled, t.disabled, buttonDisabledFg);
             setBtn(WidgetState::Focused, t.primary, t.primaryPress, t.onPrimary);
-            setBtn(WidgetState::Loading, t.disabled, t.disabled, t.muted);
+            setBtn(WidgetState::Loading, t.disabled, t.disabled, buttonDisabledFg);
 
             // Font
             t.button.text.font.pixelSize = t.fontM;

@@ -920,6 +920,9 @@ namespace Kit {
     void Tooltip::paintPopupInto(FrameCollector& fc, bool localPopup, bool drawArrow) const {
         const BubbleGeom g0 = computeBubble();
         if (!g0.valid) return;
+        // disabled 整体淡出（默认 0.45，theme.disabledOpacity 可配置）；normal 状态倍率 1，不入栈。
+        const FrameCollector::OpacityGuard disabledFade(fc,
+            isEnabled() ? 1.0f : fc.GetTheme().disabledOpacity);
 
         const float baseX = localPopup ? popupOriginX_ : 0.0f;
         const float baseY = localPopup ? popupOriginY_ : 0.0f;

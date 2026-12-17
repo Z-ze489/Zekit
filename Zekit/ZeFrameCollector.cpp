@@ -147,10 +147,11 @@ namespace Kit {
         if (rad > maxR) rad = maxR;
 
         const float pad = kSdfPadAA;
-        const UIVertex a{ x - pad,         y - pad,         c.r, c.g, c.b, c.a, 0, 0, ccx, ccy, hw, hh, rad };
-        const UIVertex b{ x - pad,         y + h + pad,     c.r, c.g, c.b, c.a, 0, 0, ccx, ccy, hw, hh, rad };
-        const UIVertex d{ x + w + pad,     y + h + pad,     c.r, c.g, c.b, c.a, 0, 0, ccx, ccy, hw, hh, rad };
-        const UIVertex e{ x + w + pad,     y - pad,         c.r, c.g, c.b, c.a, 0, 0, ccx, ccy, hw, hh, rad };
+        const Color4f sc = OpacityScaled(c);
+        const UIVertex a{ x - pad,         y - pad,         sc.r, sc.g, sc.b, sc.a, 0, 0, ccx, ccy, hw, hh, rad };
+        const UIVertex b{ x - pad,         y + h + pad,     sc.r, sc.g, sc.b, sc.a, 0, 0, ccx, ccy, hw, hh, rad };
+        const UIVertex d{ x + w + pad,     y + h + pad,     sc.r, sc.g, sc.b, sc.a, 0, 0, ccx, ccy, hw, hh, rad };
+        const UIVertex e{ x + w + pad,     y - pad,         sc.r, sc.g, sc.b, sc.a, 0, 0, ccx, ccy, hw, hh, rad };
         AppendQuadClipped(a, b, d, e, 0, false);
     }
 
@@ -158,6 +159,7 @@ namespace Kit {
         float width, float dashLen, float gapLen, const Color4f& color) {
         if (w <= 0.0f || h <= 0.0f || width <= 0.0f) return false;
         if (dashLen <= 0.0f || gapLen <= 0.0f) return false;
+        const Color4f sc = OpacityScaled(color);
 
         const float half = width * 0.5f;
         const float px = x + half, py = y + half;
@@ -219,7 +221,7 @@ namespace Kit {
             if (len <= 1e-5f) return;
             const float nx = -dy / len * half;
             const float ny = dx / len * half;
-            const float cr = color.r, cg = color.g, cb = color.b, ca = color.a;
+            const float cr = sc.r, cg = sc.g, cb = sc.b, ca = sc.a;
             const UIVertex v0{ ax + nx, ay + ny, cr, cg, cb, ca, 0, 0, 0, 0, 0, 0, 0.f };
             const UIVertex v1{ ax - nx, ay - ny, cr, cg, cb, ca, 0, 0, 0, 0, 0, 0, 0.f };
             const UIVertex v2{ bx - nx, by - ny, cr, cg, cb, ca, 0, 0, 0, 0, 0, 0, 0.f };
@@ -259,6 +261,7 @@ namespace Kit {
     bool FrameCollector::AddGeometry(const Geometry& geo, const Color4f& color,
         float cx, float cy, float hw, float hh, float rad) {
         if (geo.vertices.empty() || geo.indices.empty()) return true;
+        const Color4f sc = OpacityScaled(color);
 
         if (geo.mode != DrawMode::Triangles) {
             static bool warned[8] = {};
@@ -303,9 +306,9 @@ namespace Kit {
 
                 if (minX >= clx && maxX <= crx && minY >= cly && maxY <= cby) {
                     const uint32_t base = static_cast<uint32_t>(verts_.size());
-                    verts_.push_back({ q0.x, q0.y, color.r, color.g, color.b, color.a, 0.f, 0.f, cx, cy, hw, hh, rad });
-                    verts_.push_back({ q1.x, q1.y, color.r, color.g, color.b, color.a, 0.f, 0.f, cx, cy, hw, hh, rad });
-                    verts_.push_back({ q2.x, q2.y, color.r, color.g, color.b, color.a, 0.f, 0.f, cx, cy, hw, hh, rad });
+                    verts_.push_back({ q0.x, q0.y, sc.r, sc.g, sc.b, sc.a, 0.f, 0.f, cx, cy, hw, hh, rad });
+                    verts_.push_back({ q1.x, q1.y, sc.r, sc.g, sc.b, sc.a, 0.f, 0.f, cx, cy, hw, hh, rad });
+                    verts_.push_back({ q2.x, q2.y, sc.r, sc.g, sc.b, sc.a, 0.f, 0.f, cx, cy, hw, hh, rad });
                     const uint32_t start = static_cast<uint32_t>(idx_.size());
                     idx_.push_back(base);
                     idx_.push_back(base + 1);
@@ -314,9 +317,9 @@ namespace Kit {
                     continue;
                 }
 
-                tri[0] = { q0.x, q0.y, color.r, color.g, color.b, color.a, 0.f, 0.f, cx, cy, hw, hh, rad };
-                tri[1] = { q1.x, q1.y, color.r, color.g, color.b, color.a, 0.f, 0.f, cx, cy, hw, hh, rad };
-                tri[2] = { q2.x, q2.y, color.r, color.g, color.b, color.a, 0.f, 0.f, cx, cy, hw, hh, rad };
+                tri[0] = { q0.x, q0.y, sc.r, sc.g, sc.b, sc.a, 0.f, 0.f, cx, cy, hw, hh, rad };
+                tri[1] = { q1.x, q1.y, sc.r, sc.g, sc.b, sc.a, 0.f, 0.f, cx, cy, hw, hh, rad };
+                tri[2] = { q2.x, q2.y, sc.r, sc.g, sc.b, sc.a, 0.f, 0.f, cx, cy, hw, hh, rad };
 
                 const int m = ClipPolygonToRect(tri, 3, clx, cly, clw, clh, clipped);
                 if (m < 3) continue;
@@ -340,7 +343,7 @@ namespace Kit {
         verts_.reserve(verts_.size() + geo.vertices.size());
         for (const Vec2& p : geo.vertices) {
             const Vec2 q = mapP(p);
-            verts_.push_back({ q.x, q.y, color.r, color.g, color.b, color.a, 0.f, 0.f, cx, cy, hw, hh, rad });
+            verts_.push_back({ q.x, q.y, sc.r, sc.g, sc.b, sc.a, 0.f, 0.f, cx, cy, hw, hh, rad });
         }
 
         idx_.reserve(idx_.size() + geo.indices.size());
@@ -379,8 +382,9 @@ namespace Kit {
         float dx, float dy) {
         if (!verts || count == 0 || (count % 3) != 0) return false;
 
+        const float op = CurrentOpacity();
         auto make = [&](const PlotVertex& v) -> UIVertex {
-            return UIVertex{ v.x + dx, v.y + dy, v.r, v.g, v.b, v.a,
+            return UIVertex{ v.x + dx, v.y + dy, v.r, v.g, v.b, v.a * op,
                              0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f };
         };
 
@@ -442,15 +446,16 @@ namespace Kit {
         if (!font_ || utf8.empty()) return;
 
         auto quads = font_->LayoutText(utf8, font, x, y);
+        const float alpha = OpacityScaled(color).a;
         for (const GlyphQuad& q : quads) {
             const float cr = q.isColor ? 1.0f : color.r;
             const float cg = q.isColor ? 1.0f : color.g;
             const float cb = q.isColor ? 1.0f : color.b;
 
-            UIVertex a{ q.x,       q.y,       cr, cg, cb, color.a, q.u0, q.v0, 0.f, 0.f, 0.f, 0.f, 0.f };
-            UIVertex b{ q.x,       q.y + q.h, cr, cg, cb, color.a, q.u0, q.v1, 0.f, 0.f, 0.f, 0.f, 0.f };
-            UIVertex d{ q.x + q.w, q.y + q.h, cr, cg, cb, color.a, q.u1, q.v1, 0.f, 0.f, 0.f, 0.f, 0.f };
-            UIVertex e{ q.x + q.w, q.y,       cr, cg, cb, color.a, q.u1, q.v0, 0.f, 0.f, 0.f, 0.f, 0.f };
+            UIVertex a{ q.x,       q.y,       cr, cg, cb, alpha, q.u0, q.v0, 0.f, 0.f, 0.f, 0.f, 0.f };
+            UIVertex b{ q.x,       q.y + q.h, cr, cg, cb, alpha, q.u0, q.v1, 0.f, 0.f, 0.f, 0.f, 0.f };
+            UIVertex d{ q.x + q.w, q.y + q.h, cr, cg, cb, alpha, q.u1, q.v1, 0.f, 0.f, 0.f, 0.f, 0.f };
+            UIVertex e{ q.x + q.w, q.y,       cr, cg, cb, alpha, q.u1, q.v0, 0.f, 0.f, 0.f, 0.f, 0.f };
             AppendQuadClipped(a, b, d, e, q.texture, q.isColor);
         }
     }
@@ -576,11 +581,12 @@ namespace Kit {
         const ImageDrawRect first = ComputeImageRect(*img, x, y, w, h, mode, hAlign, vAlign);
         if (first.w <= 0.0f || first.h <= 0.0f) return false;
 
+        const Color4f st = OpacityScaled(tint);
         auto emit = [&](const ImageDrawRect& r) {
-            const UIVertex a{ r.x,       r.y,       tint.r, tint.g, tint.b, tint.a, r.u0, r.v0, 0, 0, 0, 0, 0.f };
-            const UIVertex b{ r.x,       r.y + r.h, tint.r, tint.g, tint.b, tint.a, r.u0, r.v1, 0, 0, 0, 0, 0.f };
-            const UIVertex c{ r.x + r.w, r.y + r.h, tint.r, tint.g, tint.b, tint.a, r.u1, r.v1, 0, 0, 0, 0, 0.f };
-            const UIVertex d{ r.x + r.w, r.y,       tint.r, tint.g, tint.b, tint.a, r.u1, r.v0, 0, 0, 0, 0, 0.f };
+            const UIVertex a{ r.x,       r.y,       st.r, st.g, st.b, st.a, r.u0, r.v0, 0, 0, 0, 0, 0.f };
+            const UIVertex b{ r.x,       r.y + r.h, st.r, st.g, st.b, st.a, r.u0, r.v1, 0, 0, 0, 0, 0.f };
+            const UIVertex c{ r.x + r.w, r.y + r.h, st.r, st.g, st.b, st.a, r.u1, r.v1, 0, 0, 0, 0, 0.f };
+            const UIVertex d{ r.x + r.w, r.y,       st.r, st.g, st.b, st.a, r.u1, r.v0, 0, 0, 0, 0, 0.f };
             AppendQuadClipped(a, b, c, d, img->handle, true);
             };
 
@@ -720,6 +726,7 @@ namespace Kit {
 
     void FrameCollector::Clear() {
         verts_.clear(); idx_.clear(); batches_.clear();
+        opacityStack_.clear();
         clipStack_.clear();
         hasClip_ = false;
         currentClip_ = { 0, 0, 0, 0 };

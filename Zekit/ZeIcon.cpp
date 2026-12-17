@@ -296,7 +296,10 @@ namespace Kit {
             }
 
             case IconGlyph::Sparkles: {
-                // 闪光/AI：一大两小四角星（菱形拉伸）+ 若干点。
+                // 闪光/AI：一大两小四角星。半宽与半高保持约 1:2.3 的菱形比例，
+                // 旧版 wid=h*0.16/0.07/0.06、len=h*0.72/0.30/0.24 宽高比约 1:4.5，
+                // 细长菱形在像素栅格化后退化成 1~2px 宽的竖条，这里收窄长宽比并
+                // 把大星半高提到 0.82h，确保 40px 下星形高度达到约 28px。
                 const auto star = [&](float sx, float sy, float len, float wid, const Color4f& col) {
                     const std::vector<Vec2> v{
                         Vec2{ sx, sy - len }, Vec2{ sx + wid, sy },
@@ -304,9 +307,9 @@ namespace Kit {
                     };
                     fc.AddShape(PolygonShape(v, true), col, 0.f, 0.f, 0.f, 0.f, 0.f);
                 };
-                star(cx, cy, h * 0.72f, h * 0.16f, c1);
-                star(cx + h * 0.54f, cy - h * 0.52f, h * 0.30f, h * 0.07f, c2);
-                star(cx - h * 0.50f, cy + h * 0.46f, h * 0.24f, h * 0.06f, c3);
+                star(cx, cy, h * 0.82f, h * 0.36f, c1);
+                star(cx + h * 0.56f, cy - h * 0.50f, h * 0.34f, h * 0.14f, c2);
+                star(cx - h * 0.52f, cy + h * 0.46f, h * 0.27f, h * 0.11f, c3);
                 break;
             }
 
@@ -484,6 +487,9 @@ namespace Kit {
     void Icon::paintContent(FrameCollector& fc) const {
         const float s = std::min(width(), height());
         if (s <= 0.0f) return;
+        // disabled 整体淡出（默认 0.45，theme.disabledOpacity 可配置）；normal 状态倍率 1，不入栈。
+        const FrameCollector::OpacityGuard disabledFade(fc,
+            isEnabled() ? 1.0f : fc.GetTheme().disabledOpacity);
 
         const float cx = x() + width() * 0.5f;
         const float cy = y() + height() * 0.5f;

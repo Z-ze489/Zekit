@@ -337,6 +337,9 @@ namespace Kit {
         if (w <= 0.0f || h <= 0.0f) return;
 
         const float k = progress();
+        // disabled 整体淡出（默认 0.45，theme.disabledOpacity 可配置）；normal 状态倍率 1，不入栈。
+        const FrameCollector::OpacityGuard disabledFade(fc,
+            isEnabled() ? 1.0f : fc.GetTheme().disabledOpacity);
 
         if (!isVertical()) {
             drawutil::PaintRoundedRect(fc, x, y, w, h, drawutil::CapsuleRadius(w, h), trackColor_);

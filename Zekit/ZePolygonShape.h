@@ -22,7 +22,11 @@ private:
         return g;
     }
 
-    // Ear clipping: supports simple concave polygons (non-self-intersecting)
+    // 耳切三角化：支持简单凹多边形（不自交）。
+    // 绕向契约：输入顶点按屏幕坐标（Y 向下）顺时针或逆时针均可——先按有符号面积
+    // 把索引统一归一化为同一绕向（面积<0 时反转索引），再执行耳切；因此调用方
+    // 无需保证顶点顺序（例如 IconGlyph::Sparkles 的顺时针菱形与 ArrowUp 的逆时针
+    // 三角形产出同样的填充结果）。非简单多边形（自交/退化）会提前结束并返回已切分的部分。
     Geometry buildFilled() const {
         Geometry g;
         g.mode = DrawMode::Triangles;
