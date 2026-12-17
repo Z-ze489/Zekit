@@ -21,6 +21,7 @@ namespace Kit {
         constexpr float kFallbackBarHeight = 40.0f;
         constexpr long long kDoubleClickMs = 400LL;
         constexpr float kDoubleClickSlop = 4.0f;
+        constexpr float kDragStartDistance = 4.0f;   // 超过该位移才把手势升级为窗口拖动
         const Color4f kTransparent{ 0.0f, 0.0f, 0.0f, 0.0f };
 
         // Rebuilds `parent`'s direct child paint/layout order without destroying
@@ -147,6 +148,8 @@ namespace Kit {
         body_->SetAlign(AlignItems::Center);
 
         title_ = &AddChild(Label(std::string()));
+        // 标题过长时统一走 Label 的 Ellipsis 路径（内部调用 drawutil::Ellipsize + 裁剪），不会压到按钮或越出标题栏。
+        title_->SetOverflow(TextOverflow::Ellipsis);
         title_->SetVisible(false);
 
         buttons_ = &AddChild(Panel(FlexDirection::Row));
@@ -351,10 +354,13 @@ namespace Kit {
 
             const float avail = std::max(0.0f,
                 width() - padding().left - padding().right);
-            float used = 0.0f;
+            float buttonsW = 0.0f;
             if (buttons_ && buttons_->isVisible())
-                used += buttons_->hintWidth();
+                buttonsW = std::max(0.0f, buttons_->hintWidth());
+
+            float cap = 0.0f;
             if (titleAtLeading_) {
+                float used = buttonsW;
                 if (leading_ && leading_->isVisible()) {
                     for (Widget* c : leading_->children()) {
                         if (!c || c == title_ || !c->isVisible()) continue;
@@ -362,11 +368,20 @@ namespace Kit {
                                                       : std::max(c->hintWidth(), 0.0f);
                     }
                 }
-            } else if (leading_ && leading_->isVisible()) {
-                used += leading_->hintWidth();
+                cap = std::max(0.0f, std::min(natural, avail - used));
+            } else {
+                // 居中模式：标题的最大宽度必须同时满足
+                //  1) 不挤出容器内容区（宽 - padding - 按钮 - 前置区）；
+                //  2) 居中摆放后不压到尾部按钮（由下方区域居中逻辑保证）。
+                // 空前置区不占位；左内边距仍属于布局起点，必须在可用宽度里扣除，
+                // 否则“区域宽 388 + 按钮 132”会超过 520 的标题栏。
+                float used = buttonsW;
+                float leadUsed = 0.0f;
+                if (leading_ && leading_->isVisible())
+                    leadUsed = std::max(0.0f, leading_->hintWidth());
+                used += leadUsed;
+                cap = std::max(0.0f, std::min(natural, avail - used));
             }
-
-            const float cap = std::max(0.0f, std::min(natural, avail - used));
             if (cap + 0.5f < natural) {
                 // SetSize(0) means "auto" for Widget, so keep a tiny non-zero width
                 // when the title is squeezed out entirely.
@@ -375,6 +390,24 @@ namespace Kit {
             }
         }
         Panel::DoLayout();
+
+        // 居中模式：常规行布局把标题紧贴在尾部按钮左侧（body 被 flexGrow 撑开），
+        // 这里在布局后把标题实际位置搬到“去掉前置区与尾部按钮后的剩余区域”的水平中心。
+        // 前置模式（titleAtLeading_）保持 leading 区内的自然流式位置不动。
+        if (!titleAtLeading_ && title_ && title_->isVisible() && width() > 0.0f) {
+            const bool hasLeading = leading_ && leading_->isVisible() &&
+                leading_->hintWidth() > 0.5f;
+            const float regionLeft = hasLeading
+                ? leading_->x() + leading_->width() : 0.0f;
+            const float regionRight = (buttons_ && buttons_->isVisible())
+                ? buttons_->x() : width() - padding().right;
+            const float regionW = std::max(0.0f, regionRight - regionLeft);
+            const float titleW = std::min(std::max(title_->width(), 0.0f), regionW);
+            if (title_->width() > regionW + 0.01f)
+                LayoutAccess::SetActual(*title_, std::max(regionW, 0.01f), title_->height());
+            const float titleX = regionLeft + (regionW - titleW) * 0.5f;
+            LayoutAccess::SetActualPosition(*title_, titleX, title_->y());
+        }
     }
 
     float TitleBar::hintHeight() const {
@@ -402,30 +435,57 @@ namespace Kit {
 
         // Double-click on the empty bar toggles maximize/restore; disabled-maximize bars ignore it.
         if (isDouble) {
+            dragPending_ = false;
+            lastPressMs_ = 0;   // 吞掉三击，避免连续触发两次切换
             fireToggleMaximize();
             return true;
         }
 
-        if (Window* w = window()) {
-            w->StartWindowDrag();
+        // 不在按下瞬间就把拖动交给 WM：_NET_WM_MOVERESIZE 会让 WM 立刻抓取指针，
+        // 第二次按下/抬起被 WM 吃掉，客户端永远看不到双击。
+        // 改为先挂起，等指针真正移动超过阈值再调用 StartWindowDrag；
+        // 未移动就抬起则是一次普通点击，双击检测得以正常累积。
+        if (window()) {
+            dragPending_ = true;
+            dragPendingX_ = e.x;
+            dragPendingY_ = e.y;
             return true;
         }
         return false;
     }
 
     bool TitleBar::OnMouseMove(MouseEvent& e) {
-        if (!barPressed_) return false;
-        if (onBarMove_) onBarMove_(e.x, e.y);
-        e.accept();
-        return true;
+        if (barPressed_) {
+            if (onBarMove_) onBarMove_(e.x, e.y);
+            e.accept();
+            return true;
+        }
+        if (dragPending_ &&
+            (std::fabs(e.x - dragPendingX_) >= kDragStartDistance ||
+             std::fabs(e.y - dragPendingY_) >= kDragStartDistance)) {
+            dragPending_ = false;
+            if (Window* w = window()) w->StartWindowDrag();
+            e.accept();
+            return true;
+        }
+        return false;
     }
 
     bool TitleBar::OnMouseRelease(MouseEvent& e) {
-        if (e.button != MouseButton::Left || !barPressed_) return false;
-        barPressed_ = false;
-        if (onBarRelease_) onBarRelease_(e.x, e.y);
-        e.accept();
-        return true;
+        if (e.button != MouseButton::Left) return false;
+        if (barPressed_) {
+            barPressed_ = false;
+            if (onBarRelease_) onBarRelease_(e.x, e.y);
+            e.accept();
+            return true;
+        }
+        if (dragPending_) {
+            // 还没越过拖动阈值就抬起：保留 lastPressMs_ 供同一位置的第二次点击判定双击。
+            dragPending_ = false;
+            e.accept();
+            return true;
+        }
+        return false;
     }
 
     void TitleBar::Paint(FrameCollector& fc) const {
