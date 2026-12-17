@@ -400,7 +400,14 @@ namespace Kit {
         }
 
         bool ensureBackend() {
-            if (m_renderBackend && m_renderBackend->IsReady()) return true;
+            if (m_renderBackend && m_renderBackend->IsReady()) {
+                // 共享上下文的子窗口（通知窗等）在 preheatBackend() 阶段就已就绪，
+                // 直接返回会跳过纹理 sink 挂接：FontRenderer 的 sink_ 为空，Resolve()
+                // 永远返回空指针，条体/图标能画而文字一个顶点都产不出来。
+                // 重复挂接只是指针赋值，幂等且开销可忽略。
+                m_renderBackend->AttachTextureSinks(&m_fontRenderer, &m_imageStore);
+                return true;
+            }
             if (!m_renderEnabled) return false;
             if (!m_native || m_native->IsClosed()) return false;
 
@@ -3790,9 +3797,12 @@ namespace Kit {
             PaintCacheAccess::SetTimed(*pw, true);
         if (m_impl->m_driveMode == Window::DriveMode::Immediate) return;
 
-        const auto due = std::chrono::steady_clock::now() +
-            std::chrono::milliseconds(afterMs > 0 ? afterMs : 0);
-        if (!m_impl->m_wakePending || due < m_impl->m_wakeAt) m_impl->m_wakeAt = due;
+        const auto now = std::chrono::steady_clock::now();
+        const auto due = now + std::chrono::milliseconds(afterMs > 0 ? afterMs : 0);
+        // 旧截止时间已过期（但 m_wakePending 尚未被消费）时必须用新的未来时刻覆盖，
+        // 否则 pumpOnce 的 kid 补帧检查会认为立刻到期，每轮多画一帧、节流失效。
+        if (!m_impl->m_wakePending || m_impl->m_wakeAt <= now || due < m_impl->m_wakeAt)
+            m_impl->m_wakeAt = due;
         m_impl->m_wakePending = true;
 
         m_impl->m_native->RequestWakeup(afterMs);
