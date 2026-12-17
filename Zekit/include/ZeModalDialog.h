@@ -56,6 +56,10 @@ namespace Kit {
             // Set by Accept() so the close-request hook lets the programmatic path through
             bool forceClose = false;
 
+            // ---- 会话生命周期（内部状态）----
+            bool active = false;   // 是否仍在模态会话栈中（KeyFilter 门禁；dismiss 后置 false）
+            bool closed = false;   // onClosed 是否已派发（保证派生清理与回调幂等）
+
             // ---- Callbacks ----
             std::function<bool(SoundProfile)> onSoundRequest;
             SelfAction onClosed;
