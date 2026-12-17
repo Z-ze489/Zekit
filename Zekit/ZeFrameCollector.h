@@ -218,8 +218,8 @@ namespace Kit {
         ImageStore*   images_ = nullptr;   // Image cache (borrowed, injected by Window each frame)
 
         // ---- Clip stack ----
-        // Each push stores the clip domain in a rect array; currentClip_ caches the intersected top.
-        // An empty stack means no clipping (hasClip_ == false).
+        // 每层存储“压栈后的生效矩形”（已与下层求交），PopClip 直接取新栈顶，O(1)。
+        // currentClip_ 始终等于栈顶生效矩形；空栈表示无裁剪（hasClip_ == false）。
         struct ClipRect { float x, y, w, h; };
         std::vector<ClipRect> clipStack_;
         ClipRect              currentClip_{ 0, 0, 0, 0 };

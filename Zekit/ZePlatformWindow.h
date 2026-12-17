@@ -383,6 +383,11 @@ namespace Plat {
 		// ---- Geometry ----
 		virtual void GetClientSize(int& w, int& h) const = 0;
 		virtual void SetClientSize(int w, int h) = 0;
+
+		// 可选快速路径：平台若能不经系统往返（如 X11 的 XGetWindowAttributes 同步等待）
+		// 提供已缓存的客户区尺寸，返回 true 并填入 w/h；否则返回 false，调用方回退 GetClientSize。
+		// 仅用于静止帧早退判定；尺寸变化由平台 Resize 事件 / 强制重绘标记保证不会误早退。
+		virtual bool CachedClientSize(int& w, int& h) const { (void)w; (void)h; return false; }
 		virtual void SetPosition(int x, int y) = 0;
 
 		// Moves the window by HOST CLIENT AREA coordinates (Relation::Owned / Relation::Popup only).

@@ -1,6 +1,7 @@
 # ---- build output ----
 x64/
 build/
+build-*/
 CMakeUserPresets.json
 Debug/
 Release/

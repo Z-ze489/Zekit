@@ -23,6 +23,12 @@ namespace Kit {
         // 保守失效策略：任何布局输入变化都推进；RenderFrame 每帧布局轮开始再推进一次兜底，
         // 因此漏标失效点只会让缓存多活一帧，不会永久卡旧尺寸。
         std::atomic<std::uint64_t> g_layoutEpoch{ 1 };
+        // 绘制脏标记版本号：任何控件缓存被标脏（MarkDirty/RequestWindowRedraw/InvalidatePaint）都推进。
+        // 早退判定 O(1) 比较它，弥补“不遍历控件树就看不出控件 paintDirty_”的缺口。
+        std::atomic<std::uint64_t> g_paintDirtyEpoch{ 1 };
+        // 全量重绘代次：独立于脏标记代次，只增不减。RequestRedraw/invalidateAllPaint 推进它，
+        // 不再遍历整树标脏；下一帧 PaintEnv 携带新代次，fragment 对比不一致即重新录制。
+        std::atomic<std::uint64_t> g_paintAllEpoch{ 1 };
     }
 
     uint64_t LayoutEpochNow() {
@@ -31,6 +37,22 @@ namespace Kit {
 
     void BumpLayoutEpoch() {
         g_layoutEpoch.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    uint64_t PaintDirtyEpochNow() {
+        return g_paintDirtyEpoch.load(std::memory_order_relaxed);
+    }
+
+    void BumpPaintDirtyEpoch() {
+        g_paintDirtyEpoch.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    uint64_t PaintAllEpochNow() {
+        return g_paintAllEpoch.load(std::memory_order_relaxed);
+    }
+
+    void BumpPaintAllEpoch() {
+        g_paintAllEpoch.fetch_add(1, std::memory_order_relaxed);
     }
 
     Widget::Widget(Widget&& other) noexcept
@@ -252,11 +274,13 @@ namespace Kit {
 
     void Widget::RequestWindowRedraw() const {
         paintDirty_ = true;
+        BumpPaintDirtyEpoch();
         if (Window* w = window()) w->requestFrameOnly(this);
     }
 
     void Widget::InvalidatePaint() const {
         paintDirty_ = true;
+        BumpPaintDirtyEpoch();
     }
 
     void Widget::noteHoverResync() const {
@@ -273,7 +297,10 @@ namespace Kit {
     }
 
     bool PaintCacheAccess::IsDirty(const Widget& w) { return w.paintDirty_; }
-    void PaintCacheAccess::MarkDirty(const Widget& w) { w.paintDirty_ = true; }
+    void PaintCacheAccess::MarkDirty(const Widget& w) {
+        w.paintDirty_ = true;
+        BumpPaintDirtyEpoch();
+    }
     void PaintCacheAccess::ClearDirty(const Widget& w) { w.paintDirty_ = false; }
     bool PaintCacheAccess::Timed(const Widget& w) { return w.paintTimed_; }
     void PaintCacheAccess::SetTimed(const Widget& w, bool v) { w.paintTimed_ = v; }
@@ -330,13 +357,22 @@ namespace Kit {
         return blocked;
     }
 
+    void Widget::checkTreeMutationThread() const {
+        if (Window* win = window()) win->checkTreeMutationThread();
+    }
+
     void Widget::RemoveWidget(Widget& child) {
+        checkTreeMutationThread();
         auto& v = children_;
         v.erase(std::remove(v.begin(), v.end(), &child), v.end());
         if (child.parent_ == this) child.parent_ = nullptr;
 
         // 子树结构变化：祖先容器的 hint 聚合值改变，推进布局轮使缓存失效
         BumpLayoutEpoch();
+
+        // 子项移除必须显式请求一次重绘并传播布局失效（静止帧早退不会遍历树发现变化）。
+        notifyLayoutInputChanged();
+        RequestWindowRedraw();
     }
 
     bool Widget::DestroyWidget(Widget& child) {
@@ -368,6 +404,7 @@ namespace Kit {
     }
 
     std::unique_ptr<Widget> Widget::releaseChild(Widget& child) {
+        checkTreeMutationThread();
         auto& owned = owned_;
         for (auto it = owned.begin(); it != owned.end(); ++it) {
             if (it->get() != &child) continue;
@@ -383,8 +420,10 @@ namespace Kit {
             std::unique_ptr<Widget> p = std::move(*it);
             owned.erase(it);
 
-            // 子树结构变化：hint 缓存失效
+            // 子树结构变化：hint 缓存失效；并显式请求重绘/传播布局失效
             BumpLayoutEpoch();
+            notifyLayoutInputChanged();
+            RequestWindowRedraw();
             return p;
         }
         return nullptr;
@@ -396,8 +435,10 @@ namespace Kit {
         children_.push_back(&ref);
         owned_.push_back(std::move(p));
 
-        // 子树结构变化：hint 缓存失效
+        // 子树结构变化：hint 缓存失效；并显式请求重绘/传播布局失效
         BumpLayoutEpoch();
+        notifyLayoutInputChanged();
+        RequestWindowRedraw();
         return ref;
     }
 

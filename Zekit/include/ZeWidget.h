@@ -706,6 +706,7 @@ namespace Kit {
         // Sets the widget size in pixels, clamped to the SetMinSize/SetMaxSize range. Passing 0 on an axis returns that axis to auto sizing.
         // The value is user intent and takes priority over natural size; choice widgets override this to disable auto-fit.
         // See AutoSize, SetDefaultSize.
+        /// @note 父容器 AlignItems::Stretch 会覆盖交叉轴尺寸，需要 SetAlignSelf(AlignItems::Start/Center/End) 才生效。
         virtual void SetSize(float width, float height);
 
         // Sets position and size in one call. x/y = coordinates (pixels);
@@ -852,6 +853,7 @@ namespace Kit {
         float flexGrow() const { return flexGrow_; }
 
         // Sets the cross-axis alignment (overrides the parent's alignItems)
+        /// @note 父容器 AlignItems::Stretch 会覆盖交叉轴尺寸，需要 SetAlignSelf(AlignItems::Start/Center/End) 才生效。
         void SetAlignSelf(AlignItems a);
         // Clears the explicit alignSelf so the widget inherits the parent's alignItems.
         // After clearing, hasAlignSelf() returns false and alignSelf() resets to Stretch.
@@ -874,6 +876,9 @@ namespace Kit {
                 "AddWidget cannot instantiate an abstract control (did you forget to implement Paint?)");
             using Plain = std::decay_t<T>;                // Strip references: T is T& when an lvalue is passed
 
+            // 改树入口：若本控件已挂载窗口，校验当前线程是否为创建窗口的 UI 线程（非热路径，仅改树时调用）。
+            checkTreeMutationThread();
+
             // Whether this widget arranges children (decides the two things below: diagnostics + auto-size)
             const bool arranges = arrangesChildren();
 
@@ -890,6 +895,12 @@ namespace Kit {
             // 子树结构变化会改变所有祖先容器的 hint 测量结果：
             // 推进布局轮使 hint 缓存失效（子项数键之外的兜底，覆盖祖代聚合值）
             BumpLayoutEpoch();
+
+            // 子项增删必须显式请求一次重绘并向上传播布局失效：
+            // 静止帧早退路径不遍历控件树，不能依赖 paintTree 发现新控件；
+            // 与 SetVisible / ClearChildren 语义保持一致（未挂载窗口时为空转/仅同步通知）。
+            notifyLayoutInputChanged();
+            RequestWindowRedraw();
 
             // This widget does not arrange children, so this child has no arranger and nothing writes its geometry.
             // Auto-sizing on attach is the only remedy on this path; only when arranges == false, since a layout
@@ -1075,6 +1086,10 @@ namespace Kit {
         // Truly destroys a direct child (with its subtree) and frees it from the owned_ storage.
         // Implemented in ZeWidget.cpp; used by SetWidget's "replace" semantics, NOT RemoveWidget.
         void destroyChild(Widget& child);
+
+        // 控件树只能由创建窗口的 UI 线程访问：若本控件已挂载窗口且当前线程不是 UI 线程，
+        // 打印一次性告警并在 Debug 下触发断言。只在改树入口调用（不进绘制/布局热路径）。
+        void checkTreeMutationThread() const;
 
         Widget* parent_ = nullptr;                        // Parent widget (borrowed, weak reference, non-owning)
         std::vector<Widget*> children_;                   // Children (borrowed, weak references, non-owning)

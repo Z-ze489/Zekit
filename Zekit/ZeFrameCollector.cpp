@@ -13,24 +13,22 @@ namespace Kit {
     constexpr float kSdfPadAA = 1.5f;
 
     void FrameCollector::PushClip(float x, float y, float w, float h) {
-        if (w <= 0.f || h <= 0.f) {
-            clipStack_.push_back({ x, y, 0.f, 0.f });
-        } else {
-            clipStack_.push_back({ x, y, w, h });
-        }
-
-        if (clipStack_.size() == 1) {
-            currentClip_ = clipStack_.back();
+        // 每层栈记录“压栈后的生效矩形”（已与下层求交），PopClip 可直接取新栈顶，O(1)。
+        ClipRect raw = (w <= 0.f || h <= 0.f) ? ClipRect{ x, y, 0.f, 0.f }
+                                             : ClipRect{ x, y, w, h };
+        if (clipStack_.empty()) {
+            currentClip_ = raw;
             hasClip_ = true;
         } else {
-            ClipRect& n = clipStack_.back();
-            float nx = std::max(currentClip_.x, n.x);
-            float ny = std::max(currentClip_.y, n.y);
-            float nR = std::min(currentClip_.x + currentClip_.w, n.x + n.w);
-            float nB = std::min(currentClip_.y + currentClip_.h, n.y + n.h);
+            const ClipRect& prev = clipStack_.back();   // 下层生效矩形
+            float nx = std::max(prev.x, raw.x);
+            float ny = std::max(prev.y, raw.y);
+            float nR = std::min(prev.x + prev.w, raw.x + raw.w);
+            float nB = std::min(prev.y + prev.h, raw.y + raw.h);
             currentClip_ = { nx, ny, std::max(0.f, nR - nx), std::max(0.f, nB - ny) };
             hasClip_ = true;
         }
+        clipStack_.push_back(currentClip_);
     }
 
     void FrameCollector::PopClip() {
@@ -41,16 +39,9 @@ namespace Kit {
             hasClip_ = false;
             currentClip_ = { 0, 0, 0, 0 };
         } else {
-            currentClip_ = clipStack_[0];
+            // 栈顶存的就是该层的生效矩形，无需重新求交。
+            currentClip_ = clipStack_.back();
             hasClip_ = true;
-            for (size_t i = 1; i < clipStack_.size(); ++i) {
-                ClipRect& n = clipStack_[i];
-                float nx = std::max(currentClip_.x, n.x);
-                float ny = std::max(currentClip_.y, n.y);
-                float nR = std::min(currentClip_.x + currentClip_.w, n.x + n.w);
-                float nB = std::min(currentClip_.y + currentClip_.h, n.y + n.h);
-                currentClip_ = { nx, ny, std::max(0.f, nR - nx), std::max(0.f, nB - ny) };
-            }
         }
     }
 

@@ -20,6 +20,7 @@ namespace Kit {
         uint64_t themeEpoch = 0;         /// < theme content token (in-place color change also counts as changed)
         uint64_t glyphDropEpoch = 0;     /// < glyph texture **destroy** token (all handles invalid)
         uint64_t glyphContentEpoch = 0;  /// < glyph content token (includes "a few more landed")
+        uint64_t paintAllEpoch = 0;      /// < 全局“全量重绘”代次（懒失效：代次变化则任何旧 fragment 均不可复用）
     };
 
     /// @brief Cache of the primitives a widget painted itself, plus the key deciding whether it can be reused
@@ -51,6 +52,8 @@ namespace Kit {
             if (hasClipNow && (clipX != cx || clipY != cy || clipW != cw || clipH != ch))
                 return false;
             if (env.theme != e.theme || env.themeEpoch != e.themeEpoch) return false;
+            // 懒全量失效：全量重绘代次变化后，旧 fragment 一律不得复用（等价于全树标脏）
+            if (env.paintAllEpoch != e.paintAllEpoch) return false;
             if (env.glyphDropEpoch != e.glyphDropEpoch) return false;
             // Only fragments that were missing glyphs at record time are affected by newly landed glyphs;
             // complete fragments reference existing texture handles.
@@ -58,6 +61,19 @@ namespace Kit {
             return true;
         }
     };
+    /// @brief 全局“某控件绘制缓存被标脏”版本号（只增不减，O(1) 读取）。
+    /// 供静止帧早退判定使用：早退不遍历控件树，必须靠它发现 MarkDirty 类变化（悬停/按压等）。
+    uint64_t PaintDirtyEpochNow();
+    /// @brief 推进脏标记版本号（任何控件被标脏时调用）。
+    void BumpPaintDirtyEpoch();
+
+    /// @brief 全局“全量重绘”代次（只增不减，O(1) 读取）。
+    /// 供全量失效使用：RequestRedraw/invalidateAllPaint 只推进代次，不再遍历整树 MarkDirty；
+    /// 下一帧 PaintEnv 携带当代次，Reusable() 对比不一致即拒绝复用旧 fragment。
+    uint64_t PaintAllEpochNow();
+    /// @brief 推进全量重绘代次（全量失效入口调用，O(1)）。
+    void BumpPaintAllEpoch();
+
     /// @brief The only channel for the render side to read and write the fragment cache (friend of `Widget`)
     /// Uses an Access struct instead of making members public: the fragment cache is a render implementation detail, the public header should only keep a `unique_ptr` forward pointer, so the delivery surface is not polluted.
     struct PaintCacheAccess {
