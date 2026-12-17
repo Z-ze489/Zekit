@@ -5,6 +5,13 @@
 #include "ZePaintCache.h"
 
 #include <algorithm>
+#include <atomic>
+#include <cstdio>
+#include <cstdlib>
+#include <typeinfo>
+#if defined(__GNUG__)
+#  include <cxxabi.h>
+#endif
 
 namespace Kit {
 
@@ -668,7 +675,39 @@ namespace Kit {
 
             if (align == AlignItems::Stretch) {
                 const float wanted = std::max(crossLen - cStartM - cEndM, 0.0f);
-                if (wanted != crossSize(c)) setCrossSize(c, wanted);
+                if (wanted != crossSize(c)) {
+                    // 交叉轴 Stretch 会覆盖用户显式设置的交叉轴尺寸（pref）：
+                    // 只提示一次，避免每轮布局刷屏；不改变布局结果（仍按 wanted 拉伸）。
+                    const float prefCross = vertical ? c->prefWidth() : c->prefHeight();
+                    if (prefCross > 0.0f) {
+                        static std::atomic<bool> warned{ false };
+                        if (!warned.exchange(true, std::memory_order_relaxed)) {
+                            // GCC/Clang 下 typeid().name() 是 mangled 名（如 N3Kit5LabelE），
+                            // 提示里还原为可读类型名；demangle 失败时回退原始名。
+                            char* demangled = nullptr;
+#if defined(__GNUG__)
+                            int st = 0;
+                            demangled = abi::__cxa_demangle(
+                                typeid(*c).name(), nullptr, nullptr, &st);
+                            if (st != 0) {
+                                std::free(demangled);
+                                demangled = nullptr;
+                            }
+#endif
+                            const char* typeName = demangled ? demangled : typeid(*c).name();
+                            char buf[512];
+                            std::snprintf(buf, sizeof(buf),
+                                "[Zekit] %s 的显式尺寸被父容器交叉轴拉伸覆盖（设 %g 得 %g）："
+                                "需要 SetAlignSelf(AlignItems::Start/Center/End) 才生效（此提示只打印一次）\n",
+                                typeName, static_cast<double>(prefCross),
+                                static_cast<double>(wanted));
+                            std::fputs(buf, stderr);
+                            std::fflush(stderr);
+                            if (demangled) std::free(demangled);
+                        }
+                    }
+                    setCrossSize(c, wanted);
+                }
             }
             const float actualCross = (align == AlignItems::Stretch)
                 ? actualCrossSize(c) : crossSz;

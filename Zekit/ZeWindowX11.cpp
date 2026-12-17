@@ -2913,6 +2913,15 @@ namespace Plat {
 		h = wa.height;
 	}
 
+	bool X11Window::CachedClientSize(int& w, int& h) const {
+		// m_w/m_h 在创建、SetClientSize 与 ConfigureNotify 时同步维护；
+		// 读缓存避免 XGetWindowAttributes 触发 X 服务器往返（交换缓冲后可能等待数百微秒）。
+		if (!m_impl->Alive() || m_impl->m_w <= 0 || m_impl->m_h <= 0) return false;
+		w = m_impl->m_w;
+		h = m_impl->m_h;
+		return true;
+	}
+
 	void X11Window::SetClientSize(int w, int h) {
 		if (!m_impl->Alive()) return;
 		w = std::max(w, 1);

@@ -291,6 +291,8 @@ namespace Kit {
 		// Top-level windows re-center in the current monitor work area after resizing;
 		// minimized/maximized windows only resize.
 		// Child windows (incl. Embedded) only change size, never position;
+		/// @note 平台可能钳制（例如超出系统/协议上限的尺寸会被静默截断）：本接口无返回值，
+		///       可通过 GetClientSize 读回实际值；发生钳制时会在 stderr 打印一次性提示。
 		void SetSize(int w, int h);
 
 		// Moves the window to (x, y), outer-frame top-left, size unchanged.
@@ -988,6 +990,10 @@ namespace Kit {
 		// Takes over the widget handed to AddWidget(T&&): attach to table + setOwner + store.
 		// Implementation in Zekit.cpp; storage lives in Impl, an incomplete type here.
 		void adoptTop(std::unique_ptr<Widget> p);
+
+		// UI 线程契约检查：控件树只能由创建窗口的线程访问；非 UI 线程调用改树入口时
+		// 打印一次性告警并在 Debug 下断言。实现 in Zekit.cpp（Impl 完整定义所在处）。
+		void checkTreeMutationThread() const;
 
 		// Shows the child window once after the first widget is attached; only effective for CHILD windows.
 		// Skipped when the user explicitly Hide()d. Implementation in Zekit.cpp.

@@ -33,6 +33,7 @@ namespace Plat {
 		int  ExitCode() const override;
 
 		void GetClientSize(int& w, int& h) const override;
+		bool CachedClientSize(int& w, int& h) const override;
 		void SetClientSize(int w, int h) override;
 		void SetCenterOnResize(bool on) override;
 		void SetPosition(int x, int y) override;

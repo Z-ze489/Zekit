@@ -19,6 +19,8 @@
 #include "ZeSubWindow.h"
 
 #include <algorithm>
+#include <atomic>
+#include <cassert>
 #include <cmath>
 #include <array>
 #include <chrono>
@@ -61,6 +63,12 @@ namespace {
 
     inline bool PaintCacheOff() {
         static const bool off = EnvFlag("ZEKIT_NO_PAINT_CACHE");
+        return off;
+    }
+
+    /// @brief 静止帧整帧跳过的兜底开关：ZEKIT_NO_FRAME_SKIP=1 时永不跳过。
+    inline bool FrameSkipOff() {
+        static const bool off = EnvFlag("ZEKIT_NO_FRAME_SKIP");
         return off;
     }
 
@@ -165,6 +173,10 @@ namespace Kit {
 
     struct Window::Impl : Plat::IWindowHost {
         std::unique_ptr<Plat::IWindow> m_native;
+
+        // 创建本窗口的 UI 线程：控件树只能由该线程访问/修改。
+        // 在 Impl 构造时（= Window 构造线程）捕获，不新增公开 API。
+        std::thread::id uiThread = std::this_thread::get_id();
 
         void* NativeHandle() const { return m_native ? m_native->NativeHandle() : nullptr; }
 
@@ -456,6 +468,8 @@ namespace Kit {
                         << "\n";
             }
 
+            // 新后端/重建后端的交换链内容是未知的，必须真实绘制一帧，禁止早退/跳过。
+            m_lastDrawOk = false;
             return true;
         }
 
@@ -501,7 +515,6 @@ namespace Kit {
         FrameCollector       m_recorder;
         std::atomic<Widget*> m_paintingWidget{ nullptr };
         uint64_t             m_themeEpoch = 1;
-        std::atomic<bool>    m_allPaintDirty{ false };
         bool                 m_frameAllDirty = false;
 
         // —— L1：上次帧的字体渲染缩放（DPI 变化检测 → hint 缓存失效）——
@@ -514,22 +527,33 @@ namespace Kit {
         int  m_lastPaintH = -1;
         std::chrono::steady_clock::time_point m_lastPaintAt{};
 
+        // —— P2/D1：静止帧整帧跳过状态 ——
+        /// @brief 上一帧 DrawFrame 是否确实产出了画面（false 时绝不允许跳过）。
+        bool m_lastDrawOk = false;
+        /// @brief 上一帧实际提交给后端的顶点数，作为跳过前的额外一致性校验。
+        std::size_t m_lastDrawVertCount = 0;
+        /// @brief 平台层要求强制重绘（Expose/遮挡恢复等）时置位，帧首消费。
+        bool m_forceDraw = false;
+        /// @brief 上一帧是否有控件处于动画中（paintTree 统计得到，帧尾更新；早退分支不修改）。
+        bool m_lastFrameAnimated = false;
+        /// @brief 最近一次真正绘制帧所依据的缓存依赖状态：字形内容/丢弃 epoch、主题 epoch、渲染缩放。
+        /// 早退前逐项核对，任何一项变化（异步字形落地、后端重建字形纹理、主题/DPI 切换）都拒绝早退。
+        uint64_t m_lastPaintGlyphContentEpoch = 0;
+        uint64_t m_lastPaintGlyphDropEpoch = 0;
+        uint64_t m_lastPaintThemeEpoch = 0;
+        uint64_t m_lastPaintDirtyEpoch = 0;
+        /// @brief 最近一次成功绘制帧所使用的全量重绘代次（帧末按 env.paintAllEpoch 快照）。
+        uint64_t m_lastPaintAllEpoch = PaintAllEpochNow();
+        float    m_lastPaintRenderScale = -1.0f;
+
+        /// @brief 本窗口是否还有待帧前统一触发的布局回调（供早退判定；只读，内部使用）。
+        bool hasPendingLayoutCallbacks() const { return !m_pendingLayoutCallbacks.empty(); }
+
         std::chrono::steady_clock::time_point m_lastSizeChangeAt{};
 
         bool m_geometrySync = false;
 
         int m_framePhase = 0;
-
-        void markAllPaintDirty() {
-            std::vector<Widget*> stack(m_widgets.begin(), m_widgets.end());
-            while (!stack.empty()) {
-                Widget* w = stack.back();
-                stack.pop_back();
-                if (!w) continue;
-                PaintCacheAccess::MarkDirty(*w);
-                for (Widget* c : w->children()) if (c) stack.push_back(c);
-            }
-        }
 
         void verifyFragments() {
             static const bool enabled = [] {
@@ -976,6 +1000,8 @@ namespace Kit {
                     m_lastSaL = l; m_lastSaT = t; m_lastSaR = r; m_lastSaB = b;
                     if (m_safeAreaFn) m_safeAreaFn(l, t, r, b);
                 }
+                // 尺寸变化可能早于（或未送达）显式脏标记，必须穿透早退判定。
+                m_forceDraw = true;
                 RenderFrame();
                 return true;
             }
@@ -999,6 +1025,8 @@ namespace Kit {
             }
 
             case Plat::EventKind::Redraw:
+                // Expose/遮挡恢复不经过 dirty 标记，必须穿透静止帧跳过快速路径强制重绘。
+                m_forceDraw = true;
                 RenderFrame();
                 return true;
 
@@ -1259,13 +1287,17 @@ namespace Kit {
 
         void OnRequestRedraw(Plat::IWindowHost::RedrawReason reason =
                              Plat::IWindowHost::RedrawReason::System) override {
+            // 平台侧系统重绘（如 Win32 WM_PAINT / WM_SIZE）不经过 EventKind::Redraw，
+            // 同样必须穿透静止帧跳过强制重绘；Scheduled（定时唤醒）仍由 m_wakePending 把关。
+            const bool scheduled = (reason == Plat::IWindowHost::RedrawReason::Scheduled);
+
             if (m_isChild) {
+                if (!scheduled) m_forceDraw = true;
                 m_redrawPending.store(false, std::memory_order_relaxed);
                 RenderFrame();
                 return;
             }
 
-            const bool scheduled = (reason == Plat::IWindowHost::RedrawReason::Scheduled);
             if (m_native && !scheduled) {
                 int w = 0, h = 0;
                 m_native->GetClientSize(w, h);
@@ -1280,6 +1312,7 @@ namespace Kit {
                     && !m_redrawPending.load(std::memory_order_acquire))
                     return;
             }
+            if (!scheduled) m_forceDraw = true;
             m_redrawPending.store(false, std::memory_order_relaxed);
             RenderFrame();
         }
@@ -1402,6 +1435,7 @@ namespace Kit {
                 m_renderBackend.reset();
             }
             m_fontRenderer.Shutdown();
+            m_lastDrawOk = false;
         }
 
         void syncBackdropColor() {
@@ -1520,12 +1554,29 @@ namespace Kit {
             std::size_t paintedNodes = 0;
 
             int W = 0, H = 0;
-            m_native->GetClientSize(W, H);
-            if (W <= 0 || H <= 0) return;
+            // 早退判定优先用平台缓存的客户区尺寸（X11 上避免 XGetWindowAttributes 的系统往返）；
+            // 若平台不支持缓存，或进入完整绘制路径，则刷新为平台真实尺寸。
+            const bool sizeFromCache = m_native->CachedClientSize(W, H) && W > 0 && H > 0;
+            if (!sizeFromCache) {
+                m_native->GetClientSize(W, H);
+                if (W <= 0 || H <= 0) return;
+            }
 
             const FrameGuard frameGuard(m_inFrame);
             const FrameDepthGuard frameDepthGuard;
+            // 帧首消费强制重绘标记：本帧保证走真实绘制路径。
+            const bool forceDrawThisFrame = m_forceDraw;
+            m_forceDraw = false;
+            // 进入本帧之前是否已有挂起的请求（应用/控件在上一帧结束后登记的）。
+            // 这些请求正是本帧需要响应的内容：早退分支不遍历控件树，不能把它们清掉后
+            // 当作“无事发生”而跳过。本帧内新产生的请求仍由下方清零后的检查捕获。
+            const bool hadPendingRequest =
+                m_frameRequests.load(std::memory_order_relaxed) != 0
+                || m_redrawPending.load(std::memory_order_acquire);
             m_frameRequests.store(0, std::memory_order_relaxed);
+            // 本帧即是在处理此前挂起的重绘请求（RenderNow 直接调用时泵循环不会替我们清理），
+            // 帧内新产生的请求会重新置位，届时跳过判定会拒绝跳过。
+            m_redrawPending.store(false, std::memory_order_relaxed);
             m_frameRequestLogs = 0;
 
             // L1：新布局轮开始——推进全局版本号，使上一轮的 hint 测量缓存统一失效。
@@ -1541,9 +1592,10 @@ namespace Kit {
                 inputAgeAtStart = std::chrono::duration<double, std::milli>(
                     std::chrono::steady_clock::now() - m_lastInputAt).count();
 
-            m_frameAllDirty = m_allPaintDirty.exchange(false, std::memory_order_acq_rel);
-            if (m_frameAllDirty)
-                markAllPaintDirty();
+            // 懒全量失效：不再遍历整树 markAllPaintDirty()。全量代次与上次成功帧快照不一致
+            // 即表示本帧需要全量刷新（m_frameAllDirty 仅用于跳过判定）；
+            // 旧 fragment 的失效由 env.paintAllEpoch 对比在 Reusable() 中按控件惰性判定。
+            m_frameAllDirty = (PaintAllEpochNow() != m_lastPaintAllEpoch);
 
             if (!m_glyphWakeInstalled) {
                 m_fontRenderer.SetWakeCallback([this]() {
@@ -1555,6 +1607,66 @@ namespace Kit {
                 m_glyphWakeInstalled = true;
             }
             m_fontRenderer.PumpReadyGlyphs(kGlyphUploadsPerFrame);
+
+            // —— P2/D1-b：静止帧早退判定（paintTree 之前）——
+            // 全部条件满足时完全不遍历控件树（不做 AutoSize / EnsureLayout / AppendFragment），
+            // 也不调用 DrawFrame，直接沿用上一帧画面返回。任何一条不确定都走完整路径（正确性优先）。
+            const Impl* ownerImpl = m_ownerWindow ? m_ownerWindow->m_impl.get() : nullptr;
+            const bool canEarlySkip =
+                !FrameSkipOff()                                   // 1. ZEKIT_NO_FRAME_SKIP=1 兜底
+                && !forceDrawThisFrame                            // 2. 帧首 Expose/强制重绘
+                && !m_forceDraw                                   // 2. 帧内新到达的强制重绘
+                && !m_frameAllDirty                               // 3. 非全量脏帧
+                && m_frameRequests.load(std::memory_order_relaxed) == 0  // 4. 没有任何本帧请求
+                && !m_redrawPending.load(std::memory_order_acquire)      // 5. 没有待处理重绘请求
+                && !hadPendingRequest                             // 4/5. 帧前也无挂起请求（本帧需响应它）
+                && m_lastDrawOk                                   // 6. 上一帧 DrawFrame 成功
+                && W == m_lastPaintW && H == m_lastPaintH         // 6. 尺寸与上次实际绘制一致
+                && !m_lastFrameAnimated                           // 7. 上一帧无控件在动画中
+                && (!ownerImpl || !ownerImpl->hasPendingLayoutCallbacks()) // 8. 无待触发布局回调
+                && !m_wakePending                                 // 9. 无挂起定时唤醒
+                // 额外保守项（任何缓存依赖变化都不早退）：
+                && m_fontRenderer.ContentEpoch() == m_lastPaintGlyphContentEpoch
+                && m_fontRenderer.DropEpoch() == m_lastPaintGlyphDropEpoch
+                && m_themeEpoch == m_lastPaintThemeEpoch
+                && PaintDirtyEpochNow() == m_lastPaintDirtyEpoch  // 无控件缓存被标脏（悬停/按压等 MarkDirty）
+                && PaintAllEpochNow() == m_lastPaintAllEpoch      // 无全量重绘请求（主题/RequestRedraw 等）
+                && m_native->RenderScale() == m_lastPaintRenderScale
+                && !m_hoverStale;
+
+            if (canEarlySkip) {
+                // 与后置跳过分支保持一致：维护状态与收尾，不遍历树、不调用 DrawFrame。
+                // 注意：不动 m_lastFrameAnimated（它描述的是上一完整帧的动画状态）。
+                verifyFragments();
+                const auto nowT = std::chrono::steady_clock::now();
+                m_lastPaintW = W;
+                m_lastPaintH = H;
+                m_lastPaintAt = nowT;
+                double frameGapMs = -1.0;
+                if (m_lastFrameAt.time_since_epoch().count() != 0)
+                    frameGapMs = std::chrono::duration<double, std::milli>(nowT - m_lastFrameAt).count();
+                m_lastFrameAt = nowT;
+                if (traceFrame) {
+                    std::cerr << "[Zekit/frame] SKIP(early) 总 " << msSince(tFrame0) << "ms"
+                        << " | 尺寸 " << W << "x" << H
+                        << " | auto " << 0.0 << " | fill " << 0.0
+                        << " | paint " << 0.0 << " | draw " << 0.0
+                        << " | 间隔 " << frameGapMs << " | 输入年龄 " << inputAgeAtStart
+                        << " | 交换间隔 " << m_lastSwapSent
+                        << " | 请求 " << m_frameRequests.load()
+                        << " | 节点 " << 0 << " 剔除 " << 0 << " 复用 " << 0 << " 录制 " << 0
+                        << " | 顶点 " << 0 << " 批次 " << 0
+                        << " | " << W << "x" << H
+                        << " | 跳过 1\n";
+                }
+                return;
+            }
+
+            // 进入完整绘制路径：缓存尺寸仅用于早退判定，这里刷新为平台真实尺寸。
+            if (sizeFromCache) {
+                m_native->GetClientSize(W, H);
+                if (W <= 0 || H <= 0) return;
+            }
 
             m_geometrySync = true;
             m_framePhase = 1;
@@ -1619,6 +1731,10 @@ namespace Kit {
             m_geometrySync = false;
             m_framePhase = 2;
 
+            // 进入绘制阶段前快照脏标记版本：本帧布局期间产生的标脏已被本帧 paintTree 消费；
+            // 若 paintTree 期间又有控件被标脏（快照之后版本变化），下一帧会保守拒绝早退。
+            m_lastPaintDirtyEpoch = PaintDirtyEpochNow();
+
             // The render surface must follow the WINDOW size, not just the
             // viewport. On X11/GLX the drawable is the window, so nothing is
             // needed; on Wayland the EGL surface wraps a wl_egl_window that only
@@ -1656,10 +1772,15 @@ namespace Kit {
             env.themeEpoch = m_themeEpoch;
             env.glyphDropEpoch = m_fontRenderer.DropEpoch();
             env.glyphContentEpoch = m_fontRenderer.ContentEpoch();
+            env.paintAllEpoch = PaintAllEpochNow();
 
             auto culledNodes = std::size_t{ 0 };
             auto reusedNodes = std::size_t{ 0 };
             auto recordedNodes = std::size_t{ 0 };
+            auto animatingNodes = std::size_t{ 0 };
+            // 本帧是否有控件被直接绘制或重录。全量失效帧中 Reusable() 因代次不匹配而拒绝复用，
+            // 所有非裁剪控件都会走 RECORD/DIRECT 分支置位 touched，无需依赖 m_frameAllDirty。
+            bool touched = false;
             auto syncNativeDeep = [](auto&& self, Widget* w) -> void {
                 if (!w) return;
                 if (w->hasNativeSurface()) w->syncNativeSurface();
@@ -1680,6 +1801,9 @@ namespace Kit {
                     return;
                 }
                 ++paintedNodes;
+
+                const bool animating = w->wantsAnimationFrame();
+                if (animating) ++animatingNodes;
 
                 if (!w->children().empty()) {
                     if (auto* lb = dynamic_cast<LayoutBase*>(w))
@@ -1720,7 +1844,6 @@ namespace Kit {
                         << " " << wx << "," << wy << " " << ww << "x" << wh << "\n";
                 }
                 else {
-                    const bool animating = w->wantsAnimationFrame();
                     const bool cacheable = !animating && !onTop && PaintCacheOff() == false;
                     PaintFragment* pf = cacheable ? PaintCacheAccess::Get(*w) : nullptr;
 
@@ -1734,7 +1857,8 @@ namespace Kit {
                             << " " << wx << "," << wy << " " << ww << "x" << wh
                             << " 顶点 " << pf->frag.verts.size() << "\n";
                     }
-                    else if (!cacheable || m_frameAllDirty) {
+                    else if (!cacheable) {
+                        touched = true;   // DIRECT：控件被直接绘制
                         if (pf) pf->Invalidate();
                         w->Paint(fc);
                         if (TracePaint() && paintedNodes < 400)
@@ -1745,6 +1869,7 @@ namespace Kit {
                             << (cacheable ? "" : " noCache") << "\n";
                     }
                     else {
+                        touched = true;   // RECORD：控件被重新录制
                         PaintFragment& out = PaintCacheAccess::Ensure(*w);
                         m_recorder.BeginCapture(out.frag);
                         if (hasClip && clw > 0.0f && clh > 0.0f)
@@ -1797,6 +1922,9 @@ namespace Kit {
             for (Widget* w : overlayRootsCopy)
                 paintTree(paintTree, w, true);
 
+            // 记录本帧是否有控件在动画中，供下一帧早退判定（早退分支不修改该标志）。
+            m_lastFrameAnimated = (animatingNodes > 0);
+
             if (!m_firstFramePatched && m_ownerWindow) {
                 m_firstFramePatched = true;
                 Window* w = m_ownerWindow;
@@ -1826,6 +1954,52 @@ namespace Kit {
                 }
             }
 
+            // —— P2/D1：静止帧整帧跳过判定 ——
+            // 仅当画面与上一帧完全一致时才跳过 DrawFrame（不交换缓冲、不上传、不清屏）。
+            const bool canSkipFrame =
+                !FrameSkipOff()                              // 兜底开关：ZEKIT_NO_FRAME_SKIP=1 时永不跳过
+                && !forceDrawThisFrame                       // Expose/遮挡恢复必须强制重绘
+                && !m_forceDraw                              // 帧内新到达的强制重绘请求同样不跳过
+                && !touched                                  // 没有控件被 DIRECT/RECORD，且非 m_frameAllDirty
+                && animatingNodes == 0                       // 没有控件处于动画中
+                && m_lastDrawOk                              // 上一帧确实成功产出画面
+                && W == m_lastPaintW && H == m_lastPaintH    // 尺寸与上一帧实际绘制一致
+                && fc.Vertices().size() == m_lastDrawVertCount // 顶点流规模与上一帧一致（防隐藏/移除漏检）
+                && m_frameRequests.load(std::memory_order_relaxed) == 0 // 帧内无新的重绘请求
+                && !m_redrawPending.load(std::memory_order_acquire);    // 无待处理的重绘请求
+
+            if (canSkipFrame) {
+                // 与正常帧一致地维护状态与收尾（画面保持上一帧内容）。
+                // 注意：不再无条件往 stderr 打印 SKIP，避免静止应用每帧刷屏；只在 traceFrame 时输出。
+                verifyFragments();
+                const auto nowT = std::chrono::steady_clock::now();
+                m_lastPaintW = W;
+                m_lastPaintH = H;
+                m_lastPaintAt = nowT;
+                double frameGapMs = -1.0;
+                if (m_lastFrameAt.time_since_epoch().count() != 0)
+                    frameGapMs = std::chrono::duration<double, std::milli>(nowT - m_lastFrameAt).count();
+                m_lastFrameAt = nowT;
+                if (traceFrame) {
+                    std::cerr << "[Zekit/frame] SKIP(late) 总 " << msSince(tFrame0) << "ms"
+                        << " | 尺寸 " << W << "x" << H
+                        << " | auto " << msAuto << " | fill " << msFill
+                        << " | paint " << msPaint << " | draw " << 0.0
+                        << " | 间隔 " << frameGapMs << " | 输入年龄 " << inputAgeAtStart
+                        << " | 交换间隔 " << m_lastSwapSent
+                        << " | 请求 " << m_frameRequests.load()
+                        << " | 节点 " << paintedNodes
+                        << " 剔除 " << culledNodes
+                        << " 复用 " << reusedNodes
+                        << " 录制 " << recordedNodes
+                        << " 顶点 " << fc.Vertices().size()
+                        << " 批次 " << fc.Batches().size()
+                        << " | " << W << "x" << H
+                        << " | 跳过 1\n";
+                }
+                return;
+            }
+
             const Color4f& canvas = m_theme.bg;
             if (Plat::TraceTheme()) {
                 static unsigned lastRgb = 0xFFFFFFFFu;
@@ -1844,7 +2018,17 @@ namespace Kit {
             }
             m_lastSwapSent = SwapIntervalForThisFrame();
             m_renderBackend->SetSwapInterval(m_lastSwapSent);
-            m_renderBackend->DrawFrame(fc, W, H, canvas.r, canvas.g, canvas.b);
+            m_lastDrawOk = m_renderBackend->DrawFrame(fc, W, H, canvas.r, canvas.g, canvas.b);
+            if (m_lastDrawOk) {
+                m_lastDrawVertCount = fc.Vertices().size();
+                // 记录本帧绘制所依据的缓存依赖状态（取绘制前的 env / fontScale，绘制中若发生
+                // 字形同步落地等变化，下一帧核对会保守拒绝早退，多走一帧完整路径）。
+                m_lastPaintGlyphContentEpoch = env.glyphContentEpoch;
+                m_lastPaintGlyphDropEpoch = env.glyphDropEpoch;
+                m_lastPaintThemeEpoch = env.themeEpoch;
+                m_lastPaintAllEpoch = env.paintAllEpoch;
+                m_lastPaintRenderScale = fontScale;
+            }
 
             if (m_renderBackend->ResizeDeferred() && m_native && !m_native->IsClosed())
                 m_native->RequestWakeup(120);
@@ -1878,7 +2062,8 @@ namespace Kit {
                     << " 录制 " << recordedNodes
                     << " 顶点 " << fc.Vertices().size()
                     << " 批次 " << fc.Batches().size()
-                    << " | " << W << "x" << H << "\n";
+                    << " | " << W << "x" << H
+                    << " | 跳过 0\n";
             }
         }
 
@@ -2050,6 +2235,9 @@ namespace Kit {
                 if (traceLife)
                     std::cerr << "[Zekit/trace] 定时唤醒到点 → 补一帧（第 "
                     << m_pumpRound << " 轮）\n";
+                // 定时唤醒到点（光标闪烁/动画补帧）必须真实绘制：m_wakePending 已在此清除，
+                // 若不置强制标记，早退判定会把这次唤醒当成“静止”而跳过。
+                m_forceDraw = true;
                 RenderFrame();
             }
             else if (traceLife) {
@@ -2061,7 +2249,10 @@ namespace Kit {
                 if (!kid || kid->NativeClosed()) continue;
                 const bool wakeDue = kid->m_wakePending &&
                     std::chrono::steady_clock::now() >= kid->m_wakeAt;
-                if (wakeDue) kid->m_wakePending = false;
+                if (wakeDue) {
+                    kid->m_wakePending = false;
+                    kid->m_forceDraw = true;   // 唤醒到点的子窗口同样必须真实绘制
+                }
                 if (wakeDue || kid->m_redrawPending.exchange(false,
                         std::memory_order_acq_rel))
                     kid->RenderFrame();
@@ -2563,7 +2754,21 @@ namespace Kit {
         }
     }
 
+    void Window::checkTreeMutationThread() const {
+        if (!m_impl) return;
+        if (std::this_thread::get_id() == m_impl->uiThread) return;
+
+        static std::atomic<bool> warned{ false };
+        if (!warned.exchange(true, std::memory_order_relaxed)) {
+            std::fputs("[Zekit] 检测到非 UI 线程修改控件树（控件树只能由创建窗口的线程访问）；"
+                       "Release 下这是 heap-use-after-free 的常见来源\n", stderr);
+            std::fflush(stderr);
+        }
+        assert(false && "Zekit: 检测到非 UI 线程修改控件树（控件树只能由创建窗口的线程访问）");
+    }
+
     void Window::adoptTop(std::unique_ptr<Widget> p) {
+        checkTreeMutationThread();
         Widget& ref = *p;
 
         if (m_impl->m_emulated) {
@@ -2575,6 +2780,7 @@ namespace Kit {
             applyThemeToPristine(ref);
             ref.AutoSize();
             primeChildDisplay();
+            requestFrameOnly(&ref);
             return;
         }
 
@@ -2595,6 +2801,8 @@ namespace Kit {
         ref.AutoSize();
 
         primeChildDisplay();
+        // 顶层控件新增必须请求一帧，避免静止帧早退漏掉控件树结构变化。
+        requestFrameOnly(&ref);
     }
 
     void Window::primeChildDisplay() {
@@ -2606,6 +2814,7 @@ namespace Kit {
     }
 
     void Window::RemoveWidget(Widget& widget) {
+        checkTreeMutationThread();
         if (m_impl->m_emulated) {
             m_impl->m_emulated->RemoveWidget(widget);
             return;
@@ -2618,6 +2827,8 @@ namespace Kit {
         auto& v = m_impl->m_widgets;
         v.erase(std::remove(v.begin(), v.end(), &widget), v.end());
         if (widget.owner_ == this) widget.setOwner(nullptr);
+        // 顶层控件移除必须请求一帧，避免静止帧早退漏掉控件树结构变化。
+        requestFrameOnly(&widget);
     }
 
     void Window::DetachWidget(const Widget& widget) {
@@ -3209,6 +3420,8 @@ namespace Kit {
         if (!preHeat) backendReady = m_impl->ensureBackend();
 
         const auto tFrame = std::chrono::steady_clock::now();
+        // Show/重新 Show 后窗口内容需要重新呈现，不允许被静止帧早退跳过。
+        m_impl->m_forceDraw = true;
         if (backendReady) m_impl->RenderFrame();
         if (trace)
             std::cerr << "[Zekit/trace] ⑥ 首帧 " << msSince(tFrame) << "ms"
@@ -3270,6 +3483,24 @@ namespace Kit {
             return;
         }
         m_impl->m_native->SetClientSize(w, h);
+        // 平台可能静默钳制尺寸（无返回值）：读回实际客户区并与请求值比较，不一致时一次性告警。
+        {
+            int actualW = 0, actualH = 0;
+            GetClientSize(actualW, actualH);
+            if (actualW != w || actualH != h) {
+                static std::atomic<bool> warned{ false };
+                if (!warned.exchange(true, std::memory_order_relaxed)) {
+                    char buf[256];
+                    std::snprintf(buf, sizeof(buf),
+                        "[Zekit] 请求的客户区 %dx%d 被平台钳制为 %dx%d（超上限部分被丢弃，未返回错误）\n",
+                        w, h, actualW, actualH);
+                    std::fputs(buf, stderr);
+                    std::fflush(stderr);
+                }
+            }
+        }
+        // 程序化改尺寸必须穿透静止帧早退，保证立刻按新尺寸重排重绘。
+        m_impl->m_forceDraw = true;
         // Ask for a frame right away. X11 and Win32 echo the new size through
         // ConfigureNotify / WM_SIZE and drive the next frame by themselves;
         // Wayland has no such echo -- the new size only reaches the compositor
@@ -3441,7 +3672,7 @@ namespace Kit {
         if (Widget* pw = m_impl->m_paintingWidget.load(std::memory_order_relaxed))
             PaintCacheAccess::MarkDirty(*pw);
         else
-            m_impl->m_allPaintDirty.store(true, std::memory_order_release);
+            BumpPaintAllEpoch();   // O(1) 懒全量失效，不再遍历整树标脏
         requestFrameOnly();
     }
 
@@ -3475,7 +3706,7 @@ namespace Kit {
 
     void Window::invalidateAllPaint() {
         if (IsClosed()) return;
-        m_impl->markAllPaintDirty();
+        BumpPaintAllEpoch();   // O(1) 懒全量失效，不再遍历整树标脏
     }
 
     void Window::RequestFrameWake(int afterMs) {

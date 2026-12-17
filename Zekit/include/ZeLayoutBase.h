@@ -52,6 +52,7 @@ namespace Kit {
         JustifyContent justify() const { return style_.justifyContent; }
 
         /// @brief Cross-axis alignment
+        /// @note AlignItems::Stretch 会覆盖子控件的交叉轴尺寸；子控件显式设过尺寸时需对其 SetAlignSelf(AlignItems::Start/Center/End) 才生效。
         void SetAlign(AlignItems a);
         AlignItems align() const { return style_.alignItems; }
 
