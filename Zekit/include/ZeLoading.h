@@ -58,7 +58,10 @@ namespace Kit {
         // Appearance (value interface)
 
         /// @brief Indicator side length (pixels); <= 0 = follow theme
+        /// @note Size-only overload; Widget::SetSize(float, float) stays visible via the using declaration below.
         void SetSize(float px);
+        // Keep the inherited Widget::SetSize(width, height) visible alongside the indicator-size overload.
+        using Widget::SetSize;
         float size() const { return size_; }
 
         /// @brief Line width (ring) / dot diameter / bar width: one field shared by three variants

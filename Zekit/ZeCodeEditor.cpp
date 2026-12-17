@@ -186,6 +186,25 @@ namespace Kit {
         RequestWindowRedraw();
     }
 
+    void CodeEditor::SetShowLineNumbers(bool on) {
+        if (showLineNumbers_ == on) return;
+        showLineNumbers_ = on;
+        markLayoutDirty();
+        notifyLayoutInputChanged();
+        RequestWindowRedraw();
+    }
+
+    float CodeEditor::leadingContentInset() const {
+        if (!showLineNumbers_) return 0.0f;
+        int lines = 1;
+        for (char c : text_) if (c == '\n') ++lines;
+        int digits = 1;
+        for (int n = lines; n >= 10; n /= 10) ++digits;
+        if (digits < 2) digits = 2;
+        const float digitW = std::max(6.0f, static_cast<float>(textStyle_.font.pixelSize) * 0.62f);
+        return std::ceil(static_cast<float>(digits) * digitW) + 14.0f;
+    }
+
     void CodeEditor::ApplyTheme(const Theme& t) {
         TextEditBase::ApplyTheme(t);
         textStyle_.hAlign = TextHAlign::Left;
@@ -315,6 +334,7 @@ namespace Kit {
         if (prefWidth() > 0.0f) return prefWidth();
         constexpr float kDefaultW = 480.0f;
         return kDefaultW
+             + leadingContentInset()
              + box_.padding.left + box_.padding.right
              + box_.border.width[1] + box_.border.width[3];
     }
@@ -349,7 +369,7 @@ namespace Kit {
             return memoH_;
 
         const float innerW = std::max(0.0f,
-            availWidth - box_.padding.left - box_.padding.right
+            availWidth - box_.padding.left - box_.padding.right - leadingContentInset()
                       - box_.border.width[Border::Left] - box_.border.width[Border::Right]);
 
         EditLayout tmp;
@@ -393,6 +413,53 @@ namespace Kit {
             paintTextAt(fc, seg, x, ly, segTm, tcs);
             x += segTm.width;
         }
+    }
+
+    void CodeEditor::paintContent(FrameCollector& fc) const {
+        TextEditBase::paintContent(fc);
+        if (!showLineNumbers_) return;
+
+        const float inset = leadingContentInset();
+        if (inset <= 0.0f) return;
+
+        float cx = 0.0f, cy = 0.0f, cw = 0.0f, ch = 0.0f;
+        contentRect(cx, cy, cw, ch);
+        const float bl = box_.border.width[Border::Left];
+        const float bt = box_.border.width[Border::Top];
+        const float bb = box_.border.width[Border::Bottom];
+
+        const float gutterX = x() + bl;
+        const float gutterY = y() + bt;
+        const float gutterH = std::max(0.0f, height() - bt - bb);
+        const float gutterRight = cx + inset;          // code text starts here
+        const float gutterW = std::max(0.0f, gutterRight - gutterX);
+        if (gutterW <= 0.0f || gutterH <= 0.0f) return;
+
+        const Theme& th = fc.GetTheme();
+        fc.AddRect(gutterX, gutterY, gutterW, gutterH, th.code.gutterBackground);
+
+        const EditLayout& L = layout();
+        if (!L.valid || L.lines.empty()) return;
+
+        const Color4f numColor = th.code.lineNumber;
+        const FontDesc& font = textStyle_.font;
+        const float numRight = gutterRight - 6.0f;
+        const float baseY = L.areaY - scrollY();
+
+        fc.PushClip(gutterX, gutterY, gutterW, gutterH);
+        int lineNo = 1;
+        for (std::size_t i = 0; i < L.lines.size(); ++i) {
+            const EditLine& ln = L.lines[i];
+            const bool newLogical = (i == 0) || L.lines[i - 1].hard;
+            if (i > 0 && L.lines[i - 1].hard) ++lineNo;
+            if (!newLogical) continue;
+            const float ly = baseY + ln.top;
+            if (ly + L.lineHeight < L.areaY || ly > L.areaY + L.areaH) continue;
+            const std::string num = std::to_string(lineNo);
+            const TextMetrics tm = fc.MeasureText(num, font);
+            fc.AddText(num, font, numRight - tm.width, ly + tm.ascent, numColor);
+        }
+        fc.PopClip();
     }
 
 }

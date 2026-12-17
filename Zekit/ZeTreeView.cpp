@@ -472,6 +472,79 @@ namespace Kit {
         ScrollView::Paint(fc);
     }
 
+    void TreeView::SetRowHeight(float h) {
+        if (h <= 0.0f) return;
+        rowHeight_ = h;
+        for (Widget* r : rows_) AsRow(r)->SetRowHeight(rowHeight_);
+        Invalidate();
+        requestRedraw();
+        RequestWindowRedraw();
+    }
+
+    void TreeView::SetIndentWidth(float w) {
+        indentW_ = (w > 0.0f) ? w : 0.0f;
+        for (Widget* r : rows_) AsRow(r)->SetLayout(indentW_, indicatorW_);
+        Invalidate();
+        requestRedraw();
+        RequestWindowRedraw();
+    }
+
+    void TreeView::SetIndicatorWidth(float w) {
+        indicatorW_ = (w > 0.0f) ? w : 0.0f;
+        for (Widget* r : rows_) AsRow(r)->SetLayout(indentW_, indicatorW_);
+        Invalidate();
+        requestRedraw();
+        RequestWindowRedraw();
+    }
+
+    void TreeView::SetRowHoverColor(const Color4f& c) {
+        rowHoverColor_ = c;
+        for (Widget* r : rows_) AsRow(r)->SetRowColors(rowHoverColor_, rowSelectedColor_);
+        markStyled();
+        requestRedraw();
+        RequestWindowRedraw();
+    }
+
+    void TreeView::SetRowSelectedColor(const Color4f& c) {
+        rowSelectedColor_ = c;
+        for (Widget* r : rows_) AsRow(r)->SetRowColors(rowHoverColor_, rowSelectedColor_);
+        markStyled();
+        requestRedraw();
+        RequestWindowRedraw();
+    }
+
+    void TreeView::SetIndicatorColor(const Color4f& c) {
+        indicatorColor_ = c;
+        for (Widget* r : rows_) AsRow(r)->SetIndicatorColor(indicatorColor_);
+        markStyled();
+        requestRedraw();
+        RequestWindowRedraw();
+    }
+
+    void TreeView::SetBackground(const Color4f& c) {
+        background_ = c;
+        markStyled();
+        requestRedraw();
+        RequestWindowRedraw();
+    }
+
+    void TreeView::SetBorder(float width, const Color4f& c) {
+        borderWidth_ = (width > 0.0f) ? width : 0.0f;
+        borderColor_ = c;
+        SetPadding(borderWidth_, borderWidth_);
+        markStyled();
+        Invalidate();
+        requestRedraw();
+        RequestWindowRedraw();
+    }
+
+    void TreeView::SetRadius(float r) {
+        radius_ = (r > 0.0f) ? r : 0.0f;
+        markStyled();
+        requestRedraw();
+        RequestWindowRedraw();
+    }
+
     void TreeView::ApplyTheme(const Theme& t) {
         rowHeight_ = (t.tree.rowHeight > 0.0f) ? t.tree.rowHeight : 28.0f;
         indentW_ = (t.tree.indentWidth > 0.0f) ? t.tree.indentWidth : 18.0f;

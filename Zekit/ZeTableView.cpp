@@ -2,6 +2,7 @@
 #include "pch.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <string>
 #include <utility>
@@ -106,6 +107,14 @@ namespace Kit {
                 markStyled();
                 RequestWindowRedraw();
             }
+            void SetRowStripe(bool on, const Color4f& c) {
+                if (stripe_ == on && stripeColor_.r == c.r && stripeColor_.g == c.g
+                    && stripeColor_.b == c.b && stripeColor_.a == c.a) return;
+                stripe_ = on;
+                stripeColor_ = c;
+                markStyled();
+                RequestWindowRedraw();
+            }
             void SetGridColor(const Color4f& c) {
                 gridColor_ = c;
                 markStyled();
@@ -146,7 +155,8 @@ namespace Kit {
                 }
 
                 const Color4f bg = selected_ ? selColor_
-                                 : (isHovered() ? hoverColor_ : Color4f{ 0, 0, 0, 0 });
+                                 : (isHovered() ? hoverColor_
+                                 : (stripe_ ? stripeColor_ : Color4f{ 0, 0, 0, 0 }));
                 if (bg.a > 0.0f)
                     drawutil::PaintRoundedRect(fc, x(), y(), w, h, 0.0f, bg);
 
@@ -217,6 +227,8 @@ namespace Kit {
             float   padX_ = 8.0f;
             Color4f hoverColor_{ 0, 0, 0, 0 };
             Color4f selColor_{ 0, 0, 0, 0 };
+            Color4f stripeColor_{ 0, 0, 0, 0 };
+            bool    stripe_ = false;
             Color4f gridColor_{ 0, 0, 0, 0 };
             Color4f textColor_{ 0, 0, 0, 1 };
             FontDesc font_;
@@ -291,16 +303,19 @@ namespace Kit {
 
         const Color4f cellColor = cellTextStyle_.colors.get(WidgetState::Normal).text;
 
+        int rowIndex = 0;
         for (const std::vector<std::string>& data : cells_) {
             TableRow row(data);
             row.SetRowHeight(rowHeight_);
             row.SetCellWrap(wrap_);
             row.SetColumnLayout(colX_);
             row.SetRowColors(rowHoverColor_, rowSelectedColor_);
+            row.SetRowStripe((rowIndex & 1) != 0, rowStripeColor_);
             row.SetGridColor(gridColor_);
             row.SetCellStyle(cellTextStyle_.font, cellColor, cellPadX_);
             Widget& placed = body_->AddChild(std::move(row));
             rows_.push_back(&placed);
+            ++rowIndex;
         }
 
         if (selected_ >= static_cast<int>(cells_.size())) selected_ = -1;
@@ -468,11 +483,27 @@ namespace Kit {
         RequestWindowRedraw();
     }
 
+    void TableView::SetRowStripeColor(const Color4f& c) {
+        rowStripeColor_ = c;
+        for (std::size_t i = 0; i < rows_.size(); ++i)
+            static_cast<TableRow*>(rows_[i])->SetRowStripe((i & 1) != 0, rowStripeColor_);
+        markStyled();
+        requestRedraw();
+        RequestWindowRedraw();
+    }
+
     void TableView::SetGridColor(const Color4f& c) {
         gridColor_ = c;
         for (Widget* r : rows_) static_cast<TableRow*>(r)->SetGridColor(gridColor_);
         requestRedraw();
         RequestWindowRedraw();
+    }
+
+    float TableView::columnWidth(std::size_t index) const {
+        if (index >= cols_.size()) return 0.0f;
+        if (colX_.size() == cols_.size() + 1 && colX_[index + 1] > colX_[index])
+            return colX_[index + 1] - colX_[index];
+        return cols_[index].width;
     }
 
     void TableView::SetHeaderBackground(const Color4f& c) {
@@ -502,6 +533,7 @@ namespace Kit {
         cellPadX_ = (t.table.cellPaddingX > 0.0f) ? t.table.cellPaddingX : 8.0f;
         rowHoverColor_ = t.table.rowHoverColor;
         rowSelectedColor_ = t.table.rowSelectedColor;
+        rowStripeColor_ = t.table.rowStripeColor;
         gridColor_ = t.table.gridColor;
         headerBackground_ = t.table.headerBackground;
         background_ = t.table.background;
@@ -511,20 +543,24 @@ namespace Kit {
         cellTextStyle_ = t.table.cell;
 
         SetPadding(0.0f, headerHeight_, 0.0f, 0.0f);
-        Panel::SetBackground(background_);
-        Panel::SetBorder(borderWidth_, borderColor_);
+        // Theme injection must not markStyled(): the constructor calls ApplyTheme(Light()) and any
+        // markStyled() there makes attach-time injection skip this widget, so dark never applies.
+        SetPanelStyleForTheme(background_, borderWidth_, borderColor_);
 
         colWidthsDirty_ = true;
 
         const Color4f cellColor = cellTextStyle_.colors.get(WidgetState::Normal).text;
+        int rowIndex = 0;
         for (Widget* r : rows_) {
             auto* row = static_cast<TableRow*>(r);
             row->SetRowHeight(rowHeight_);
             row->SetCellWrap(wrap_);
             row->SetColumnLayout(colX_);
             row->SetRowColors(rowHoverColor_, rowSelectedColor_);
+            row->SetRowStripe((rowIndex & 1) != 0, rowStripeColor_);
             row->SetGridColor(gridColor_);
             row->SetCellStyle(cellTextStyle_.font, cellColor, cellPadX_);
+            ++rowIndex;
         }
 
         if (body_) body_->Invalidate();
@@ -554,6 +590,33 @@ namespace Kit {
     bool TableView::OnMousePress(MouseEvent& e) {
         if (!isEnabled()) return false;
         if (e.button != MouseButton::Left) return false;
+
+        // Header column boundary drag (internal boundaries between adjacent columns).
+        if (!cols_.empty() && e.y >= y() && e.y < y() + headerHeight_) {
+            if (colWidthsDirty_ || colX_.size() != cols_.size() + 1) {
+                resolveColumnWidths();
+                pushColumnLayout();
+                colWidthsDirty_ = false;
+            }
+            const float kHitSlop = 5.0f;
+            for (std::size_t b = 1; b < cols_.size() && b + 1 <= colX_.size(); ++b) {
+                const float bx = x() + colX_[b];
+                if (std::fabs(e.x - bx) <= kHitSlop) {
+                    resizeBoundary_ = static_cast<int>(b);
+                    resizeStartX_ = e.x;
+                    resizeStartWidths_.assign(cols_.size(), 0.0f);
+                    for (std::size_t j = 0; j < cols_.size(); ++j) {
+                        const float w = colX_[j + 1] - colX_[j];
+                        resizeStartWidths_[j] = w;
+                        cols_[j].width = w;   // freeze current computed widths during drag
+                    }
+                    e.accept();
+                    return true;
+                }
+            }
+            return false;   // header click (sorting is not implemented)
+        }
+
         const int i = rowAtPoint(e.x, e.y);
         if (i < 0) return false;
         pressedRow_ = i;
@@ -561,8 +624,39 @@ namespace Kit {
         return true;
     }
 
+    bool TableView::OnMouseMove(MouseEvent& e) {
+        if (!isEnabled()) return false;
+        if (resizeBoundary_ <= 0 || resizeStartWidths_.empty()) return false;
+
+        const std::size_t right = static_cast<std::size_t>(resizeBoundary_);
+        const std::size_t left = right - 1;
+        if (right >= cols_.size() || left >= resizeStartWidths_.size()) return false;
+
+        constexpr float kMinColW = 32.0f;
+        const float dx = e.x - resizeStartX_;
+        const float total = resizeStartWidths_[left] + resizeStartWidths_[right];
+        const float lo = std::min(kMinColW, std::max(0.0f, total - kMinColW));
+        const float hi = std::max(lo, total - std::min(kMinColW, total));
+        const float newLeft = std::clamp(resizeStartWidths_[left] + dx, lo, hi);
+
+        cols_[left].width = newLeft;
+        cols_[right].width = total - newLeft;
+        colWidthsDirty_ = true;
+        resolveColumnWidths();
+        pushColumnLayout();
+        colWidthsDirty_ = false;
+        requestRedraw();
+        e.accept();
+        return true;
+    }
+
     bool TableView::OnMouseRelease(MouseEvent& e) {
-        if (!isEnabled()) { pressedRow_ = -1; return false; }
+        if (!isEnabled()) { pressedRow_ = -1; resizeBoundary_ = -1; return false; }
+        if (resizeBoundary_ > 0) {
+            resizeBoundary_ = -1;
+            e.accept();
+            return true;
+        }
         if (pressedRow_ < 0) return false;
 
         const int was = pressedRow_;

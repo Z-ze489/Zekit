@@ -339,6 +339,7 @@ namespace Kit {
 
         Color4f rowHoverColor{ 0.0f, 0.0f, 0.0f, 0.0f };     // Hovered row full-row background
         Color4f rowSelectedColor{ 0.0f, 0.0f, 0.0f, 0.0f };  // Selected row full-row background
+        Color4f rowStripeColor{ 0.0f, 0.0f, 0.0f, 0.0f };    // Odd-row zebra stripe background (alpha 0 = off)
     };
 
     // Tree view style (ZeTreeView.h).
@@ -745,6 +746,9 @@ namespace Kit {
         Color4f   tokenComment{ 0.3922f, 0.4549f, 0.5451f, 1.0f };     // Comment (#64748B)
         Color4f   tokenPreprocessor{ 0.1451f, 0.3882f, 0.9216f, 1.0f };// Preprocessor directive (#2563EB)
         Color4f   tokenIdentifier{ 0.0588f, 0.0902f, 0.1647f, 1.0f };  // Identifier (#0F172A)
+
+        Color4f   gutterBackground{ 0.0f, 0.0f, 0.0f, 0.0f };  // Line-number gutter background (derived from bg)
+        Color4f   lineNumber{ 0.0f, 0.0f, 0.0f, 1.0f };       // Line-number text color (readable on gutter)
     };
 
     // Theme
@@ -1568,6 +1572,10 @@ namespace Kit {
             t.table.rowHoverColor.a = 0.06f;
             t.table.rowSelectedColor = t.primary;
             t.table.rowSelectedColor.a = 0.16f;
+            // Zebra striping is a dark-theme-only subtle lift on the surface: the light theme keeps
+            // alpha 0 so existing light-theme pixels stay unchanged (only the header text was darkened).
+            t.table.rowStripeColor = t.text;
+            t.table.rowStripeColor.a = (Themes::Luminance(t.bg) < 0.5f) ? 0.035f : 0.0f;
 
             t.table.rowHeight = 28.0f;
             t.table.headerHeight = 32.0f;
@@ -1575,7 +1583,9 @@ namespace Kit {
 
             t.table.header.font.pixelSize = t.fontM;
             t.table.header.font.weight = 500;                 // Semi-bold: identification without competing with body text
-            t.table.header.colors.get(WidgetState::Normal).text = t.muted;
+            // Header text uses the body text token (not muted): muted @14px/500 rendered as light gray
+            // whose anti-aliased median fell below 3.0; text gives >=3.0 in both light and dark.
+            t.table.header.colors.get(WidgetState::Normal).text = t.text;
             t.table.header.colors.get(WidgetState::Disabled).text = t.disabled;
             t.table.header.hAlign = TextHAlign::Left;
             t.table.header.vAlign = TextVAlign::Middle;
@@ -2303,6 +2313,10 @@ namespace Kit {
             t.code.tokenString       = ReadableOn(Color4f::FromHex(0x16A34A), codeBg);
             t.code.tokenNumber       = ReadableOn(Color4f::FromHex(0xEA580C), codeBg);
             t.code.tokenPreprocessor = ReadableOn(Color4f::FromHex(0x2563EB), codeBg);
+
+            // Line-number gutter: one step lower than the code surface (bg), numbers readable on it.
+            t.code.gutterBackground = t.bg;
+            t.code.lineNumber = ReadableOn(t.muted, t.code.gutterBackground, 0.32f);
 
             // Derive any private fields of ButtonStyle / CardStyle / LabelStyle / InputStyle here as well.
         }
