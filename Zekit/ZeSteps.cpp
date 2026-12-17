@@ -95,6 +95,8 @@ namespace Kit {
                        : styleTheme_.item.colors.get(WidgetState::Normal).text;
             col.a *= done ? 1.0f : 0.35f;
         }
+        if (!isEnabled() && styleTheme_.disabledColor.a > 0.0f)
+            col = styleTheme_.disabledColor;
 
         const float cy = r.y + r.h * 0.5f;
         drawutil::PaintHLine(fc, r.x, cy - kLineThickness * 0.5f, r.w,
@@ -114,7 +116,20 @@ namespace Kit {
         const int cur = currentIndex();
         const bool done = (index < cur);
         const bool active = (index == cur);
-        const bool enabled = isItemEnabled(index);
+        const bool widgetEnabled = isEnabled();
+        const bool enabled = isItemEnabled(index) && widgetEnabled;
+        const bool hovered = enabled && (index == hoverIndex());
+        const bool pressed = enabled && (index == pressedIndex());
+
+        // Hover / pressed pill behind the whole step item (same feedback language as the shared item strip).
+        if (hovered || pressed) {
+            Color4f hb = pressed ? styleTheme_.itemActiveColor : styleTheme_.itemHoverColor;
+            if (pressed) hb.a = std::min(hb.a, 0.28f);
+            if (hb.a > 0.0f)
+                drawutil::PaintRoundedRect(fc, r.x + 2.0f, r.y + 2.0f,
+                    std::max(0.0f, r.w - 4.0f), std::max(0.0f, r.h - 4.0f),
+                    styleTheme_.radius, hb);
+        }
 
         float cx = 0.0f, cy = 0.0f, d = 0.0f;
         circleRect(r, cx, cy, d);
@@ -125,14 +140,15 @@ namespace Kit {
 
         Color4f normalText = styleTheme_.item.colors.get(WidgetState::Normal).text;
         Color4f muted = (styleTheme_.separatorColor.a > 0.0f) ? styleTheme_.separatorColor : normalText;
+        Color4f disabledCol = (styleTheme_.disabledColor.a > 0.0f) ? styleTheme_.disabledColor : muted;
 
         Color4f circleFill{ 0.0f, 0.0f, 0.0f, 0.0f };
         Color4f circleRing{ 0.0f, 0.0f, 0.0f, 0.0f };
         Color4f markColor = accent;
 
         if (!enabled) {
-            circleRing = muted;
-            markColor = muted;
+            circleRing = disabledCol;
+            markColor = disabledCol;
         }
         else if (done) {
             circleFill = accent;
@@ -197,7 +213,7 @@ namespace Kit {
         if (textW <= 0.0f) return;
 
         Color4f fg = normalText;
-        if (!enabled)                        fg = muted;
+        if (!enabled)                        fg = disabledCol;
         else if (active)                     fg = styleTheme_.itemActive.colors.get(WidgetState::Normal).text;
         if (fg.a <= 0.0f)                    fg = normalText;
 
@@ -210,6 +226,10 @@ namespace Kit {
         if (tm.width <= 0.0f) return;
 
         const float ty = r.y + (r.h - tm.height) * 0.5f;
+        if (widgetEnabled && hasFocus() && active && accent.a > 0.0f) {
+            drawutil::PaintRoundedRect(fc, textX, ty + tm.height + 1.0f,
+                std::min(textW, tm.width), 2.0f, 1.0f, accent);
+        }
         fc.AddText(shown, font, textX, ty + tm.ascent, fg);
     }
 

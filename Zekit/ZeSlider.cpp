@@ -361,17 +361,32 @@ namespace Kit {
         const bool vert = g.vertical;
 
         const float mainC = ThumbMainCenter(g, k);
+        const WidgetState st = currentState();
+        const bool enabled = isEnabled();
 
-        drawutil::PaintRoundedRect(fc, cx, cy, cw, ch, drawutil::CapsuleRadius(cw, ch), trackColor_);
+        // State-aware: hover/pressed darken the *track* (keeps fill/track contrast >= 3:1 in both themes;
+        // darkening the fill in dark theme dropped contrast to 2.72). Disabled uses the disabled token for fill.
+        Color4f fill = fillColor_;
+        Color4f track = trackColor_;
+        if (!enabled) {
+            const Color4f& dis = thumbBorderColors_.get(WidgetState::Disabled).border;
+            if (dis.a > 0.0f) fill = dis;
+        } else if (st == WidgetState::Pressed) {
+            track = trackColor_.darken(0.20f);
+        } else if (st == WidgetState::Hover) {
+            track = trackColor_.darken(0.10f);
+        }
+
+        drawutil::PaintRoundedRect(fc, cx, cy, cw, ch, drawutil::CapsuleRadius(cw, ch), track);
 
         if (vert) {
             const float fh = std::clamp(mainC, 0.0f, ch);
             drawutil::PaintRoundedRect(fc, cx, cy + ch - fh, cw, fh,
-                             drawutil::CapsuleRadius(cw, fh), fillColor_);
+                             drawutil::CapsuleRadius(cw, fh), fill);
         } else {
             const float fw = std::clamp(mainC, 0.0f, cw);
             drawutil::PaintRoundedRect(fc, cx, cy, fw, ch,
-                             drawutil::CapsuleRadius(fw, ch), fillColor_);
+                             drawutil::CapsuleRadius(fw, ch), fill);
         }
 
         const float d = g.thumbD;
@@ -385,9 +400,13 @@ namespace Kit {
             ty = cy + (ch - d) * 0.5f;
         }
 
-        const WidgetState st = currentState();
         const Color4f bwColor = thumbBorderColors_.get(st).border;
         const float   bw = thumbBorderWidth_;
+
+        if (enabled && hasFocus()) {
+            drawutil::PaintRoundedRect(fc, tx - 3.0f, ty - 3.0f, d + 6.0f, d + 6.0f,
+                r + 3.0f, bwColor.withAlpha(bwColor.a * 0.30f));
+        }
 
         if (bw > 0.0f && bwColor.a > 0.0f) {
             drawutil::PaintRoundedRect(fc, tx, ty, d, d, r, bwColor);
@@ -418,6 +437,11 @@ namespace Kit {
             textTop = cy - tm.height - 2.0f;
             if (textTop < cy) textTop = cy;
         }
-        fc.AddText(text, font, textX, textTop + tm.ascent, textColor_);
+        Color4f tc = textColor_;
+        if (!isEnabled()) {
+            const Color4f& dis = thumbBorderColors_.get(WidgetState::Disabled).border;
+            if (dis.a > 0.0f) tc = dis;
+        }
+        fc.AddText(text, font, textX, textTop + tm.ascent, tc);
     }
 }

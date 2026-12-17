@@ -187,13 +187,38 @@ namespace Kit {
         const float iy = rowTop + (rowH - ind) * 0.5f;
 
         const float bw = std::max(1.0f, ind * 0.10f);
-        const Color4f fill = selected_ ? markColor_ : indicatorColor_;
-        const Color4f border = selected_ ? Color4f{ 0.0f, 0.0f, 0.0f, 0.0f } : indicatorBorderColor_;
+        const WidgetState st = currentState();
+        const bool enabled = isEnabled();
+
+        Color4f accent = markColor_;
+        if (!enabled) {
+            accent.a *= 0.38f;
+        } else if (st == WidgetState::Pressed) {
+            accent = accent.darken(0.16f);
+        } else if (st == WidgetState::Hover) {
+            accent = accent.darken(0.10f);
+        }
+
+        Color4f fill = selected_ ? accent : indicatorColor_;
+        Color4f border = selected_ ? Color4f{ 0.0f, 0.0f, 0.0f, 0.0f } : indicatorBorderColor_;
+        if (!enabled) {
+            if (selected_) fill.a *= 0.38f;
+            else border = border.withAlpha(border.a * 0.45f);
+        } else if (!selected_) {
+            if (st == WidgetState::Pressed || st == WidgetState::Hover) border = accent;
+        }
+
+        if (enabled && hasFocus()) {
+            indicator::PaintContainer(fc, shape_, ix - 3.0f, iy - 3.0f, ind + 6.0f,
+                accent.withAlpha(0.30f), Color4f{ 0.0f, 0.0f, 0.0f, 0.0f }, 0.0f);
+        }
+
         indicator::PaintContainer(fc, shape_, ix, iy, ind, fill, border, bw);
 
         if (selected_) {
-            indicator::PaintRadioMark(fc, mark_, shape_, ix, iy, ind,
-                indicatorColor_, indicatorColor_);
+            Color4f glyph = indicatorColor_;
+            if (!enabled) glyph.a *= 0.75f;
+            indicator::PaintRadioMark(fc, mark_, shape_, ix, iy, ind, glyph, glyph);
         }
 
         if (text_.empty()) return;
@@ -204,7 +229,6 @@ namespace Kit {
         const float textX = ix + ind + spacing_;
         const float textTop = rowTop + (rowH - tm.height) * 0.5f;
 
-        const WidgetState st = isEnabled() ? WidgetState::Normal : WidgetState::Disabled;
         const ColorSet cs = resolvedTextColors(st);
         fc.AddText(text_, textStyle_.font, textX, textTop + tm.ascent, cs.text);
     }

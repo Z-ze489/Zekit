@@ -235,8 +235,11 @@ namespace Kit {
         if (r.w <= 0.0f || r.h <= 0.0f) return;
 
         const std::string& lb = itemLabel(index);
-        const bool enabled = isItemEnabled(index);
+        const bool widgetEnabled = isEnabled();
+        const bool enabled = isItemEnabled(index) && widgetEnabled;
         const bool active = (index == currentIndex());
+        const bool hovered = enabled && (index == hoverIndex());
+        const bool pressed = enabled && (index == pressedIndex());
 
         if (IsGap(lb)) {
             Color4f col = styleTheme_.separatorColor;
@@ -254,8 +257,18 @@ namespace Kit {
         }
 
         Color4f bg{ 0.0f, 0.0f, 0.0f, 0.0f };
-        if (active)                              bg = styleTheme_.itemActiveColor;
-        else if (enabled && index == hoverIndex()) bg = styleTheme_.itemHoverColor;
+        if (widgetEnabled) {
+            if (active) {
+                bg = styleTheme_.itemActiveColor;
+                if (pressed)      bg = bg.darken(0.24f);
+                else if (hovered) bg = bg.darken(0.16f);
+            } else if (pressed && styleTheme_.itemActiveColor.a > 0.0f) {
+                bg = styleTheme_.itemActiveColor;
+                bg.a = std::min(bg.a, 0.28f);
+            } else if (hovered) {
+                bg = styleTheme_.itemHoverColor;
+            }
+        }
         if (bg.a > 0.0f)
             drawutil::PaintRoundedRect(fc, r.x, r.y, r.w, r.h, styleTheme_.radius, bg);
 
@@ -282,6 +295,13 @@ namespace Kit {
         }
 
         if (fg.a <= 0.0f) fg = styleTheme_.item.colors.get(WidgetState::Normal).text;
+
+        if (widgetEnabled && hasFocus() && active) {
+            // Active page has a solid primary block, so use the inverted ink for the focus bar.
+            const Color4f mark = (activeInk_.a > 0.0f) ? activeInk_ : styleTheme_.itemActiveColor;
+            drawutil::PaintRoundedRect(fc, r.x + 4.0f, r.y + r.h - 3.0f,
+                std::max(0.0f, r.w - 8.0f), 2.0f, 1.0f, mark);
+        }
 
         const FontDesc& font = styleTheme_.item.font;
         const TextMetrics tm = fc.MeasureText(lb, font);

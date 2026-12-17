@@ -136,6 +136,10 @@ namespace Kit {
             col = styleTheme_.item.colors.get(WidgetState::Normal).text;
             col.a *= 0.45f;
         }
+        if (!isEnabled()) {
+            if (styleTheme_.disabledColor.a > 0.0f) col = styleTheme_.disabledColor;
+            else col.a *= 0.5f;
+        }
 
         const FontDesc& font = styleTheme_.item.font;
         const TextMetrics tm = fc.MeasureText(separator_, font);
