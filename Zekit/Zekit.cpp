@@ -3539,6 +3539,12 @@ namespace Kit {
         if (m_impl->m_isChild) RequestRedraw();
     }
 
+    void Window::Activate() {
+        if (IsClosed()) return;
+        if (!m_impl || m_impl->m_emulated) return;
+        if (m_impl->m_native) m_impl->m_native->Activate();
+    }
+
     void Window::Hide() {
         if (m_impl) m_impl->m_userHidden = true;
 

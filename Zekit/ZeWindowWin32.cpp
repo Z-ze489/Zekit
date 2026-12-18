@@ -1282,6 +1282,13 @@ namespace Plat {
 			ShowWindow(m_impl->m_hwnd, SW_HIDE);
 	}
 
+	void Win32Window::Activate() {
+		if (!m_impl->m_hwnd) return;
+		::ShowWindow(m_impl->m_hwnd, SW_SHOW);
+		::SetForegroundWindow(m_impl->m_hwnd);
+		::SetFocus(m_impl->m_hwnd);
+	}
+
 	void Win32Window::Destroy() {
 		if (!m_impl) return;
 

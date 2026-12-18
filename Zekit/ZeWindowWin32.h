@@ -36,6 +36,7 @@ namespace Plat {
 		void Show() override;
 		void Hide() override;
 		void Destroy() override;
+		void Activate() override;
 
 		bool PollEvent() override;
 		void WaitEvents(int timeoutMs) override;

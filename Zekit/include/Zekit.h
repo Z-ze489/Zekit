@@ -253,6 +253,10 @@ namespace Kit {
 		// Re-shows a hidden window; no effect when already shown.
 		void Show();
 
+		// Requests OS-level keyboard focus and raises the window (active window).
+		// No-op on platforms without active-window focus; safe when closed.
+		void Activate();
+
 		// Closes the window and exits the message loop.
 		// Equivalent to clicking the title bar's close button; the window object still exists but no longer processes events.
 		void Close();
