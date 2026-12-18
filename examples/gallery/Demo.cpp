@@ -2200,13 +2200,14 @@ void Demo::BuildContainerPage(Kit::Panel& page) {
 
         Kit::Pagination& pg = c.AddChild(Kit::Pagination());
         pg.SetPageCount(12);
-        pg.SetCurrentPage(1);
-        pg.SetMaxButtons(5);
+        pg.SetCurrentPage(6);
+        pg.SetMaxButtons(9);
+        pg.SetAlign(Kit::Pagination::Align::Center);
         pg.SetSize(0.0f, 30.0f);
         pg.SetOnPageChanged([op](Kit::Widget& self, int page) {
             Report(self, *op, std::string(Tr("page ", "第 ")) + std::to_string(page) + " / 12");
             });
-        Cap(c, "Pages, arrows and ellipsis collapse", "页码 + 箭头 + 超长折叠");
+        Cap(c, "Pages, arrows, ellipsis collapse and centered alignment", "页码 + 箭头 + 超长折叠与居中");
     }
 
     // ---- TabView closable tabs (minimal example) ----

@@ -7,6 +7,8 @@
 #include "../ZeItemStripBase.h"
 
 #include <cstddef>
+#include <string>
+#include <vector>
 
 namespace Kit {
 
@@ -34,12 +36,28 @@ namespace Kit {
 
         // Folding / arrows
 
-        /// @brief Maximum number of "page number slots" to show (including `…` placeholders and the first/last pages)
-        /// @param count Upper limit;
-        /// values < 5 are treated as 5 (smaller cannot express "first/last + current + ellipsis" at once)
+        /// @brief Maximum number of page-related slots to show (page numbers + `…` placeholders + first/last edges).
+        /// @param count Upper limit; the `‹` / `›` prev/next arrows are NOT counted in this limit.
+        /// values < 5 are treated as 5 (smaller cannot express "first/last + current + ellipsis" at once).
+        /// The actual number of slots can be lower when the widget is too narrow (width-adaptive folding).
         void SetMaxButtons(int count);
-        /// @brief Current upper limit
+        /// @brief Current upper limit (page-related slots, excluding the two arrows)
         int maxButtons() const { return maxButtons_; }
+
+        // Horizontal alignment of the whole strip inside the control
+
+        /// @brief Horizontal alignment of the content inside the control
+        enum class Align {
+            Left,    /// < content starts at the left edge
+            Center,  /// < content centered (default)
+            Right    /// < content ends at the right edge
+        };
+        /// @brief Sets the horizontal alignment (default Center); re-centers on the next paint/hit test.
+        void SetAlign(Align a);
+        /// @brief Current horizontal alignment
+        Align align() const { return align_; }
+        /// @brief Keeps the inherited LayoutBase::SetAlign(AlignItems) overload available (API compatibility).
+        using LayoutBase::SetAlign;
 
         /// @brief Whether to show first/last page buttons (default true, i.e. always provide `1` and `N`)
         void SetShowEdges(bool on);
@@ -64,6 +82,14 @@ namespace Kit {
         /// @note public: must match the public `Widget::ApplyTheme` and `Sidebar` override, or manual theme switching callers fail to compile.
         void ApplyTheme(const Theme& t) override;
 
+        // Events
+
+        /// @brief Paints the strip and, when focused, a 2px primary focus ring around the whole control
+        void Paint(FrameCollector& fc) const override;
+
+        /// @brief Page semantics: Left/PageUp = previous page, Right/PageDown = next page, Home = 1, End = last
+        bool OnKeyPress(KeyEvent& e) override;
+
     protected:
         // Base class hooks
 
@@ -73,14 +99,29 @@ namespace Kit {
         /// @brief Paints one item: page number text / ellipsis / arrow, background determined by current page and hover
         void paintStripItem(FrameCollector& fc, int index, const ItemRect& r) const override;
 
+        /// @brief Horizontal content offset driven by Align (Left/Center/Right)
+        float stripContentOffset(float availW, float usedW) const override;
+
+        /// @brief Re-folds items when the available width changed (only once per width change, not per paint)
+        void beforeStripGeometry() const override;
+
         /// @brief User page change -> converted to page change callback (page number converted to 1-based)
         void OnCurrentChangedByUser(int index) override;
 
     private:
         // Internal
 
-        /// @brief Rebuilds the displayed items from page count / current page / upper limit (including folding and arrows)
+        /// @brief Rebuilds the displayed items from page count / current page / upper limit / width (folding + arrows)
         void rebuildItems();
+
+        /// @brief Builds the page-slot labels (without arrows) for a given slot budget (edges + gaps + pages).
+        std::vector<std::string> buildPageLabels(int slotBudget) const;
+
+        /// @brief Width of one non-arrow label using the same formula as measureStripItem().
+        float labelSlotWidth(const std::string& label) const;
+
+        /// @brief Rebuilds only when the available content width changed since the last rebuild.
+        void syncLayoutWidth() const;
 
         /// @brief Whether an item is an "ellipsis placeholder"
         static bool IsGap(const std::string& label);
@@ -105,10 +146,12 @@ namespace Kit {
 
         int  totalPages_ = 0;
         int  page_ = 1;            /// < Current page (1-based) -- this class's own state, decoupled from the item index
-        int  maxButtons_ = 7;      /// < Includes ellipsis placeholders and first/last pages
+        int  maxButtons_ = 9;      /// < Page-related slots including ellipses and first/last pages, EXCLUDING arrows
         bool showEdges_ = true;
         bool showArrows_ = true;
         bool rebuilding_ = false;  /// < Reentrancy gate (see rebuildItems)
+        Align align_ = Align::Center;
+        mutable float builtWidth_ = -1.0f;  /// < contentAvailableW() at the last rebuildItems() (width-adaptive cache)
 
         /// @brief Text color of the current page (= theme `onPrimary`)
         /// @details The current page is a solid primary color block, so the text must be inverted to be visible; using
