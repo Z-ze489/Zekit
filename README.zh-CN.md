@@ -228,6 +228,12 @@ int main() {
 - `Splitter::SetInitialRatio(float)` / `SetHandleFocusable(bool)` —— `<ZeSplitter.h>`：`split.SetInitialRatio(0.3f); split.SetHandleFocusable(true);`
 - `FileDialog` 内建回退 —— `<ZeFileDialog.h>`：无 zenity/kdialog 时自动用内建对话框；`ZEKIT_FILE_DIALOG=builtin`（或 `native` / `auto`）可强制指定。
 - `MenuBar` 键盘模式 —— `<ZeMenuBar.h>`：任意焦点下按 F10 或 Alt 进入菜单栏键盘导航（`isKeyboardActive()`）。
+- `Pagination` 对齐与折叠 —— `<ZePagination.h>`：`pg.SetAlign(Kit::Pagination::Align::Center); pg.SetMaxButtons(9);`（另有 `SetShowEdges` / `SetShowArrows`；宽度自适应折叠，←/→/Home/End 页码语义）。
+- `TableView` 排序与比较器 —— `<ZeTableView.h>`：`tb.SetSortingEnabled(true); tb.SetColumnComparator(2, [](const std::string& a, const std::string& b){ return std::stod(a) < std::stod(b); });`（Asc/Desc/None 三态、`SetColumnSortable`、`SetOnSortChanged`）。
+- `TextEditBase` 撤销/重做 —— `<ZeTextEditBase.h>`：`edit.Undo(); edit.Redo(); edit.SetUndoLimit(100);`（Ctrl+Z / Ctrl+Y 或 Ctrl+Shift+Z；InputBox / TextArea / CodeEditor 统一；另有 `InsertText` / `AppendText`）。
+- `TreeView` 复选框与内联重命名 —— `<ZeTreeView.h>`：`tv.SetCheckable(true); tv.SetNodeChecked(id, true); tv.SetRenamable(true); tv.SetOnNodeRenamed(...);`（三态父子联动，双击或 F2 重命名）。
+- `CodeEditor` 查找栏 —— `<ZeCodeEditor.h>`：`editor.OpenFindBar(); editor.FindNext();`（Ctrl+F，输入框 + `3/17` 计数 + Aa 大小写开关，Enter / Shift+Enter 循环，Esc 关闭并恢复选区；`TextEditBase::FindMatches` / `SetMatchHighlights` / `SelectRange`）。
+- `Widget::fadesWhenDisabled()` / `Theme::disabledContentOpacity` —— `<ZeWidget.h>` / `<ZeTheme.h>`：16 个展示/容器控件禁用后以 `alpha=0.55` 淡出；自带 disabled 配色的控件通过该虚函数 opt-out。
 
 ## 文档
 

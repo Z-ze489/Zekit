@@ -1825,6 +1825,9 @@ void Demo::BuildTextPage(Kit::Panel& page) {
             "    fc.DrawText(text_, textRect(), style_.textStyle);\n"
             "    fc.PopClip();\n"
             "}");
+        // Find bar: Ctrl+F opens/focuses the field, Enter / Shift+Enter cycle matches,
+        // Esc closes and restores the pre-open selection; highlights never touch text or undo.
+        ce.OpenFindBar();
         Cap(c, "Pluggable syntax highlighting, line numbers, bracket matching",
             "可插拔语法高亮 · 行号 · 括号匹配");
     }
@@ -2088,6 +2091,9 @@ void Demo::BuildContainerPage(Kit::Panel& page) {
         tv.SetExpanded(root, true);
         tv.SetExpanded(inc, true);
         tv.SetSelectedNode(inc);
+        tv.SetCheckable(true);        // tri-state checkboxes, parent/child cascade
+        tv.SetRenamable(true);        // double-click or F2 edits inline; Enter commits, Esc cancels
+        tv.SetNodeChecked(inc, true); // checking a parent cascades to its children
         tv.SetMinHeight(130.0f);
         tv.SetOnNodeSelected([op](Kit::Widget& self, int) {
             Report(self, *op, std::string(Tr("node: ", "节点："))

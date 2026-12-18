@@ -276,6 +276,12 @@ ZEKIT_APP_ENTRY(myApp) {
 - `Splitter::SetInitialRatio(float)` / `SetHandleFocusable(bool)` — `<ZeSplitter.h>`: `split.SetInitialRatio(0.3f); split.SetHandleFocusable(true);`
 - `FileDialog` built-in fallback — `<ZeFileDialog.h>`: works without zenity/kdialog; override with `ZEKIT_FILE_DIALOG=builtin` (or `native` / `auto`).
 - `MenuBar` keyboard mode — `<ZeMenuBar.h>`: F10 or Alt enters menu-bar keyboard navigation from any focused widget (`isKeyboardActive()`).
+- `Pagination` alignment & folding — `<ZePagination.h>`: `pg.SetAlign(Kit::Pagination::Align::Center); pg.SetMaxButtons(9);` (also `SetShowEdges` / `SetShowArrows`; width-adaptive folding, page semantics for ←/→/Home/End).
+- `TableView` sorting & comparators — `<ZeTableView.h>`: `tb.SetSortingEnabled(true); tb.SetColumnComparator(2, [](const std::string& a, const std::string& b){ return std::stod(a) < std::stod(b); });` (three-state Asc/Desc/None, `SetColumnSortable`, `SetOnSortChanged`).
+- `TextEditBase` undo/redo — `<ZeTextEditBase.h>`: `edit.Undo(); edit.Redo(); edit.SetUndoLimit(100);` (Ctrl+Z / Ctrl+Y or Ctrl+Shift+Z; unified across InputBox, TextArea and CodeEditor; `InsertText` / `AppendText`).
+- `TreeView` checkboxes & inline rename — `<ZeTreeView.h>`: `tv.SetCheckable(true); tv.SetNodeChecked(id, true); tv.SetRenamable(true); tv.SetOnNodeRenamed(...);` (tri-state parent/child cascade, double-click or F2 to rename).
+- `CodeEditor` find bar — `<ZeCodeEditor.h>`: `editor.OpenFindBar(); editor.FindNext();` (Ctrl+F, query field + `3/17` counter + Aa toggle, Enter / Shift+Enter wrap, Esc closes and restores selection; `TextEditBase::FindMatches` / `SetMatchHighlights` / `SelectRange`).
+- `Widget::fadesWhenDisabled()` / `Theme::disabledContentOpacity` — `<ZeWidget.h>` / `<ZeTheme.h>`: 16 display/container widgets fade at `alpha=0.55` when disabled; controls with their own disabled palette opt out via the virtual.
 
 ## Documentation
 

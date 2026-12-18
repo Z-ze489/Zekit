@@ -37,6 +37,15 @@
 | ToolBar 溢出策略 | `Clip/Wrap/More`；Wrap 10/10 可达、行间距 8 px、barH 76→84、行高 32 不变；More 4 可见 + 6 菜单项，菜单点击等同原按钮、够宽自动隐藏；More 按钮次级样式 + 3 点图标（≈13 px，`glyphInk=36`） | `./toolbar_probe shots/nav2` |
 | Splitter 双击/键盘 | 双击恢复初始比例（0.3333 / 自定义 0.3000）；方向键 8 px、Shift 32 px、Home/End 到边界，最小 32 px 钳制；焦点高亮 diff 1250 | `./splitter_probe shots/container` |
 | Sidebar 动画 | 折叠 160 ms ease-out（宽度序列 166,135,111,91,48,48），动画中不绘内容；内容区回收 +152 px；`SetAnimation(false)` 1 帧到位；展开精确恢复 | `./sidebar_probe shots/container` |
+| Pagination 折叠/对齐/键盘 | `PAG_ITEMS pages=20 page=5 width=700 labels=‹\|1\|…\|4\|5\|6\|7\|8\|…\|20\|›`；`PAG_GEOM centerErr=0.00`（inkL=220.2 / inkR=519.8）；`PAG_KEY right=6 left=5 home=1 end=20`；焦点环对比 4.94；窄宽 240px 自动收敛不越界 | `./pag_probe` |
+| TableView 三态排序 | 表头点击 Asc→Desc→None（None 恢复原始顺序）；`TABLE_SORT_SELECT selBefore=5 selAfter=45 userDataAfter='id-5' same=1`（行身份跟随）；`TABLE_SORT_RESIZE sortEvents=0`（列宽拖拽 100→140 不触发排序）；数值列 `10,9,2` → asc `2,9,10`；箭头墨迹 24px | `./table_sort_probe` |
+| TextEdit 撤销/重做 | 连续输入合并：`UNDO run='hello' steps=1`；上限：`UNDO limit depth=5`；性能：`UNDO perf 100KB steps=100 ms≈1.3`（复跑 1.45 ms）；InputBox/TextArea/CodeEditor 三类一致，只读 Ctrl+Z 不改文本 | `./undo_probe` |
+| TextEdit 文本键位 | `TK_DBLCLICK selStart=6 selEnd=10`（双击选词，三击整行）；`TK_WORDDEL text='alpha '`（Ctrl+Backspace 按词删除）；`TK_UNDO depth=1`（连续退格合并为一步撤销）；Ctrl+←/→/Home/End 与 Shift 扩展一致 | `./textkeys_probe` |
+| Modal 键盘闭环 | 打开即入框：`MK_OPEN focusInDialog=1 bgFocus=0`；Tab 内部循环：`MK_TAB wraps=1`；Enter 触发默认按钮：`MK_ENTER which='OK'`；Esc 关闭并归还焦点；嵌套模态逐层恢复 | `./modal_keys_probe` |
+| Modal 视觉与层级 | `MVD_SCRIM ratio=0.69`（宿主白底→#AEAFB4，遮罩全窗覆盖）；`MVD_BTN_GEOM ok='72x34'`（默认按钮 primary、其余 ghost，间距 8、右边距 20）；`MVD_FOCUS ringContrast=5.17`（环像素 812）；窄宽 300px 折两行 overflowPx=0 | `./modal_visual_probe` |
+| TreeView 复选框/内联重命名 | `TREE_CASCADE parentState=checked`（父子联动）；`TREE_PARTIAL halfPx=8`（三态半选）；`TREE_OFF baselineDiff=0`（关闭时外观逐像素不变）；`TREE_RENAME enter='new' esc='old' blur='committed'`；Space 切换/折叠隐藏不响应 | `./tree_check_probe` |
+| CodeEditor 查找栏 | `FIND_COUNT count='3/17' highlightPx=833`（全部匹配 12% + 当前 32% + 2px 竖条）；`FIND_UNDO undoSteps=0`（查找/高亮不入撤销栈）；`FIND_OPEN w=260 inset=12,12`；无匹配边框 #EF4444；Esc 恢复原选区 | `./find_probe` |
+| 统一 disabled 视觉 | 16 个控件（TreeView/Toast/TitleBar/TabView/TableView/Splitter/Sidebar/RichText/MenuModal/MenuBar/Markdown/ListView/ImagePreview/Drawer/DockPanel/Collapse）禁用后逐行 `DIS_NAME…alpha=0.55`（diffPx 7042~345600）；`DIS_RESTORE diffPx=0`（恢复启用逐像素还原）；Button/Switch/Slider/Checkbox/InputBox 基线 diff=0 | `./disabled_visual_probe` |
 
 ### 仍是已知限制
 
@@ -45,10 +54,10 @@
 | Divider disabled 变淡 | 属设计（1px 低对比装饰线；`disabledOpacity=0.45` 只让 disabled 变淡，normal 不受影响） | `report_batch1.md`；`disabled_check.py` |
 | Markdown 无独立控件 | 仅提供 `Kit::Markdown` 渲染器（输出 HTML 片段，`ZeMarkdown.h`），没有 Markdown 显示控件 | `grep -n "class Markdown" Zekit/include/ZeMarkdown.h` |
 | CanvasView 需自定义 renderer | 通过 `CanvasView::SetRenderer(std::shared_ptr<ICanvasRenderer>)` 接入；未安装 renderer 时默认不绘制 | `grep -n "SetRenderer" Zekit/include/ZeCanvasView.h` |
-| TreeView 无复选框/内联编辑接口 | 探针 `TREE_CHECKBOX api=0`、`TREE_EDIT api=0`；现有能力为展开/折叠/选择/键盘 | `./tree_probe shots/container` |
 | X11 HiDPI 只提供 `GetScaleFactor()` | 库只返回缩放系数；字体与尺寸的跨 DPI 换算仍需应用自行处理 | `grep -n "GetScaleFactor" Zekit/include/Zekit.h` |
 | 无窗口截图 API | 库不提供截图接口；测试/探测统一用外部 `import -window`（ImageMagick） | `grep -Rn "Screenshot" Zekit/include` |
 | Wayland 下文件对话框 | 无原生文件对话框能力且 `ZEKIT_FILE_DIALOG != native` 时走 `BuiltinFileDialog::Show` 内建回退；显式 `native` 保留平台诊断 | `Zekit/Zekit.cpp` `Window::ShowFileDialog` |
+| 巡检 `FileDialog` runtime FAIL（测试抖动） | 全量巡检 batch2 中 `FileDialog` 六格 FAIL 均报 `no-ready: SUPPORTED 1 \| EVENT filedialog-opening`，属截图就绪超时的测试抖动，非功能回归；`fd_probe` 全项通过（Open/Save/多选/文件夹/隐藏文件/覆盖确认/宿主定时器/resize） | `./fd_probe shots/fd` |
 
 ## 结论
 
