@@ -89,6 +89,16 @@ namespace Kit {
         /// @brief Sets the ratio directly (0~1, clamped by the minimum size)
         void SetFirstRatio(float r);
 
+        /// @brief Sets the initial ratio used by double-click reset (and applies it as the current ratio)
+        /// @param r first panel's share of the available main axis (0~1)
+        /// @note Double-clicking a splitter bar restores the most recent initial ratio, or the ratio
+        /// recorded by the first layout when this was never called.
+        void SetInitialRatio(float r);
+        /// @brief Ratio that a double-click reset returns to (0 = not set yet)
+        float initialRatio() const {
+            return !initialRatios_.empty() ? initialRatios_[0] : initialRatioValue_;
+        }
+
         /// @brief Minimum main-axis size of the first panel (lower bound while dragging / setting; default 32)
         void SetMinFirst(float px);
         /// @brief Minimum main-axis size of the second panel (default 32)
@@ -133,9 +143,22 @@ namespace Kit {
         bool isHorizontal() const { return horizontal_; }
 
         // Interaction
+
+        /// @brief Opt-in keyboard focus for the splitter bar (default off)
+        /// @note Enabling makes the splitter a Tab stop; once focused, arrow keys adjust the active bar
+        /// (8px per press, 32px with Shift) and Home / End push it to the minimum / maximum.
+        void SetHandleFocusable(bool on) { handleFocusable_ = on; Widget::SetFocusable(on); }
+        /// @brief Whether keyboard focus for the splitter bar is enabled
+        bool handleFocusable() const { return handleFocusable_; }
+        /// @brief Hides Widget::SetFocusable: enabling focus also opts into handle keyboard input
+        void SetFocusable(bool focusable) { SetHandleFocusable(focusable); }
+
         bool OnMousePress(MouseEvent& e) override;
         bool OnMouseMove(MouseEvent& e) override;
         bool OnMouseRelease(MouseEvent& e) override;
+        bool OnKeyPress(KeyEvent& e) override;
+        void OnFocusIn() override;
+        void OnFocusOut() override;
         void OnMouseLeave() override;
 
         /// @brief Shows the double arrow only over the splitter bar gap (with 2px tolerance)
@@ -219,6 +242,11 @@ namespace Kit {
         /// @brief Moves the bar at gap `index` by delta pixels (clamped by both neighbours' minimum sizes)
         void dragHandleBy(int index, float delta);
 
+        /// @brief Restores the pane ratios to the most recent initial ratio / first-layout ratio
+        void resetToInitialRatio();
+        /// @brief Snapshots the current ratios as the first-layout reset target (once)
+        void captureInitialRatios();
+
         bool  horizontal_ = true;    /// < left-right split?
         float handleW_ = 6.0f;       /// < splitter bar thickness = gap between adjacent panes
         float handleRadius_ = 2.0f;  /// < splitter bar corner radius
@@ -239,6 +267,19 @@ namespace Kit {
         float   handleInset_ = 8.0f;               /// < inset at both ends of the grip
         Color4f handleColor_{ 0, 0, 0, 0 };        /// < theme injection: normal
         Color4f handleActiveColor_{ 0, 0, 0, 0 };  /// < theme injection: hover / dragging
+
+        bool  handleFocusable_ = false;            /// < opt-in keyboard focus for the bar
+        int   focusHandle_ = 0;                    /// < bar adjusted by the keyboard when focused
+        long long lastPressMs_ = 0;                /// < last left press timestamp (double-click detection)
+        int   lastPressHandle_ = -1;
+        float lastPressX_ = 0.0f;
+        float lastPressY_ = 0.0f;
+
+        std::vector<float> initialRatios_;         /// < ratios a double-click reset returns to
+        bool  initialCaptured_ = false;            /// < first-layout snapshot taken
+        bool  initialRatioSet_ = false;            /// < SetInitialRatio was called explicitly
+        bool  initialRatioPending_ = false;        /// < SetInitialRatio called before panes existed
+        float initialRatioValue_ = 0.0f;           /// < pending / recorded initial first-pane ratio
     };
 
 } // namespace Kit

@@ -7,6 +7,7 @@
 #include "include/ZeSplitter.h"
 #include "ZeDrawUtil.h"
 #include "include/Zekit.h"
+#include "ZeValueAnim.h"
 
 #include "ZeFrameCollector.h"
 #include "ZeRoundedRectShape.h"
@@ -199,6 +200,44 @@ namespace Kit {
 
     void Splitter::SetFirstRatio(float r) { SetPaneRatio(0, r); }
 
+    void Splitter::SetInitialRatio(float r) {
+        const float clamped = std::clamp(r, 0.0f, 1.0f);
+        initialRatioValue_ = clamped;
+        initialRatioSet_ = true;
+
+        if (!panes_.empty() && panes_[0]) {
+            initialRatioPending_ = false;
+            SetPaneRatio(0, clamped);
+            // Snapshot the resulting ratios (rebalanced across all visible panes) as the reset target.
+            initialRatios_ = paneRatios_;
+            initialCaptured_ = true;
+        } else {
+            initialRatioPending_ = true;
+        }
+    }
+
+    void Splitter::captureInitialRatios() {
+        if (initialCaptured_) return;
+        initialRatios_ = paneRatios_;
+        if (!initialRatios_.empty()) initialRatioValue_ = initialRatios_[0];
+        initialCaptured_ = true;
+    }
+
+    void Splitter::resetToInitialRatio() {
+        if (!initialRatios_.empty()) {
+            for (std::size_t i = 0; i < panes_.size() && i < initialRatios_.size(); ++i) {
+                if (panes_[i]) paneRatios_[i] = initialRatios_[i];
+            }
+        } else {
+            resetDefaultRatios();
+        }
+        initialRatioValue_ = initialRatios_.empty() ? paneRatio(0)
+            : initialRatios_[0];
+        explicitRatios_ = true;
+        Invalidate();
+        RequestWindowRedraw();
+    }
+
     void Splitter::applyFirstSize(float px, bool recordRatio) {
         if (panes_.empty() || !panes_[0]) return;
 
@@ -229,6 +268,13 @@ namespace Kit {
         }
 
         const float avail = availableMainAxis();
+
+        if (initialRatioPending_ && !panes_.empty() && panes_[0]) {
+            initialRatioPending_ = false;
+            paneRatios_[0] = std::clamp(initialRatioValue_, 0.0f, 1.0f);
+            rebalanceRatios(0);
+            explicitRatios_ = true;
+        }
 
         for (size_t k = 0; k + 1 < vis.size(); ++k) {
             const int i = vis[k];
@@ -274,6 +320,14 @@ namespace Kit {
         Panel::DoLayout();
 
         for (int i : vis) paneSizes_[i] = mainSizeOf(panes_[i]);
+
+        // Record the ratio of the first real layout as the double-click reset target.
+        if (!initialCaptured_) {
+            initialRatios_.assign(panes_.size(), 0.0f);
+            for (int i : vis) initialRatios_[i] = paneRatios_[i];
+            if (!initialRatios_.empty()) initialRatioValue_ = initialRatios_[0];
+            initialCaptured_ = true;
+        }
     }
 
     bool Splitter::handleRect(int index, float& rx, float& ry, float& rw, float& rh) const {
@@ -320,7 +374,10 @@ namespace Kit {
             float rx, ry, rw, rh;
             if (!handleRect(i, rx, ry, rw, rh)) continue;
 
-            const bool active = (dragging_ && dragHandle_ == i) || (!dragging_ && hoverHandle_ == i);
+            const bool focusedBar = hasFocus() && (i == focusHandle_ || handleCount() == 1);
+            const bool active = (dragging_ && dragHandle_ == i)
+                || (!dragging_ && hoverHandle_ == i)
+                || focusedBar;
 
             if (active && handleActiveColor_.a > 0.0f && handleThickness_ > 0.0f) {
                 const float t = std::min(handleThickness_, std::min(rw, rh));
@@ -399,6 +456,28 @@ namespace Kit {
         const int h = handleAt(e.x, e.y);
         if (h < 0) return false;
 
+        focusHandle_ = h;
+
+        // Double-click on a bar restores the initial ratio (no drag starts).
+        const long long now = detail::NowMs();
+        const bool isDouble = lastPressHandle_ == h
+            && lastPressMs_ > 0 && (now - lastPressMs_) <= 400
+            && std::fabs(e.x - lastPressX_) <= 4.0f
+            && std::fabs(e.y - lastPressY_) <= 4.0f;
+        if (isDouble) {
+            lastPressMs_ = 0;
+            lastPressHandle_ = -1;
+            dragging_ = false;
+            dragHandle_ = -1;
+            resetToInitialRatio();
+            e.accept();
+            return true;
+        }
+        lastPressMs_ = now;
+        lastPressHandle_ = h;
+        lastPressX_ = e.x;
+        lastPressY_ = e.y;
+
         dragging_ = true;
         dragHandle_ = h;
         dragStartPos_ = horizontal_ ? e.x : e.y;
@@ -409,6 +488,54 @@ namespace Kit {
         RequestWindowRedraw();
         e.accept();
         return true;
+    }
+
+    bool Splitter::OnKeyPress(KeyEvent& e) {
+        if (!isEnabled()) return false;
+        const int n = handleCount();
+        if (n <= 0) return false;
+
+        const int handle = std::clamp(focusHandle_, 0, n - 1);
+        const float step = hasModifier(e.modifiers, KeyboardModifiers::Shift) ? 32.0f : 8.0f;
+        float delta = 0.0f;
+        bool extreme = false;
+        bool moveToMin = false;
+
+        if (horizontal_) {
+            // Left-right split: the bar is vertical, so Left / Right adjust it.
+            if (e.key == Key::LeftArrow)       delta = -step;
+            else if (e.key == Key::RightArrow) delta = step;
+            else if (e.key == Key::Home)       { extreme = true; moveToMin = true; }
+            else if (e.key == Key::End)        { extreme = true; moveToMin = false; }
+            else return false;
+        } else {
+            // Top-bottom split: the bar is horizontal, so Up / Down adjust it.
+            if (e.key == Key::UpArrow)         delta = -step;
+            else if (e.key == Key::DownArrow)  delta = step;
+            else if (e.key == Key::Home)       { extreme = true; moveToMin = true; }
+            else if (e.key == Key::End)        { extreme = true; moveToMin = false; }
+            else return false;
+        }
+
+        dragStartSizes_.assign(panes_.size(), 0.0f);
+        for (size_t i = 0; i < panes_.size(); ++i)
+            dragStartSizes_[i] = mainSizeOf(panes_[i]);
+
+        if (extreme) dragHandleBy(handle, moveToMin ? -1.0e6f : 1.0e6f);
+        else         dragHandleBy(handle, delta);
+
+        Invalidate();
+        RequestWindowRedraw();
+        e.accept();
+        return true;
+    }
+
+    void Splitter::OnFocusIn() {
+        RequestWindowRedraw();
+    }
+
+    void Splitter::OnFocusOut() {
+        RequestWindowRedraw();
     }
 
     bool Splitter::OnMouseMove(MouseEvent& e) {

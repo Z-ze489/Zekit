@@ -59,6 +59,8 @@ namespace Kit {
         /// @brief Spacing between children (pixels)
         void SetSpacing(float spacing);
         float spacing() const { return style_.columnGap; }
+        /// @brief Row spacing between wrapped rows (pixels)
+        float rowSpacing() const { return style_.rowGap; }
 
         /// @brief Row and column spacing (corresponds to CSS gap; a single value means both are equal)
         void SetGap(float rowGap, float columnGap);

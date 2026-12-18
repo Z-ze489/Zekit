@@ -12,14 +12,34 @@
 
 namespace Kit {
 
+    class Button;
+
     /// @brief Toolbar
     /// Reads the `toolbar` theme section: `background`, `borderColor`, `dividerColor`, `padding`, `body`.
     class ToolBar : public Panel {
     public:
+        /// @brief Overflow policy when children do not fit the toolbar width.
+        /// Clip (default) keeps the legacy single-row clipped behaviour; Wrap folds extra items
+        /// onto following rows; More moves the items that do not fit into a `»` overflow menu.
+        enum class Overflow {
+            Clip,   /// < legacy: single row, children beyond the right edge are clipped
+            Wrap,   /// < wrap onto multiple rows; toolbar height grows with the row count
+            More    /// < keep one row and put overflowing children into a `»` MenuModal
+        };
+
         // Theme section patched by Kit::style<ToolBar>;
         // declared by the widget so a type is never given a section it does not read.
         static SurfaceStyle& StyleSlot(Theme& t) { return t.toolbar; }
         ToolBar();
+
+        // Overflow
+
+        /// @brief Sets the overflow policy (default Clip, preserving legacy behaviour)
+        void SetOverflow(Overflow mode);
+        /// @brief Current overflow policy
+        Overflow overflow() const { return overflow_; }
+        /// @brief Alias of overflow()
+        Overflow overflowStrategy() const { return overflow_; }
 
         // Content
 
@@ -44,6 +64,14 @@ namespace Kit {
         // Both hintWidth and hintHeight are overridden because LayoutBase's default hint is computed for vertical layout.
         float hintWidth() const override;
         float hintHeight() const override;
+        float hintHeightFor(float availWidth) const override;
+        bool heightDependsOnWidth() const override;
+
+        /// @brief Arranges children according to the active overflow policy
+        void DoLayout() override;
+
+        /// @brief Resizing the toolbar also invalidates its overflow layout and requests a redraw
+        void SetSize(float width, float height) override;
 
         // @brief Re-injects from the `toolbar` theme section (base color / border / divider / padding)
         void ApplyTheme(const Theme& t) override;
@@ -81,8 +109,23 @@ namespace Kit {
             void ApplyTheme(const Theme&) override {}
         };
 
+        /// @brief Whether c is one of the separator strips
+        bool isSeparator(const Widget* c) const;
+        /// @brief Whether c is currently hidden because of the overflow policy
+        bool isOverflowHidden(const Widget* c) const;
+        /// @brief Hides / restores a child under the overflow policy
+        void setOverflowHidden(Widget* c, bool hidden);
+        /// @brief Restores all children hidden by the overflow policy
+        void restoreOverflowHidden();
+        /// @brief Opens the `»` overflow menu built from the currently overflowed children
+        void openOverflowMenu();
+
         std::vector<Strip*> separators_;   /// < separator child widgets (borrowed; addresses are stable)
         SurfaceStyle styleTheme_;          /// < skeleton style injected by the theme (plain value)
+
+        Overflow overflow_ = Overflow::Clip;
+        Button*  moreButton_ = nullptr;           /// < internal `»` button (child, hidden unless More overflows)
+        std::vector<Widget*> hiddenByOverflow_;   /// < children hidden by Wrap/More overflow rules
     };
 
 } // namespace Kit
