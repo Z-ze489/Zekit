@@ -140,6 +140,22 @@ namespace Kit {
         /// derived classes use it to compute natural width.
         float measuredStripWidth() const;
 
+        /// @brief X offset of the strip content inside the content area (default 0 = start-aligned).
+        /// @param availW content available width
+        /// @param usedW width actually occupied by items + separators
+        /// @note Used for horizontal alignment (e.g. Pagination Left/Center/Right).
+        virtual float stripContentOffset(float availW, float usedW) const {
+            (void)availW; (void)usedW;
+            return 0.0f;
+        }
+
+        /// @brief Marks cached item geometry dirty (for subclasses whose geometry inputs change outside item data).
+        void invalidateStripGeometry() const { invalidateGeometry(); }
+
+        /// @brief Called at the start of ensureGeometry(), before the dirty check.
+        /// Derived classes can rebuild their item list when an external layout input (e.g. width) changed.
+        virtual void beforeStripGeometry() const {}
+
         // Derived classes answer "what an item looks like"
 
         /// @brief How wide item i is (must be implemented)

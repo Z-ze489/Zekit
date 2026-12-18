@@ -198,6 +198,7 @@ namespace Kit {
 
     void ItemStripBase::ensureGeometry() const {
         syncStripArea();
+        beforeStripGeometry();
         if (!geomDirty_) return;
 
         geom_.clear();
@@ -262,7 +263,13 @@ namespace Kit {
                 }
             }
 
-            float cx = ax;
+            float totalW = sepTotal;
+            for (std::size_t i = 0; i < n; ++i) totalW += widths[i];
+
+            float offsetX = stripContentOffset(aw, totalW);
+            if (offsetX < 0.0f) offsetX = 0.0f;
+
+            float cx = ax + offsetX;
             for (std::size_t i = 0; i < n; ++i) {
                 if (i > 0 && sepW > 0.0f) cx += sepW;
 
@@ -273,8 +280,8 @@ namespace Kit {
                 geom_.push_back(r);
 
                 cx += iw;
-                geomUsed_ = cx - ax;
             }
+            geomUsed_ = totalW;
         }
         else {
             const float w = aw;

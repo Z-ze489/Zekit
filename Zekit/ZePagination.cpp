@@ -2,6 +2,7 @@
 #include "pch.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdlib>
 #include <string>
@@ -29,7 +30,7 @@ namespace Kit {
     }
 
     Pagination::Pagination() {
-        SetAlign(AlignItems::Center);
+        LayoutBase::SetAlign(AlignItems::Center);
         SetFocusable(true);
         SetDefaultSize(280.0f, 32.0f);
     }
@@ -58,6 +59,13 @@ namespace Kit {
     void Pagination::SetMaxButtons(int count) {
         maxButtons_ = (count > kMinButtons) ? count : kMinButtons;
         rebuildItems();
+        RequestWindowRedraw();
+    }
+
+    void Pagination::SetAlign(Align a) {
+        if (align_ == a) return;
+        align_ = a;
+        invalidateStripGeometry();
         RequestWindowRedraw();
     }
 
@@ -98,13 +106,11 @@ namespace Kit {
         }
         SetCurrentIndexInternal(idx);
 
-        if (idx >= 0) {
-            for (int i = 0; i < static_cast<int>(itemCount()); ++i) {
-                const std::string& lb = itemLabel(i);
-                if (IsPrev(lb))      SetItemEnabled(i, page_ > 1);
-                else if (IsNext(lb)) SetItemEnabled(i, page_ < totalPages_);
-                else if (IsGap(lb))  SetItemEnabled(i, false);
-            }
+        for (int i = 0; i < static_cast<int>(itemCount()); ++i) {
+            const std::string& lb = itemLabel(i);
+            if (IsPrev(lb))      SetItemEnabled(i, page_ > 1);
+            else if (IsNext(lb)) SetItemEnabled(i, page_ < totalPages_);
+            else if (IsGap(lb))  SetItemEnabled(i, false);
         }
     }
 
@@ -112,96 +118,164 @@ namespace Kit {
         return (styleTheme_.itemHeight > 0.0f) ? styleTheme_.itemHeight : kDefaultCell;
     }
 
+    float Pagination::labelSlotWidth(const std::string& label) const {
+        const float cell = cellSize();
+        if (IsPrev(label) || IsNext(label)) return cell * kArrowWidthFactor;
+        if (IsGap(label)) return cell;
+
+        const float padX = (styleTheme_.itemPaddingX > 0.0f) ? styleTheme_.itemPaddingX : 8.0f;
+        const float textW = MeasureStripText(nullptr, label, styleTheme_.item.font);
+        if (textW <= 0.0f) return cell;
+        return std::max(cell, textW + padX);
+    }
+
+    std::vector<std::string> Pagination::buildPageLabels(int slotBudget) const {
+        std::vector<std::string> out;
+        const int n = totalPages_;
+        if (n <= 0) return out;
+
+        const int s = std::max(kMinButtons, slotBudget);
+        if (n <= s) {
+            out.reserve(static_cast<std::size_t>(n));
+            for (int p = 1; p <= n; ++p) out.push_back(PageLabel(p));
+            return out;
+        }
+
+        if (!showEdges_) {
+            // No edges requested: show a contiguous window around the current page (no ellipsis).
+            const int w = std::min(n, s);
+            const int start = std::clamp(page_ - w / 2, 1, n - w + 1);
+            out.reserve(static_cast<std::size_t>(w));
+            for (int p = start; p < start + w; ++p) out.push_back(PageLabel(p));
+            return out;
+        }
+
+        // Edges + two possible ellipses + consecutive window around the current page.
+        int w = s - 4;                  // 1 + N + two gaps
+        if (w < 1) w = 1;
+        const int innerCount = n - 2;
+        if (innerCount <= 0) {
+            out.push_back(PageLabel(1));
+            if (n > 1) out.push_back(PageLabel(n));
+            return out;
+        }
+        if (w > innerCount) w = innerCount;
+
+        int lo = std::clamp(page_ - w / 2, 2, n - w);
+        int hi = lo + w - 1;
+
+        auto containsPage = [&](int l, int h) {
+            return page_ == 1 || page_ == n || (page_ >= l && page_ <= h);
+        };
+
+        // Avoid an ellipsis that hides only a single page (e.g. `1 … 3`): slide the window
+        // away from the edge while keeping the current page visible.
+        if (lo == 3 && lo + 1 <= n - w && containsPage(lo + 1, lo + w)) {
+            ++lo;
+            hi = lo + w - 1;
+        }
+        if (hi == n - 2 && lo - 1 >= 2 && containsPage(lo - 1, hi - 1)) {
+            --lo;
+            --hi;
+        }
+
+        // Slot count for {1} + [lo..hi] + {n} with one ellipsis per non-adjacent gap.
+        auto slotCount = [&](int l, int h) {
+            int slots = 0;
+            int prev = 0;
+            auto addRun = [&](int a, int b) {
+                if (a > b) return;
+                if (prev != 0 && a - prev > 1) ++slots;
+                slots += b - a + 1;
+                prev = b;
+            };
+            addRun(1, 1);
+            addRun(l, h);
+            addRun(n, n);
+            return slots;
+        };
+
+        // When the window touches an edge the adjacent gap disappears, freeing slots:
+        // spend them extending the window toward the interior.
+        while (slotCount(lo, hi) < s) {
+            const bool canL = (lo - 1 >= 2);
+            const bool canR = (hi + 1 <= n - 1);
+            if (!canL && !canR) break;
+            if (canL && canR) {
+                const float mid = (static_cast<float>(lo) + static_cast<float>(hi)) * 0.5f;
+                if (static_cast<float>(page_) < mid) --lo;
+                else ++hi;
+            }
+            else if (canL) --lo;
+            else ++hi;
+        }
+
+        std::vector<int> pages;
+        pages.push_back(1);
+        for (int p = lo; p <= hi; ++p) {
+            if (p > 1 && p < n) pages.push_back(p);
+        }
+        pages.push_back(n);
+        std::sort(pages.begin(), pages.end());
+        pages.erase(std::unique(pages.begin(), pages.end()), pages.end());
+
+        int prev = 0;
+        for (int p : pages) {
+            if (prev != 0 && p - prev > 1) out.push_back(kGapLabel);
+            out.push_back(PageLabel(p));
+            prev = p;
+        }
+        return out;
+    }
+
+    void Pagination::syncLayoutWidth() const {
+        const float w = contentAvailableW();
+        if (std::fabs(w - builtWidth_) > 0.01f) {
+            const_cast<Pagination*>(this)->rebuildItems();
+        }
+    }
+
+    void Pagination::beforeStripGeometry() const {
+        syncLayoutWidth();
+    }
+
     void Pagination::rebuildItems() {
         if (rebuilding_) return;
         rebuilding_ = true;
-
-        const int wantPage = (totalPages_ > 0) ? std::clamp(page_, 1, totalPages_) : 1;
 
         std::vector<std::string> shown;
 
         if (totalPages_ <= 0) {
             ItemStripBase::SetItems(shown);
             SetCurrentIndexInternal(-1);
+            builtWidth_ = contentAvailableW();
             rebuilding_ = false;
             return;
         }
 
-        const bool arrows = showArrows_;
-        if (arrows) {
-            shown.push_back(kPrevLabel);
+        const float avail = contentAvailableW();
+        const float arrowW = showArrows_ ? (2.0f * cellSize() * kArrowWidthFactor) : 0.0f;
+
+        int upper = std::min(maxButtons_, totalPages_ + 2);
+        if (upper < kMinButtons) upper = kMinButtons;
+
+        int chosen = -1;
+        for (int s = upper; s >= kMinButtons; --s) {
+            const std::vector<std::string> labels = buildPageLabels(s);
+            float used = arrowW;
+            for (const std::string& lb : labels) used += labelSlotWidth(lb);
+            if (used <= avail + 0.01f) { chosen = s; break; }
         }
+        if (chosen < 0) chosen = kMinButtons;   // ultra-narrow: minimal usable set (base class compresses if needed)
 
-        const int arrowSlots = arrows ? 2 : 0;
-        const int pageSlots = std::max(1, maxButtons_ - arrowSlots);
-
-        if (totalPages_ <= pageSlots) {
-            for (int p = 1; p <= totalPages_; ++p) shown.push_back(PageLabel(p));
-        }
-        else {
-            const bool edges = showEdges_;
-            const int slotCount = pageSlots;
-            const int capacity = (edges && slotCount >= 2) ? (slotCount - 2) : slotCount;
-
-            int nearCap = capacity;
-            if (edges) nearCap = std::max(1, nearCap - 2);
-            if (nearCap > slotCount) nearCap = slotCount;
-
-            std::vector<int> pages;
-            const int center = std::clamp(wantPage, 1, totalPages_);
-
-            pages.push_back(center);
-            for (int step = 1; static_cast<int>(pages.size()) < nearCap; ++step) {
-                bool added = false;
-                const int right = center + step;
-                const int left = center - step;
-
-                if (right <= totalPages_ && static_cast<int>(pages.size()) < nearCap) {
-                    pages.push_back(right);
-                    added = true;
-                }
-                if (left >= 1 && static_cast<int>(pages.size()) < nearCap) {
-                    pages.push_back(left);
-                    added = true;
-                }
-                if (!added) break;
-            }
-
-            if (edges) {
-                pages.push_back(1);
-                pages.push_back(totalPages_);
-            }
-
-            std::sort(pages.begin(), pages.end());
-            pages.erase(std::unique(pages.begin(), pages.end()), pages.end());
-
-            while (static_cast<int>(pages.size()) > slotCount) {
-                int worst = -1;
-                int worstDist = -1;
-                for (int i = 0; i < static_cast<int>(pages.size()); ++i) {
-                    if (pages[i] == center) continue;
-                    const int dist = std::abs(pages[i] - center);
-                    if (dist > worstDist) { worstDist = dist; worst = i; }
-                }
-                if (worst < 0) break;
-                pages.erase(pages.begin() + worst);
-            }
-
-            int prev = 0;
-            for (int p : pages) {
-                if (prev != 0 && p - prev > 1) shown.push_back(kGapLabel);
-                shown.push_back(PageLabel(p));
-                prev = p;
-            }
-        }
-
-        if (arrows) {
-            shown.push_back(kNextLabel);
-        }
+        const std::vector<std::string> pageLabels = buildPageLabels(chosen);
+        if (showArrows_) shown.push_back(kPrevLabel);
+        shown.insert(shown.end(), pageLabels.begin(), pageLabels.end());
+        if (showArrows_) shown.push_back(kNextLabel);
 
         ItemStripBase::SetItems(shown);
-
         syncCurrentItem();
+        builtWidth_ = avail;
 
         rebuilding_ = false;
     }
@@ -209,17 +283,7 @@ namespace Kit {
     float Pagination::measureStripItem(int index) const {
         const float cell = cellSize();
         if (index < 0 || index >= static_cast<int>(itemCount())) return cell;
-
-        const std::string& lb = itemLabel(index);
-
-        if (IsPrev(lb) || IsNext(lb)) return cell * kArrowWidthFactor;
-
-        if (IsGap(lb)) return cell;
-
-        const float padX = (styleTheme_.itemPaddingX > 0.0f) ? styleTheme_.itemPaddingX : 8.0f;
-        const float textW = MeasureStripText(nullptr, lb, styleTheme_.item.font);
-        if (textW <= 0.0f) return cell;
-        return std::max(cell, textW + padX);
+        return labelSlotWidth(itemLabel(index));
     }
 
     void Pagination::ApplyTheme(const Theme& t) {
@@ -228,6 +292,69 @@ namespace Kit {
         activeInk_ = t.onPrimary;
         if (activeInk_.a <= 0.0f)
             activeInk_ = styleTheme_.itemActive.colors.get(WidgetState::Normal).text;
+
+        // Font / item height / padding may have changed -> recompute folding.
+        builtWidth_ = -1.0f;
+        rebuildItems();
+    }
+
+    float Pagination::stripContentOffset(float availW, float usedW) const {
+        const float spare = availW - usedW;
+        if (spare <= 0.0f) return 0.0f;
+        switch (align_) {
+        case Align::Left:   return 0.0f;
+        case Align::Right:  return spare;
+        case Align::Center: return spare * 0.5f;
+        }
+        return spare * 0.5f;
+    }
+
+    void Pagination::Paint(FrameCollector& fc) const {
+        ItemStripBase::Paint(fc);
+
+        // Focus ring: 2px primary rounded outline around the whole control while focused
+        // (same visual language as TabView / ListView / TreeView).
+        if (isEnabled() && hasFocus()) {
+            const Theme& th = fc.GetTheme();
+            drawutil::PaintBox(fc, x(), y(), width(), height(), styleTheme_.radius, 2.0f,
+                th.primary, Color4f{ 0.0f, 0.0f, 0.0f, 0.0f });
+        }
+    }
+
+    bool Pagination::OnKeyPress(KeyEvent& e) {
+        if (!isEnabled()) return false;
+        if (totalPages_ <= 0) return false;
+
+        int target = page_;
+        switch (e.key) {
+        case Key::LeftArrow:
+        case Key::PageUp:
+            target = page_ - 1;
+            break;
+        case Key::RightArrow:
+        case Key::PageDown:
+            target = page_ + 1;
+            break;
+        case Key::Home:
+            target = 1;
+            break;
+        case Key::End:
+            target = totalPages_;
+            break;
+        default:
+            return false;
+        }
+
+        target = std::clamp(target, 1, totalPages_);
+        if (target != page_) {
+            page_ = target;
+            rebuildItems();
+            if (onPageChanged_)     onPageChanged_(*this, page_);
+            if (onPageChangedSelf_) onPageChangedSelf_(*this);
+            RequestWindowRedraw();
+        }
+        e.accept();
+        return true;
     }
 
     void Pagination::paintStripItem(FrameCollector& fc, int index, const ItemRect& r) const {
@@ -295,13 +422,6 @@ namespace Kit {
         }
 
         if (fg.a <= 0.0f) fg = styleTheme_.item.colors.get(WidgetState::Normal).text;
-
-        if (widgetEnabled && hasFocus() && active) {
-            // Active page has a solid primary block, so use the inverted ink for the focus bar.
-            const Color4f mark = (activeInk_.a > 0.0f) ? activeInk_ : styleTheme_.itemActiveColor;
-            drawutil::PaintRoundedRect(fc, r.x + 4.0f, r.y + r.h - 3.0f,
-                std::max(0.0f, r.w - 8.0f), 2.0f, 1.0f, mark);
-        }
 
         const FontDesc& font = styleTheme_.item.font;
         const TextMetrics tm = fc.MeasureText(lb, font);
