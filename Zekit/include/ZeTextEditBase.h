@@ -388,15 +388,22 @@ namespace Kit {
             std::size_t selAnchor = 0;
         };
         // Pushes the current state onto the undo stack before a mutation.
-        // coalesce: this is a plain typed character and may merge into the previous run if < 500 ms
+        // coalesce: this edit may merge into the previous run if < 500 ms, the run kind matches
         // and no caret/selection/other action happened in between.
-        void pushUndoState(bool coalesce);
+        // kind: 1 = typed character, 2 = Backspace, 3 = Delete (0 = non-coalescing).
+        void pushUndoState(bool coalesce, int coalesceKind = 1);
         // Restores a snapshot without touching the stacks; fires changed().
         void restoreUndoState(UndoSnapshot s);
         // Ends an active typing merge run (any caret/selection move or non-typing action calls this).
         void breakTypingCoalesce();
         // Internal insert with explicit coalescing flag (OnCharInput uses true, all others false).
         void insertTextImpl(const std::string& utf8, bool coalesce);
+        // Erases byte range [lo, hi) on character boundaries, recording one undo snapshot (optionally coalesced).
+        void eraseRange(std::size_t lo, std::size_t hi, bool coalesce, int coalesceKind);
+        // Word-wise caret movement (dir: -1 left / +1 right); select keeps the selection anchor.
+        void moveWord(int dir, bool select);
+        // Word-wise deletion (before: true = Ctrl+Backspace, false = Ctrl+Delete).
+        void deleteWord(bool before);
         // Deletes the current selection without recording history; caller records first.
         void deleteSelectionRaw();
         void trimUndoStack(std::vector<UndoSnapshot>& stack);
@@ -453,6 +460,17 @@ namespace Kit {
         mutable bool  hasDrag_ = false;
         mutable bool  dragging_ = false;       // Mouse drag-select in progress (left button held, moving inside)
 
+        // Click counting (double-click selects a word, triple-click selects a line) + word-drag state.
+        float lastClickX_ = 0.0f;
+        float lastClickY_ = 0.0f;
+        unsigned long long lastClickMs_ = 0;
+        int   lastClickCount_ = 0;
+        mutable bool hasClickSelect_ = false;  // Pending double/triple-click selection (applied at paint time)
+        mutable int  pendingClickCount_ = 0;   // 2 = word, 3 = line
+        mutable bool dragByWord_ = false;      // Drag extends the selection word by word
+        mutable std::size_t wordAnchorLo_ = 0; // Initial double-click word range (bytes)
+        mutable std::size_t wordAnchorHi_ = 0;
+
         // Vertical moves (up/down) convert the target column x to a byte index at paint time, same deferred path as "point".
         // vertRun_ keeps the ORIGINAL column during repeated presses, otherwise moving to a short line loses the column.
         mutable int   pendingVertDelta_ = 0;   // Pending vertical line offset (0 = none)
@@ -481,8 +499,9 @@ namespace Kit {
         std::vector<UndoSnapshot> undoStack_;
         std::vector<UndoSnapshot> redoStack_;
         int undoLimit_ = 100;
-        bool coalesceActive_ = false;                 // Previous edit was a plain typed character
-        unsigned long long coalesceTimeMs_ = 0;       // Timestamp of the last typed character in the run
+        bool coalesceActive_ = false;                 // Previous edit was a mergeable edit
+        int  coalesceKind_ = 0;                       // 1 typed / 2 Backspace / 3 Delete / 0 none
+        unsigned long long coalesceTimeMs_ = 0;       // Timestamp of the last mergeable edit in the run
 
         std::function<void(const std::string&)> onReturn_;
         std::function<void(const std::string&)> onTextChanged_;
