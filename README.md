@@ -269,6 +269,14 @@ ZEKIT_APP_ENTRY(myApp) {
 }
 ```
 
+### Recently added APIs
+
+- `TabView::SetClosable(bool)` / `RemoveTab(int)` — `<ZeTabView.h>`: `tabs.SetClosable(true); tabs.RemoveTab(0);`
+- `ToolBar::SetOverflow(Overflow::{Clip, Wrap, More})` — `<ZeToolBar.h>`: `bar.SetOverflow(Kit::ToolBar::Overflow::More);`
+- `Splitter::SetInitialRatio(float)` / `SetHandleFocusable(bool)` — `<ZeSplitter.h>`: `split.SetInitialRatio(0.3f); split.SetHandleFocusable(true);`
+- `FileDialog` built-in fallback — `<ZeFileDialog.h>`: works without zenity/kdialog; override with `ZEKIT_FILE_DIALOG=builtin` (or `native` / `auto`).
+- `MenuBar` keyboard mode — `<ZeMenuBar.h>`: F10 or Alt enters menu-bar keyboard navigation from any focused widget (`isKeyboardActive()`).
+
 ## Documentation
 
 The manual — architecture notes, per-widget reference, layout and theme guides —

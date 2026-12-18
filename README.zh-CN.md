@@ -221,6 +221,14 @@ int main() {
 手写 `int main()` 出来的是控制台程序。想要窗口程序（Windows 上不弹黑窗）且各端一份代码，
 用 `<ZekitApp.h>` 的 `ZEKIT_APP_ENTRY(name) { ... }`。
 
+### 最近新增的 API
+
+- `TabView::SetClosable(bool)` / `RemoveTab(int)` —— `<ZeTabView.h>`：`tabs.SetClosable(true); tabs.RemoveTab(0);`
+- `ToolBar::SetOverflow(Overflow::{Clip, Wrap, More})` —— `<ZeToolBar.h>`：`bar.SetOverflow(Kit::ToolBar::Overflow::More);`
+- `Splitter::SetInitialRatio(float)` / `SetHandleFocusable(bool)` —— `<ZeSplitter.h>`：`split.SetInitialRatio(0.3f); split.SetHandleFocusable(true);`
+- `FileDialog` 内建回退 —— `<ZeFileDialog.h>`：无 zenity/kdialog 时自动用内建对话框；`ZEKIT_FILE_DIALOG=builtin`（或 `native` / `auto`）可强制指定。
+- `MenuBar` 键盘模式 —— `<ZeMenuBar.h>`：任意焦点下按 F10 或 Alt 进入菜单栏键盘导航（`isKeyboardActive()`）。
+
 ## 文档
 
 手册以 **Zekit Guide** 的形式发布：独立离线阅读器，随每个
