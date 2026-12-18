@@ -2,6 +2,7 @@
 #include "pch.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <string>
 #include <utility>
@@ -9,6 +10,7 @@
 
 #include "include/ZeSidebar.h"
 #include "include/Zekit.h"
+#include "ZeValueAnim.h"
 
 #include "ZeDrawUtil.h"
 #include "ZeFrameCollector.h"
@@ -108,22 +110,125 @@ namespace Kit {
         if (collapsed_ == collapsed) return;
         collapsed_ = collapsed;
 
+        float target = 0.0f;
         if (collapsed_) {
             const float w = width();
             expandedWidth_ = (w > collapsedWidth_) ? w : 0.0f;
-            SetDefaultSize(collapsedWidth_, 0.0f);
-            SetWidth(collapsedWidth_);
+            target = collapsedWidth_;
         }
         else {
-            const float back = (expandedWidth_ > 0.0f) ? expandedWidth_ : kFallbackW;
-            SetDefaultSize(kFallbackW, 0.0f);
-            SetWidth(back);
+            target = (expandedWidth_ > 0.0f) ? expandedWidth_ : kFallbackW;
+        }
+
+        if (animated_) {
+            startWidthAnimation(target);
+        }
+        else {
+            if (collapsed_) {
+                SetDefaultSize(collapsedWidth_, 0.0f);
+                SetWidth(collapsedWidth_);
+            }
+            else {
+                SetDefaultSize(kFallbackW, 0.0f);
+                SetWidth(target);
+            }
         }
 
         syncPadding();
 
         Invalidate();
         notifyLayoutInputChanged();
+        RequestWindowRedraw();
+    }
+
+    void Sidebar::SetAnimation(bool on) {
+        if (animated_ == on) {
+            RequestWindowRedraw();
+            return;
+        }
+        animated_ = on;
+        if (!on && animating_) {
+            const float target = animToW_;
+            applyFinalWidth(target);
+            Invalidate();
+            notifyLayoutInputChanged();
+        }
+        RequestWindowRedraw();
+    }
+
+    void Sidebar::SetAnimationDuration(int ms) {
+        animMs_ = (ms < 1) ? 1 : ms;
+        RequestWindowRedraw();
+    }
+
+    float Sidebar::animatedWidthNow() const {
+        const long long now = detail::NowMs();
+        if (now == animSampleMs_) return animSampleW_;
+
+        const long long elapsed = now - animStartMs_;
+        const float dur = static_cast<float>(animMs_);
+        float t = (dur <= 0.0f) ? 1.0f : static_cast<float>(elapsed) / dur;
+        if (t < 0.0f) t = 0.0f;
+        if (t >= 1.0f) {
+            animSampleMs_ = now;
+            animSampleW_ = animToW_;
+            return animSampleW_;
+        }
+        const float e = 1.0f - std::pow(1.0f - t, 3.0f);
+        animSampleMs_ = now;
+        animSampleW_ = animFromW_ + (animToW_ - animFromW_) * e;
+        return animSampleW_;
+    }
+
+    void Sidebar::applyFinalWidth(float target) {
+        animating_ = false;
+        animSampleMs_ = -1;
+
+        const float wantDefault = collapsed_ ? collapsedWidth_ : kFallbackW;
+        if (std::fabs(defaultWidth() - wantDefault) > 0.01f)
+            SetDefaultSize(wantDefault, 0.0f);
+        if (std::fabs(width() - target) > 0.01f || std::fabs(prefWidth() - target) > 0.01f)
+            SetWidth(target);
+    }
+
+    void Sidebar::startWidthAnimation(float target) {
+        const float from = (width() > 0.0f) ? width() : target;
+        animFromW_ = from;
+        animToW_ = target;
+        animStartMs_ = detail::NowMs();
+        animSampleMs_ = -1;
+        animSampleW_ = from;
+
+        const float wantDefault = collapsed_ ? collapsedWidth_ : kFallbackW;
+        if (std::fabs(defaultWidth() - wantDefault) > 0.01f)
+            SetDefaultSize(wantDefault, 0.0f);
+
+        if (std::fabs(from - target) <= 0.5f) {
+            applyFinalWidth(target);
+            return;
+        }
+
+        animating_ = true;
+        // Clear the pref width so layout asks hintWidth() (our eased width) each frame,
+        // while keeping the widget's current width unchanged right after the call.
+        Widget::SetWidth(0.0f);
+        LayoutAccess::SetActual(*this, from, height());
+    }
+
+    void Sidebar::stepAnimation() const {
+        if (!animating_) return;
+
+        const long long now = detail::NowMs();
+        const long long elapsed = now - animStartMs_;
+        if (elapsed >= animMs_) {
+            animating_ = false;
+            Sidebar* self = const_cast<Sidebar*>(this);
+            self->applyFinalWidth(animToW_);
+            return;
+        }
+
+        // Keep the parent layout ticking (width changes every frame) and request the next frame.
+        const_cast<Sidebar*>(this)->notifyLayoutInputChanged();
         RequestWindowRedraw();
     }
 
@@ -204,6 +309,7 @@ namespace Kit {
     }
 
     float Sidebar::hintWidth() const {
+        if (animating_) return animatedWidthNow();
         if (prefWidth() > 0.0f) return prefWidth();
         if (collapsed_) return collapsedWidth_;
 
@@ -225,6 +331,8 @@ namespace Kit {
     }
 
     void Sidebar::Paint(FrameCollector& fc) const {
+        stepAnimation();
+
         const float w = width();
         const float h = height();
         if (w <= 0.0f || h <= 0.0f) return;
@@ -237,6 +345,9 @@ namespace Kit {
         if (ss.borderWidth > 0.0f && ss.borderColor.a > 0.0f)
             drawutil::PaintBox(fc, x(), y(), w, h, 0.0f, ss.borderWidth, ss.borderColor,
                 Color4f{ 0.0f, 0.0f, 0.0f, 0.0f });
+
+        // Content (divider / header / items / footer) stays off while the collapse/expand animation runs.
+        if (animating_) return;
 
         if (ss.dividerColor.a > 0.0f && !collapsed_) {
             const float dw = (ss.dividerWidth > 0.0f) ? ss.dividerWidth : 1.0f;

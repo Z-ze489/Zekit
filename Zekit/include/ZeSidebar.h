@@ -64,9 +64,25 @@ namespace Kit {
         // Collapse
 
         /// @brief Collapses to a narrow edge (only the accent bar and a short label of the current item remain)
+        /// @note With animation enabled (default), the width eases to the target over animationDuration() ms;
+        /// content is not painted while the animation is running.
         void SetCollapsed(bool collapsed);
         /// @brief Whether it is collapsed
         bool isCollapsed() const { return collapsed_; }
+
+        /// @brief Enables / disables the collapse / expand easing animation (default on, 160ms)
+        void SetAnimation(bool on);
+        /// @brief Whether the collapse / expand animation is enabled
+        bool animationEnabled() const { return animated_; }
+        /// @brief Sets the animation duration in milliseconds (clamped to >= 1)
+        void SetAnimationDuration(int ms);
+        /// @brief Current animation duration in milliseconds
+        int animationDuration() const { return animMs_; }
+        /// @brief Whether a collapse / expand animation is running right now
+        bool isAnimating() const { return animating_; }
+
+        /// @brief Keeps requesting frames while the collapse / expand animation is running
+        bool wantsAnimationFrame() const override { return animating_; }
 
         /// @brief Width in the collapsed state (pixels, default 48)
         void SetCollapsedWidth(float w);
@@ -123,6 +139,15 @@ namespace Kit {
         /// Call syncPadding after changing header or footer heights; this class does not override geometry.
         void syncPadding();
 
+        /// @brief Starts an eased width animation toward target (clears pref width while keeping current width)
+        void startWidthAnimation(float target);
+        /// @brief Lands exactly on the target width and restores the pref/default size
+        void applyFinalWidth(float target);
+        /// @brief Samples the eased current width for the current millisecond (cached per ms)
+        float animatedWidthNow() const;
+        /// @brief Advances / finishes the animation during paint
+        void stepAnimation() const;
+
         std::string header_;
         std::string footer_;
         float headerHeight_ = 0.0f;      /// < 0 = follow the theme
@@ -131,6 +156,15 @@ namespace Kit {
         bool  collapsed_ = false;
         float collapsedWidth_ = 48.0f;
         float expandedWidth_ = 0.0f;     /// < width before collapsing (used to restore on expand)
+
+        bool  animated_ = true;
+        int   animMs_ = 160;
+        mutable bool  animating_ = false;
+        mutable float animFromW_ = 0.0f;
+        mutable float animToW_ = 0.0f;
+        mutable long long animStartMs_ = 0;
+        mutable long long animSampleMs_ = -1;
+        mutable float animSampleW_ = 0.0f;
 
         float   indicatorWidth_ = 3.0f;
         Color4f indicatorColor_{ 0.0f, 0.0f, 0.0f, 0.0f };
