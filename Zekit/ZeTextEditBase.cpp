@@ -387,6 +387,63 @@ namespace Kit {
             }
             return nextWordBoundary(text, b[k]);
         }
+
+        // ---- Find helpers (UTF-8 code-point walking; no byte cutting) ----
+        struct Utf8CharPos {
+            std::size_t byte = 0;
+            char32_t    cp = 0;
+        };
+
+        // Decodes UTF-8 into (byte offset, code point) pairs and appends a sentinel at s.size().
+        std::vector<Utf8CharPos> decodeUtf8Chars(std::string_view s) {
+            std::vector<Utf8CharPos> out;
+            out.reserve(s.size() + 1);
+            std::size_t i = 0;
+            const std::size_t n = s.size();
+            while (i < n) {
+                const unsigned char c = static_cast<unsigned char>(s[i]);
+                std::size_t len = 1;
+                char32_t cp = c;
+                if (c < 0x80) {
+                    len = 1; cp = c;
+                } else if ((c >> 5) == 0x6) {
+                    len = 2; cp = c & 0x1F;
+                } else if ((c >> 4) == 0xE) {
+                    len = 3; cp = c & 0x0F;
+                } else if ((c >> 3) == 0x1E) {
+                    len = 4; cp = c & 0x07;
+                } else {
+                    len = 1; cp = c;
+                }
+                if (i + len > n) {
+                    len = 1;
+                    cp = c;
+                } else {
+                    bool ok = true;
+                    for (std::size_t k = 1; k < len; ++k) {
+                        const unsigned char cc = static_cast<unsigned char>(s[i + k]);
+                        if ((cc & 0xC0) != 0x80) { ok = false; break; }
+                        cp = (cp << 6) | (cc & 0x3F);
+                    }
+                    if (!ok) { len = 1; cp = c; }
+                }
+                out.push_back(Utf8CharPos{ i, cp });
+                i += len;
+            }
+            out.push_back(Utf8CharPos{ n, 0 });
+            return out;
+        }
+
+        char32_t foldCaseCp(char32_t c) {
+            if (c >= 'A' && c <= 'Z') return c + 32;
+            // Latin-1 Supplement uppercase (À-Ö, Ø-Þ)
+            if (c >= 0x00C0 && c <= 0x00DE && c != 0x00D7) return c + 0x20;
+            // Greek uppercase (Α-Ω minus final sigma gap)
+            if (c >= 0x0391 && c <= 0x03AB && c != 0x03A2) return c + 0x20;
+            // Cyrillic uppercase (А-Я)
+            if (c >= 0x0410 && c <= 0x042F) return c + 0x20;
+            return c;
+        }
     }
 
     TextEditBase::TextEditBase(std::string placeholder) : TextWidget(std::string()) {
@@ -658,6 +715,68 @@ namespace Kit {
         const std::size_t lo = std::min(selAnchor_, caret_);
         const std::size_t hi = std::max(selAnchor_, caret_);
         return text_.substr(lo, hi - lo);
+    }
+
+    std::vector<MatchRange> TextEditBase::FindMatches(const std::string& needle,
+        bool caseSensitive) const {
+        std::vector<MatchRange> result;
+        if (needle.empty() || text_.empty()) return result;
+
+        const std::vector<Utf8CharPos> hay = decodeUtf8Chars(text_);
+        const std::vector<Utf8CharPos> pat = decodeUtf8Chars(needle);
+        const std::size_t hn = hay.size() - 1;   // sentinel excluded
+        const std::size_t pn = pat.size() - 1;
+        if (pn == 0 || pn > hn) return result;
+
+        auto eq = [caseSensitive](char32_t a, char32_t b) {
+            if (a == b) return true;
+            if (caseSensitive) return false;
+            return foldCaseCp(a) == foldCaseCp(b);
+        };
+
+        std::size_t i = 0;
+        while (i + pn <= hn) {
+            bool match = true;
+            for (std::size_t k = 0; k < pn; ++k) {
+                if (!eq(hay[i + k].cp, pat[k].cp)) { match = false; break; }
+            }
+            if (match) {
+                result.push_back(MatchRange{ hay[i].byte, hay[i + pn].byte });
+                i += pn;   // non-overlapping, ascending
+            } else {
+                ++i;
+            }
+        }
+        return result;
+    }
+
+    void TextEditBase::SetMatchHighlights(const std::vector<MatchRange>& all, int currentIndex) {
+        matchHighlights_ = all;
+        matchCurrent_ = (currentIndex >= 0 && static_cast<std::size_t>(currentIndex) < all.size())
+            ? currentIndex : -1;
+        RequestWindowRedraw();
+    }
+
+    void TextEditBase::ClearMatchHighlights() {
+        if (matchHighlights_.empty() && matchCurrent_ < 0) return;
+        matchHighlights_.clear();
+        matchCurrent_ = -1;
+        RequestWindowRedraw();
+    }
+
+    void TextEditBase::SelectRange(std::size_t begin, std::size_t end) {
+        std::size_t lo = std::min(begin, end);
+        std::size_t hi = std::max(begin, end);
+        const std::vector<std::size_t> b = Utf8Boundaries(text_);
+        lo = snapToBoundary(b, std::min(lo, text_.size()));
+        hi = snapToBoundary(b, std::min(hi, text_.size()));
+        cancelVerticalPending();
+        breakTypingCoalesce();
+        selAnchor_ = lo;
+        caret_ = hi;
+        resetBlink();
+        requestCaretVisible();
+        RequestWindowRedraw();
     }
 
     bool TextEditBase::Copy() const {
@@ -945,6 +1064,46 @@ namespace Kit {
         scrollX_ = std::min(std::max(scrollX_, 0.0f), maxX);
     }
 
+    void TextEditBase::paintMatchHighlights(FrameCollector& fc,
+        float offX, float offY) const {
+        (void)offX;
+        if (matchHighlights_.empty() || text_.empty()) return;
+        if (layout_.lines.empty() || layout_.lineHeight <= 0.0f) return;
+
+        const Theme& th = fc.GetTheme();
+        const Color4f allColor = th.primary.withAlpha(0.12f);
+        const Color4f curColor = th.primary.withAlpha(0.32f);
+        const float lh = layout_.lineHeight;
+        const float baseY = layout_.areaY + offY - scrollY_;
+        const float viewTop = layout_.areaY;
+        const float viewBottom = layout_.areaY + layout_.areaH;
+
+        for (std::size_t mi = 0; mi < matchHighlights_.size(); ++mi) {
+            const MatchRange& m = matchHighlights_[mi];
+            if (m.end <= m.begin) continue;
+            const bool current = (static_cast<int>(mi) == matchCurrent_);
+            for (const EditLine& ln : layout_.lines) {
+                if (ln.end <= m.begin) continue;
+                if (ln.begin >= m.end) break;
+                const float ly = baseY + ln.top;
+                if (ly + lh < viewTop || ly > viewBottom) continue;
+                const std::size_t a = std::max(m.begin, ln.begin);
+                const std::size_t b = std::min(m.end, ln.end);
+                if (b <= a) continue;
+                const float baseX = layout_.areaX
+                    + drawutil::LineAlignX(textStyle_.hAlign, layout_.areaW, ln.width) - scrollX_;
+                const float x0 = baseX + linePrefixWidth(fc, ln, a);
+                const float x1 = baseX + linePrefixWidth(fc, ln, b);
+                if (x1 <= x0) continue;
+                fc.AddRect(x0, ly, x1 - x0, lh, current ? curColor : allColor);
+                if (current && a == m.begin) {
+                    const float barW = std::min(2.0f, x1 - x0);
+                    fc.AddRect(x0, ly, barW, lh, th.primary);
+                }
+            }
+        }
+    }
+
     void TextEditBase::paintSelection(FrameCollector& fc,
         float offX, float offY) const {
         (void)offX;
@@ -953,6 +1112,12 @@ namespace Kit {
 
         const std::size_t lo = std::min(selAnchor_, caret_);
         const std::size_t hi = std::max(selAnchor_, caret_);
+        // The current find match is already painted by paintMatchHighlights; avoid double-blending.
+        if (!matchHighlights_.empty() && matchCurrent_ >= 0 &&
+            static_cast<std::size_t>(matchCurrent_) < matchHighlights_.size()) {
+            const MatchRange& cm = matchHighlights_[static_cast<std::size_t>(matchCurrent_)];
+            if (lo == cm.begin && hi == cm.end) return;
+        }
         const float lh = layout_.lineHeight;
         const float baseY = layout_.areaY + offY - scrollY_;
         const Color4f hl(0.15f, 0.45f, 0.95f, 0.24f);
@@ -1078,6 +1243,7 @@ namespace Kit {
         // Clip to the content rect (inside padding and any leading gutter): horizontal/vertical
         // scrolling must never draw text into the padding or over the border.
         fc.PushClip(cx, cy, cw, ch);
+        paintMatchHighlights(fc, offX, offY);
         paintSelection(fc, offX, offY);
         paintLines(fc, offX, offY);
         paintComposition(fc, offX, offY);
