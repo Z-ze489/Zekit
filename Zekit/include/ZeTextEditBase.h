@@ -62,8 +62,33 @@ namespace Kit {
 
         // Sets the text, moves the caret to the end, collapses the selection and fires OnTextChanged.
         // Shadows the non-virtual TextWidget::SetText; call it to set text and follow the caret to the end.
+        // Also clears both undo and redo history (external assignment starts a new document state).
         void SetText(const std::string& text);
         using TextWidget::Text;              // Text() comes straight from the base
+
+        // Clears the content (same as SetText(""), also clears undo/redo history).
+        void Clear() { SetText(std::string()); }
+
+        // Public editing helpers shared by all derived widgets; each edit is recorded in undo history.
+        // InsertText inserts at the caret (replacing any selection), AppendText appends at the end.
+        void InsertText(const std::string& utf8) { insertText(utf8); }
+        void AppendText(const std::string& utf8);
+
+        // -------------------------------------------------------------------
+        // Undo / redo history
+        // -------------------------------------------------------------------
+        // Undo/Redo restore the full text plus caret and selection; return true iff state changed.
+        // Read-only widgets reject both (return false) without touching history.
+        bool Undo();
+        bool Redo();
+        // Whether an undo / redo step is available.
+        bool canUndo() const { return !undoStack_.empty(); }
+        bool canRedo() const { return !redoStack_.empty(); }
+        // Drops both stacks and ends any active typing merge run.
+        void ClearUndoHistory();
+        // Maximum number of undo steps (default 100; n <= 0 is treated as 1); oldest entries are dropped.
+        void SetUndoLimit(int n);
+        int UndoLimit() const { return undoLimit_; }
 
         // Sets the placeholder text (shown when content is empty)
         void SetPlaceholder(const std::string& text) { placeholder_ = text;  RequestWindowRedraw();}
@@ -356,6 +381,26 @@ namespace Kit {
         // Computes horizontal/vertical alignment offsets of the text block, converting the content area's leftover space into a start point.
         void blockOffsets(float& offsetX, float& offsetY) const;
 
+        // ---- Undo / redo internals ----
+        struct UndoSnapshot {
+            std::string text;
+            std::size_t caret = 0;
+            std::size_t selAnchor = 0;
+        };
+        // Pushes the current state onto the undo stack before a mutation.
+        // coalesce: this is a plain typed character and may merge into the previous run if < 500 ms
+        // and no caret/selection/other action happened in between.
+        void pushUndoState(bool coalesce);
+        // Restores a snapshot without touching the stacks; fires changed().
+        void restoreUndoState(UndoSnapshot s);
+        // Ends an active typing merge run (any caret/selection move or non-typing action calls this).
+        void breakTypingCoalesce();
+        // Internal insert with explicit coalescing flag (OnCharInput uses true, all others false).
+        void insertTextImpl(const std::string& utf8, bool coalesce);
+        // Deletes the current selection without recording history; caller records first.
+        void deleteSelectionRaw();
+        void trimUndoStack(std::vector<UndoSnapshot>& stack);
+
         // ---- IME internals ----
         // Activates the IME context; call once on focus.
         void activateIme();
@@ -431,6 +476,13 @@ namespace Kit {
         unsigned long long imeLastCommitMs_ = 0;   // Last commit time (dedup window)
         std::u32string imePending_;           // Pending re-sent code points (two-channel dedup)
         unsigned long long imePendingMs_ = 0;      // Start of the re-send dedup window
+
+        // Undo / redo history: snapshots are "before edit" states; redo stores the state overwritten by undo.
+        std::vector<UndoSnapshot> undoStack_;
+        std::vector<UndoSnapshot> redoStack_;
+        int undoLimit_ = 100;
+        bool coalesceActive_ = false;                 // Previous edit was a plain typed character
+        unsigned long long coalesceTimeMs_ = 0;       // Timestamp of the last typed character in the run
 
         std::function<void(const std::string&)> onReturn_;
         std::function<void(const std::string&)> onTextChanged_;

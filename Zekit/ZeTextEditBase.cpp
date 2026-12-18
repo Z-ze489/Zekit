@@ -245,6 +245,7 @@ namespace Kit {
             scrollY_ = 0.0f;
             ensureCaretVisible_ = false;
         }
+        ClearUndoHistory();
         changed();
         RequestWindowRedraw();
     }
@@ -269,10 +270,34 @@ namespace Kit {
     }
 
     void TextEditBase::insertText(const std::string& utf8) {
+        insertTextImpl(utf8, false);
+    }
+
+    void TextEditBase::AppendText(const std::string& utf8) {
+        if (readOnly_ || utf8.empty()) return;
+        const std::size_t oldCaret = caret_;
+        const std::size_t oldAnchor = selAnchor_;
+        caret_ = text_.size();
+        selAnchor_ = caret_;
+        const std::size_t before = text_.size();
+        insertText(utf8);
+        if (text_.size() == before) {
+            // Nothing inserted (e.g. max length reached): restore the original caret/selection.
+            caret_ = oldCaret;
+            selAnchor_ = oldAnchor;
+        }
+    }
+
+    void TextEditBase::insertTextImpl(const std::string& utf8, bool coalesce) {
         if (readOnly_) return;
         if (utf8.empty()) return;
         cancelVerticalPending();
-        deleteSelection();
+        bool recorded = false;
+        if (hasSelection()) {
+            pushUndoState(coalesce);
+            recorded = true;
+            deleteSelectionRaw();
+        }
 
         const bool keepNewline = acceptsNewline();
         const int  spaces = std::max(1, tabSpaces());
@@ -305,6 +330,7 @@ namespace Kit {
             }
         }
 
+        if (!recorded) pushUndoState(coalesce);
         text_.insert(caret_, clean);
         caret_ += clean.size();
         selAnchor_ = caret_;
@@ -313,7 +339,7 @@ namespace Kit {
         changed();
     }
 
-    void TextEditBase::deleteSelection() {
+    void TextEditBase::deleteSelectionRaw() {
         if (readOnly_) return;
         if (!hasSelection()) return;
         const std::size_t lo = std::min(selAnchor_, caret_);
@@ -324,6 +350,13 @@ namespace Kit {
         resetBlink();
         requestCaretVisible();
         changed();
+    }
+
+    void TextEditBase::deleteSelection() {
+        if (readOnly_) return;
+        if (!hasSelection()) return;
+        pushUndoState(false);
+        deleteSelectionRaw();
     }
 
     void TextEditBase::eraseChars(bool before, std::size_t count) {
@@ -340,6 +373,7 @@ namespace Kit {
         if (before) {
             if (pos == 0) return;
             if (count > pos) count = pos;
+            pushUndoState(false);
             const std::size_t from = b[pos - count];
             text_.erase(from, caret_ - from);
             caret_ = from;
@@ -347,6 +381,7 @@ namespace Kit {
         else {
             if (pos + count >= b.size()) count = b.size() - 1 - pos;
             if (count == 0) return;
+            pushUndoState(false);
             text_.erase(caret_, b[pos + count] - caret_);
         }
         selAnchor_ = caret_;
@@ -357,6 +392,7 @@ namespace Kit {
 
     void TextEditBase::setCaret(std::size_t byte, bool select) {
         cancelVerticalPending();
+        breakTypingCoalesce();
         const std::vector<std::size_t> b = Utf8Boundaries(text_);
         caret_ = snapToBoundary(b, std::min(byte, text_.size()));
         if (!select) selAnchor_ = caret_;
@@ -367,6 +403,7 @@ namespace Kit {
     void TextEditBase::SelectAll() {
         if (text_.empty()) return;
         cancelVerticalPending();
+        breakTypingCoalesce();
         selAnchor_ = 0;
         caret_ = text_.size();
         resetBlink();
@@ -376,6 +413,7 @@ namespace Kit {
 
     void TextEditBase::ClearSelection() {
         if (!hasSelection()) return;
+        breakTypingCoalesce();
         selAnchor_ = caret_;
         RequestWindowRedraw();
     }
@@ -547,6 +585,7 @@ namespace Kit {
     void TextEditBase::applyPendingInputs(FrameCollector& fc) const {
         if (hasPress_) {
             hasPress_ = false;
+            const_cast<TextEditBase*>(this)->breakTypingCoalesce();
             const std::size_t p = pointToCaret(fc, pressX_, pressY_);
             caret_ = p;
             selAnchor_ = p;
@@ -554,6 +593,7 @@ namespace Kit {
         }
         if (hasDrag_) {
             hasDrag_ = false;
+            const_cast<TextEditBase*>(this)->breakTypingCoalesce();
             caret_ = pointToCaret(fc, dragX_, dragY_);
             ensureCaretVisible_ = true;
         }
@@ -589,6 +629,7 @@ namespace Kit {
             caret_ = byteAtXInLine(fc, ln, vertGoalX_ - lineStartX);
         }
         if (!select) selAnchor_ = caret_;
+        const_cast<TextEditBase*>(this)->breakTypingCoalesce();
         ensureCaretVisible_ = true;
     }
 
@@ -765,6 +806,7 @@ namespace Kit {
     bool TextEditBase::OnMousePress(MouseEvent& e) {
         if (!isEnabled()) return false;
         if (e.button != MouseButton::Left) return false;
+        breakTypingCoalesce();
         float cx = 0.f, cy = 0.f, cw = 0.f, ch = 0.f;
         contentRect(cx, cy, cw, ch);
         cx += leadingContentInset();
@@ -836,6 +878,12 @@ namespace Kit {
 
         if (ctrl && !e.isRepeat) {
             switch (e.key) {
+            case Key::Z:
+                if (shift) Redo(); else Undo();
+                return true;
+            case Key::Y:
+                Redo();
+                return true;
             case Key::V: Paste(); return true;
             case Key::C: Copy();  return true;
             case Key::X: Cut();   return true;
@@ -907,17 +955,19 @@ namespace Kit {
 
         const std::string utf8 = CodepointToUtf8(ch);
         if (utf8.empty()) return true;
-        insertText(utf8);
+        insertTextImpl(utf8, true);
         return true;
     }
 
     void TextEditBase::OnFocusIn() {
+        breakTypingCoalesce();
         resetBlink();
         requestCaretVisible();
         if (!readOnly_) activateIme();
     }
 
     void TextEditBase::OnFocusOut() {
+        breakTypingCoalesce();
         cancelComposition();
     }
 
@@ -941,6 +991,7 @@ namespace Kit {
             text_[lineBegin + remove] == ' ')
             ++remove;
         if (remove == 0) return;
+        pushUndoState(false);
         text_.erase(lineBegin, remove);
         caret_ -= remove;
         selAnchor_ = caret_;
@@ -950,6 +1001,7 @@ namespace Kit {
     }
 
     bool TextEditBase::beginVerticalMove(int delta, bool select) {
+        breakTypingCoalesce();
         if (!vertRun_) {
             vertGoalX_ = caretPixelX_;
             vertRun_ = true;
@@ -1096,6 +1148,83 @@ namespace Kit {
         }
         imePending_.erase(0, 1);
         if (imePending_.empty()) imePendingMs_ = 0;
+        return true;
+    }
+
+    // ---- Undo / redo history ----
+
+    void TextEditBase::trimUndoStack(std::vector<UndoSnapshot>& stack) {
+        const std::size_t limit = static_cast<std::size_t>(std::max(1, undoLimit_));
+        if (stack.size() > limit)
+            stack.erase(stack.begin(), stack.begin() + static_cast<std::ptrdiff_t>(stack.size() - limit));
+    }
+
+    void TextEditBase::breakTypingCoalesce() {
+        coalesceActive_ = false;
+    }
+
+    void TextEditBase::ClearUndoHistory() {
+        undoStack_.clear();
+        redoStack_.clear();
+        coalesceActive_ = false;
+        coalesceTimeMs_ = 0;
+    }
+
+    void TextEditBase::SetUndoLimit(int n) {
+        undoLimit_ = std::max(1, n);
+        trimUndoStack(undoStack_);
+        trimUndoStack(redoStack_);
+    }
+
+    void TextEditBase::pushUndoState(bool coalesce) {
+        const unsigned long long now = nowMs();
+        if (coalesce && coalesceActive_ && now - coalesceTimeMs_ < 500) {
+            coalesceTimeMs_ = now;
+            return;
+        }
+        undoStack_.push_back(UndoSnapshot{ text_, caret_, selAnchor_ });
+        trimUndoStack(undoStack_);
+        redoStack_.clear();
+        coalesceActive_ = coalesce;
+        coalesceTimeMs_ = now;
+    }
+
+    void TextEditBase::restoreUndoState(UndoSnapshot s) {
+        text_ = std::move(s.text);
+        const std::vector<std::size_t> b = Utf8Boundaries(text_);
+        caret_ = snapToBoundary(b, std::min(s.caret, text_.size()));
+        selAnchor_ = snapToBoundary(b, std::min(s.selAnchor, text_.size()));
+        cancelVerticalPending();
+        breakTypingCoalesce();
+        resetBlink();
+        if (hasFocus()) {
+            requestCaretVisible();
+        } else {
+            scrollX_ = 0.0f;
+            scrollY_ = 0.0f;
+            ensureCaretVisible_ = false;
+        }
+        changed();
+        RequestWindowRedraw();
+    }
+
+    bool TextEditBase::Undo() {
+        if (readOnly_ || undoStack_.empty()) return false;
+        redoStack_.push_back(UndoSnapshot{ text_, caret_, selAnchor_ });
+        trimUndoStack(redoStack_);
+        UndoSnapshot s = std::move(undoStack_.back());
+        undoStack_.pop_back();
+        restoreUndoState(std::move(s));
+        return true;
+    }
+
+    bool TextEditBase::Redo() {
+        if (readOnly_ || redoStack_.empty()) return false;
+        undoStack_.push_back(UndoSnapshot{ text_, caret_, selAnchor_ });
+        trimUndoStack(undoStack_);
+        UndoSnapshot s = std::move(redoStack_.back());
+        redoStack_.pop_back();
+        restoreUndoState(std::move(s));
         return true;
     }
 
