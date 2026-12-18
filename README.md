@@ -62,7 +62,7 @@ Three layers, dependency direction fixed at compile time:
 Kit      widget tree / layout / theme / event dispatch / focus     platform-agnostic, one copy
  │
  ├─ Plat  IWindow: window / message pump / input translation / IME / clipboard
- │        Win32, X11
+ │        Win32, X11, Wayland
  │
  └─ Rhi   IBackend: Init / DrawFrame / Resize / Shutdown
           OpenGL, Vulkan, D3D12, EGL
@@ -315,7 +315,7 @@ Zekit/
 | Platform | Status | Notes |
 |---|---|---|
 | Windows 10/11 x64 | **Primary** | D3D12, OpenGL 4.6, Vulkan 1.0+ |
-| Linux x64 | **Supported** | OpenGL via EGL, Vulkan; X11 only (no Wayland yet) |
+| Linux x64 | **Supported** | OpenGL via EGL, Vulkan; X11 and Wayland |
 | macOS / iOS | Source exists, never compiled on real hardware | Metal backend written but unverified |
 | Android | Source exists, last validated on an emulator | Mouse input on 2-in-1 devices unsolved |
 | HarmonyOS | Source exists | Emulator only, not released |
@@ -323,6 +323,19 @@ Zekit/
 Only Windows and Linux are released and supported. The other ports are in the tree
 because the layering made them cheap to write, but they are not offered as working
 targets.
+
+### Linux display backends
+
+Both X11 and Wayland are supported. The Wayland backend is compiled in whenever the
+build finds `wayland-client`, `wayland-egl`, `wayland-cursor`, `xkbcommon` and the
+`wayland-protocols` / `wayland-scanner` toolchain; if any of them is missing the
+build silently keeps the X11 backend only. At run time the backend is chosen from
+the environment: `WAYLAND_DISPLAY` set means Wayland, otherwise X11, and
+`ZEKIT_WINDOW_BACKEND=x11|wayland` forces either one.
+
+On Wayland the client draws through `wl_shm` (software) or EGL, uses `xdg-shell`
+for window state and has no server-side decorations, so windows use the library's
+own `TitleBar`; positioning requests are advisory and subject to the compositor.
 
 ## Why it looks like this
 
