@@ -259,6 +259,31 @@ namespace Kit {
         constexpr float kFdSizeW = 92.0f;
         constexpr float kFdTimeW = 140.0f;
 
+        // Shared row style for the directory list and the file list: both sides must use
+        // the exact same hover/selected colors (from Theme) and the same row height.
+        struct FdRowStyle {
+            Color4f hover{ 0, 0, 0, 0 };
+            Color4f selected{ 0, 0, 0, 0 };
+            float   rowHeight = 28.0f;
+        };
+
+        FdRowStyle ResolveFdRowStyle(const Theme& t) {
+            FdRowStyle s;
+            s.hover = t.table.rowHoverColor;
+            s.selected = t.table.rowSelectedColor;
+            if (s.hover.a <= 0.0f) {
+                s.hover = t.primary;
+                s.hover.a = 0.06f;
+            }
+            if (s.selected.a <= 0.0f) {
+                s.selected = t.primary;
+                s.selected.a = 0.16f;
+            }
+            s.rowHeight = (t.table.rowHeight > 0.0f) ? t.table.rowHeight
+                         : ((t.list.itemHeight > 0.0f) ? t.list.itemHeight : 28.0f);
+            return s;
+        }
+
         class FileRowWidget : public Widget {
         public:
             explicit FileRowWidget(Entry e) : entry_(std::move(e)) {}
@@ -430,21 +455,14 @@ namespace Kit {
                 palette_.headerText = t.table.header.colors.get(WidgetState::Normal).text;
                 palette_.muted = t.muted;
                 palette_.danger = t.danger;
-                palette_.hover = t.table.rowHoverColor;
-                palette_.selected = t.table.rowSelectedColor;
-                if (palette_.hover.a <= 0.0f) {
-                    palette_.hover = t.primary;
-                    palette_.hover.a = 0.06f;
-                }
-                if (palette_.selected.a <= 0.0f) {
-                    palette_.selected = t.primary;
-                    palette_.selected.a = 0.16f;
-                }
+                const FdRowStyle rowStyle = ResolveFdRowStyle(t);
+                palette_.hover = rowStyle.hover;
+                palette_.selected = rowStyle.selected;
                 palette_.background = (t.table.background.a > 0.0f) ? t.table.background : t.surface;
                 palette_.border = (t.table.borderColor.a > 0.0f) ? t.table.borderColor : t.border;
                 palette_.headerBackground = (t.table.headerBackground.a > 0.0f)
                     ? t.table.headerBackground : t.bg;
-                palette_.rowHeight = (t.table.rowHeight > 0.0f) ? t.table.rowHeight : 28.0f;
+                palette_.rowHeight = rowStyle.rowHeight;
 
                 borderColor_ = palette_.border;
                 borderWidth_ = (t.table.borderWidth > 0.0f) ? t.table.borderWidth : 1.0f;
@@ -740,6 +758,129 @@ namespace Kit {
             Color4f               focusColor_{ 0, 0, 0, 0 };
         };
 
+        // Left-hand directory list: a ListView with a 12px horizontal content inset so row
+        // text aligns with the file list (kFdPadX + border inset) and hover/selected fills
+        // never touch the container border. Colors/row height are shared with the file list.
+        class DirListView : public ListView {
+        public:
+            DirListView() {
+                ApplyTheme(Themes::Light());
+            }
+            void ApplyTheme(const Theme& t) override {
+                ListView::ApplyTheme(t);
+                const FdRowStyle rs = ResolveFdRowStyle(t);
+                SetItemHeight(rs.rowHeight);
+                SetItemHoverColor(rs.hover);
+                SetItemSelectedColor(rs.selected);
+                SetPadding(12.0f, 1.0f, 4.0f, 1.0f);
+            }
+        };
+
+        // Secondary (ghost) button: transparent fill + border + body text at rest,
+        // faint neutral tint on hover, slightly stronger tint while pressed.
+        // All colors derive from the active theme so dark mode stays dark.
+        class FdGhostButton : public Button {
+        public:
+            explicit FdGhostButton(std::string text = std::string())
+                : Button(std::move(text)) {
+                ApplyTheme(Themes::Light());
+            }
+            void ApplyTheme(const Theme& t) override {
+                TextWidget::ApplyTheme(t);
+                BoxStyle& b = box();
+                b.shadow.enabled = false;
+                b.outline.enabled = false;
+                b.border.width[Border::Top] = 1.0f;
+                b.border.width[Border::Right] = 1.0f;
+                b.border.width[Border::Bottom] = 1.0f;
+                b.border.width[Border::Left] = 1.0f;
+
+                const Color4f transparent{ 0.0f, 0.0f, 0.0f, 0.0f };
+                const Color4f hoverBg = t.text.withAlpha(0.08f);
+                const Color4f pressedBg = t.text.withAlpha(0.16f);
+                const Color4f border = t.border;
+                const Color4f text = t.text;
+
+                auto set = [&](WidgetState st, const Color4f& bg, const Color4f& bd,
+                               const Color4f& fg) {
+                    ColorSet& c = b.colors.get(st);
+                    c.background = bg;
+                    c.border = bd;
+                    c.text = fg;
+                    c.decoration = fg;
+                    ColorSet& tc = textStyle().colors.get(st);
+                    tc.text = fg;
+                    tc.decoration = fg;
+                };
+                set(WidgetState::Normal, transparent, border, text);
+                set(WidgetState::Hover, hoverBg, border, text);
+                set(WidgetState::Pressed, pressedBg, border, text);
+                set(WidgetState::Focused, transparent, border, text);
+                set(WidgetState::Disabled, transparent, border, t.muted);
+                set(WidgetState::Loading, transparent, border, t.muted);
+            }
+        };
+
+        // Borderless icon-only close button: transparent at rest, 8% neutral hover,
+        // 16% pressed, and a thin 12px "X" stroked with anti-aliased segments.
+        class FdCloseButton : public Button {
+        public:
+            FdCloseButton() : Button(std::string()) {
+                SetFocusable(false);
+                ApplyTheme(Themes::Light());
+            }
+            void ApplyTheme(const Theme& t) override {
+                TextWidget::ApplyTheme(t);
+                iconNormal_ = t.muted;
+                iconHover_ = t.text;
+                BoxStyle& b = box();
+                b.shadow.enabled = false;
+                b.outline.enabled = false;
+                b.border.width[Border::Top] = 0.0f;
+                b.border.width[Border::Right] = 0.0f;
+                b.border.width[Border::Bottom] = 0.0f;
+                b.border.width[Border::Left] = 0.0f;
+                b.radiusMode = RadiusMode::Custom;
+                b.customRadius = 6.0f;
+
+                const Color4f transparent{ 0.0f, 0.0f, 0.0f, 0.0f };
+                const Color4f hoverBg = t.text.withAlpha(0.08f);
+                const Color4f pressedBg = t.text.withAlpha(0.16f);
+                auto set = [&](WidgetState st, const Color4f& bg) {
+                    ColorSet& c = b.colors.get(st);
+                    c.background = bg;
+                    c.border = transparent;
+                    c.text = transparent;
+                    c.decoration = transparent;
+                };
+                set(WidgetState::Normal, transparent);
+                set(WidgetState::Hover, hoverBg);
+                set(WidgetState::Pressed, pressedBg);
+                set(WidgetState::Focused, transparent);
+                set(WidgetState::Disabled, transparent);
+                set(WidgetState::Loading, transparent);
+                for (int i = 0; i < static_cast<int>(WidgetState::Count); ++i)
+                    textStyle().colors.sets[i] = ColorSet{ transparent, transparent,
+                        transparent, transparent };
+            }
+
+        protected:
+            void paintContent(FrameCollector& fc) const override {
+                const float cx = x() + width() * 0.5f;
+                const float cy = y() + height() * 0.5f;
+                const float half = 6.0f;
+                const Color4f c = (isHovered() || isPressed()) ? iconHover_ : iconNormal_;
+                drawutil::PaintThickSegment(fc, cx - half, cy - half,
+                    cx + half, cy + half, 1.6f, c);
+                drawutil::PaintThickSegment(fc, cx + half, cy - half,
+                    cx - half, cy + half, 1.6f, c);
+            }
+
+        private:
+            Color4f iconNormal_{ 0.4f, 0.4f, 0.4f, 1.0f };
+            Color4f iconHover_{ 0.1f, 0.1f, 0.1f, 1.0f };
+        };
+
         // Keyboard filter: Esc cancels globally; Enter confirms when focus is on a plain control.
         class DialogKeyFilter : public EventFilter {
         public:
@@ -814,12 +955,12 @@ namespace Kit {
         Label*       fileNameLabel_ = nullptr;
         Label*       confirmNameLabel_ = nullptr;
         Button*      upBtn_ = nullptr;
-        Button*      closeBtn_ = nullptr;
+        FdCloseButton* closeBtn_ = nullptr;
         Button*      confirmBtn_ = nullptr;
         Button*      cancelBtn_ = nullptr;
         InputBox*    pathInput_ = nullptr;
         InputBox*    fileNameInput_ = nullptr;
-        ListView*    dirList_ = nullptr;
+        DirListView* dirList_ = nullptr;
         FileListView* fileList_ = nullptr;
         ComboBox*    filterCombo_ = nullptr;
         Checkbox*    hiddenCheck_ = nullptr;
@@ -849,7 +990,7 @@ namespace Kit {
             // ---- Root column ----
             root_ = &win_->AddWidget(Panel(FlexDirection::Column));
             root_->SetFillWindow(true);
-            root_->SetPadding(14.0f, 12.0f, 14.0f, 12.0f);
+            root_->SetPadding(14.0f, 12.0f, 12.0f, 12.0f);
             root_->SetGap(8.0f, 8.0f);
             root_->SetBackground(th.bg);
 
@@ -867,8 +1008,8 @@ namespace Kit {
                 titleLabel_->SetTextAlign(TextHAlign::Left, TextVAlign::Middle);
                 titleLabel_->SetBold(true);
 
-                closeBtn_ = &row.AddWidget(Button("X"));
-                closeBtn_->SetSize(32.0f, 26.0f);
+                closeBtn_ = &row.AddWidget(FdCloseButton());
+                closeBtn_->SetSize(26.0f, 26.0f);
                 closeBtn_->SetOnClick([this] { cancel(); });
             }
 
@@ -906,7 +1047,7 @@ namespace Kit {
                 mid.SetPadding(0.0f, 0.0f, 0.0f, 0.0f);
                 mid.SetVerticalPolicy(SizePolicy::Expanding);
 
-                dirList_ = &mid.AddWidget(ListView());
+                dirList_ = &mid.AddWidget(DirListView());
                 dirList_->SetWidth(190.0f);
                 dirList_->SetVerticalPolicy(SizePolicy::Expanding);
                 dirList_->SetOnSelectionChanged([this](Widget&, int idx) {
@@ -964,12 +1105,15 @@ namespace Kit {
                 fileNameInput_->SetOnReturn([this](const std::string&) { confirm(); });
 
                 const bool pickFolder = (desc.mode == FileDialogDesc::Mode::PickFolder);
+                const float btnW = pickFolder ? 126.0f : 96.0f;
                 confirmBtn_ = &row.AddWidget(Button(pickFolder ? "选择此文件夹" : "确定"));
-                confirmBtn_->SetSize(pickFolder ? 126.0f : 96.0f, 30.0f);
+                confirmBtn_->SetSize(btnW, 30.0f);
                 confirmBtn_->SetOnClick([this] { confirm(); });
 
-                cancelBtn_ = &row.AddWidget(Button("取消"));
-                cancelBtn_->SetSize(80.0f, 30.0f);
+                cancelBtn_ = &row.AddWidget(FdGhostButton("取消"));
+                cancelBtn_->SetSize(btnW, 30.0f);
+                // row gap (8) + 4 = 12px between the primary and secondary actions
+                cancelBtn_->SetMargin(4.0f, 0.0f, 0.0f, 0.0f);
                 cancelBtn_->SetOnClick([this] { cancel(); });
             }
 
