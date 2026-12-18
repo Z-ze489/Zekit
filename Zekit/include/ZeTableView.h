@@ -11,6 +11,8 @@
 #include "ZeTheme.h"   // the StyleSlot return type
 
 #include <cstddef>
+#include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -54,8 +56,28 @@ namespace Kit {
         /// @note SetRows / Clear clear the payloads, so attach payloads after setting the rows.
         void SetRowUserData(std::vector<std::string> data);
 
-        /// @brief Returns the attached data of a row (out of range / never set -> empty string)
+        /// @brief Returns the attached data of a displayed row (out of range / never set -> empty string)
+        /// @note row indexes the current display order, so payloads follow their rows after sorting.
         const std::string& rowUserData(int row) const;
+
+        // Sorting
+
+        /// @brief Enables / disables header-click sorting (default true)
+        void SetSortingEnabled(bool enabled) { sortingEnabled_ = enabled; requestRedraw(); }
+        bool isSortingEnabled() const { return sortingEnabled_; }
+
+        /// @brief Whether clicking column header col cycles its sort state (default true)
+        void SetColumnSortable(int col, bool sortable);
+        bool isColumnSortable(int col) const;
+
+        /// @brief Sets a custom less comparator for column col (called as less(a, b) for ascending;
+        /// descending uses less(b, a)). Setting it overrides the default parser for that column.
+        void SetColumnComparator(int col, std::function<bool(const std::string&, const std::string&)> less);
+        /// @brief Removes the custom comparator of column col (restores the default comparator)
+        void ClearColumnComparator(int col);
+
+        /// @brief Sort-changed callback: (column index, ascending); clearing the sort fires (-1, false) once.
+        void SetOnSortChanged(SelfAction2<int, bool> cb) { onSort_ = std::move(cb); }
 
         // Selection
 
@@ -119,10 +141,11 @@ namespace Kit {
         // @brief Up / Down / Home / End move the selection (auto-scrolls into view)
         bool OnKeyPress(KeyEvent& e) override;
 
-        /// @brief Left button press: only starts when landing on a row (header / blank area not consumed)
+        /// @brief Left button press: header boundary starts a column resize, sortable header cells toggle sorting
+        /// (Asc -> Desc -> None), rows start selection; blank area / disabled header is not consumed
         bool OnMousePress(MouseEvent& e) override;
 
-        /// @brief Left button release: commits the selection only when landing on the row that was pressed
+        /// @brief Left button release: commits selection only when landing on the pressed row (or completes a header sort click)
         bool OnMouseRelease(MouseEvent& e) override;
 
         /// @brief Dragging a header column boundary resizes the two adjacent columns
@@ -147,6 +170,12 @@ namespace Kit {
     private:
         /// @brief Rebuilds all row widgets
         void rebuildRows();
+        /// @brief Recomputes the display permutation order_ from the current sort state
+        void applySortOrder();
+        /// @brief Re-sorts while keeping the selected row on the same data (optional scroll reset)
+        void reapplySortPreservingSelection(bool resetScroll);
+        /// @brief Canonical (SetRows) index for a displayed row index
+        std::size_t canonicalIndex(std::size_t displayIndex) const;
         /// @brief Computes the left edge of each column (colX_): user-specified widths used directly, 0 computed from widest content
         void resolveColumnWidths();
         /// @brief Syncs the current selection state to each row widget
@@ -213,9 +242,19 @@ namespace Kit {
         TextStyle headerTextStyle_;
         TextStyle cellTextStyle_;
 
+        // ---- Sorting state ----
+        bool        sortingEnabled_ = true;
+        int         sortCol_ = -1;        /// < Active sort column (-1 = unsorted/original order)
+        bool        sortAsc_ = false;     /// < Direction of the active sort
+        std::vector<std::size_t> order_;  /// < Display index -> canonical (SetRows) row index
+        std::map<int, bool>      columnSortable_;
+        std::map<int, std::function<bool(const std::string&, const std::string&)>> comparators_;
+        bool        headerSortPressed_ = false;
+
         // ---- Callbacks ----
         SelfAction1<int> onRow_;
         SelfAction       onRowSelf_;
+        SelfAction2<int, bool> onSort_;
     };
 
 } // namespace Kit

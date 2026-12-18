@@ -2,8 +2,13 @@
 #include "pch.h"
 
 #include <algorithm>
+#include <cctype>
+#include <cerrno>
 #include <cmath>
 #include <cstddef>
+#include <cstdlib>
+#include <functional>
+#include <numeric>
 #include <string>
 #include <utility>
 #include <vector>
@@ -22,6 +27,45 @@ namespace Kit {
         constexpr float kMinAutoColW = 64.0f;
 
         constexpr float kCellPadY = 4.0f;
+
+        // Header sort indicator geometry (task contract: 8x5 solid triangle, 6px right of title text).
+        constexpr float kSortArrowW = 8.0f;
+        constexpr float kSortArrowH = 5.0f;
+        constexpr float kSortArrowGap = 6.0f;
+
+        // Full-string numeric parse: strtod plus full consumption (leading/trailing whitespace allowed).
+        bool TryParseNumber(const std::string& s, double& out) {
+            const char* begin = s.c_str();
+            char* end = nullptr;
+            errno = 0;
+            const double v = std::strtod(begin, &end);
+            if (end == begin) return false;
+            while (*end != '\0' && std::isspace(static_cast<unsigned char>(*end))) ++end;
+            if (*end != '\0') return false;
+            out = v;
+            return true;
+        }
+
+        int CompareCaseInsensitive(const std::string& a, const std::string& b) {
+            const std::size_t n = std::min(a.size(), b.size());
+            for (std::size_t i = 0; i < n; ++i) {
+                const int la = std::tolower(static_cast<unsigned char>(a[i]));
+                const int lb = std::tolower(static_cast<unsigned char>(b[i]));
+                if (la != lb) return (la < lb) ? -1 : 1;
+            }
+            if (a.size() != b.size()) return (a.size() < b.size()) ? -1 : 1;
+            if (a == b) return 0;
+            // Case-insensitive equal but bytes differ: fall back to case-sensitive order to stay deterministic.
+            return (a < b) ? -1 : 1;
+        }
+
+        // Default comparator: numeric when both sides fully parse, otherwise case-insensitive lexicographic.
+        bool DefaultSortLess(const std::string& a, const std::string& b) {
+            double va = 0.0, vb = 0.0;
+            if (TryParseNumber(a, va) && TryParseNumber(b, vb))
+                return va < vb;
+            return CompareCaseInsensitive(a, b) < 0;
+        }
 
         std::size_t Utf8CodeLen(unsigned char c) {
             if (c < 0x80u) return 1;
@@ -266,6 +310,7 @@ namespace Kit {
         cells_ = std::move(rows);
         rowUserData_.clear();
         colWidthsDirty_ = true;
+        applySortOrder();
         rebuildRows();
         RequestWindowRedraw();
     }
@@ -274,7 +319,88 @@ namespace Kit {
         cells_.clear();
         rowUserData_.clear();
         selected_ = -1;
+        sortCol_ = -1;
+        sortAsc_ = false;
+        headerSortPressed_ = false;
+        order_.clear();
         rebuildRows();
+    }
+
+    void TableView::SetColumnSortable(int col, bool sortable) {
+        if (col < 0) return;
+        columnSortable_[col] = sortable;
+        requestRedraw();
+    }
+
+    bool TableView::isColumnSortable(int col) const {
+        if (col < 0 || static_cast<std::size_t>(col) >= cols_.size()) return false;
+        auto it = columnSortable_.find(col);
+        return (it == columnSortable_.end()) ? true : it->second;
+    }
+
+    void TableView::SetColumnComparator(int col,
+        std::function<bool(const std::string&, const std::string&)> less) {
+        if (col < 0) return;
+        if (less) comparators_[col] = std::move(less);
+        else comparators_.erase(col);
+        if (sortCol_ == col) reapplySortPreservingSelection(false);
+    }
+
+    void TableView::ClearColumnComparator(int col) {
+        const bool erased = comparators_.erase(col) > 0;
+        if (erased && sortCol_ == col) reapplySortPreservingSelection(false);
+    }
+
+    void TableView::applySortOrder() {
+        const std::size_t n = cells_.size();
+        order_.resize(n);
+        std::iota(order_.begin(), order_.end(), std::size_t{ 0 });
+        if (sortCol_ < 0 || static_cast<std::size_t>(sortCol_) >= cols_.size()) return;
+
+        const std::size_t col = static_cast<std::size_t>(sortCol_);
+        const bool asc = sortAsc_;
+        auto cmpIt = comparators_.find(sortCol_);
+        const bool hasCustom = (cmpIt != comparators_.end()) && static_cast<bool>(cmpIt->second);
+        const std::function<bool(const std::string&, const std::string&)> custom =
+            hasCustom ? cmpIt->second : std::function<bool(const std::string&, const std::string&)>();
+
+        std::stable_sort(order_.begin(), order_.end(), [&](std::size_t a, std::size_t b) {
+            const std::vector<std::string>& ra = cells_[a];
+            const std::vector<std::string>& rb = cells_[b];
+            static const std::string kEmpty;
+            const std::string& sa = (col < ra.size()) ? ra[col] : kEmpty;
+            const std::string& sb = (col < rb.size()) ? rb[col] : kEmpty;
+            if (hasCustom) return asc ? custom(sa, sb) : custom(sb, sa);
+            return asc ? DefaultSortLess(sa, sb) : DefaultSortLess(sb, sa);
+        });
+    }
+
+    std::size_t TableView::canonicalIndex(std::size_t displayIndex) const {
+        return (displayIndex < order_.size()) ? order_[displayIndex] : displayIndex;
+    }
+
+    void TableView::reapplySortPreservingSelection(bool resetScroll) {
+        int selCanon = -1;
+        if (selected_ >= 0 && selected_ < static_cast<int>(order_.size()))
+            selCanon = static_cast<int>(order_[static_cast<std::size_t>(selected_)]);
+
+        applySortOrder();
+
+        if (selCanon >= 0) {
+            selected_ = -1;
+            for (std::size_t i = 0; i < order_.size(); ++i) {
+                if (static_cast<int>(order_[i]) == selCanon) {
+                    selected_ = static_cast<int>(i);
+                    break;
+                }
+            }
+        }
+        rebuildRows();
+        if (resetScroll && body_) {
+            body_->SetScrollY(0.0f);
+            body_->Invalidate();
+        }
+        requestRedraw();
     }
 
     void TableView::SetRowUserData(std::vector<std::string> data) {
@@ -284,14 +410,15 @@ namespace Kit {
 
     const std::string& TableView::rowUserData(int row) const {
         static const std::string kEmpty;
-        return (row >= 0 && row < static_cast<int>(rowUserData_.size()))
-            ? rowUserData_[static_cast<std::size_t>(row)]
-            : kEmpty;
+        if (row < 0 || static_cast<std::size_t>(row) >= cells_.size()) return kEmpty;
+        const std::size_t canonical = canonicalIndex(static_cast<std::size_t>(row));
+        return (canonical < rowUserData_.size()) ? rowUserData_[canonical] : kEmpty;
     }
 
     const std::vector<std::string>& TableView::rowAt(std::size_t index) const {
         static const std::vector<std::string> kEmpty;
-        return index < cells_.size() ? cells_[index] : kEmpty;
+        if (index >= cells_.size()) return kEmpty;
+        return cells_[canonicalIndex(index)];
     }
 
     void TableView::rebuildRows() {
@@ -304,7 +431,8 @@ namespace Kit {
         const Color4f cellColor = cellTextStyle_.colors.get(WidgetState::Normal).text;
 
         int rowIndex = 0;
-        for (const std::vector<std::string>& data : cells_) {
+        for (std::size_t display = 0; display < cells_.size(); ++display) {
+            const std::vector<std::string>& data = cells_[canonicalIndex(display)];
             TableRow row(data);
             row.SetRowHeight(rowHeight_);
             row.SetCellWrap(wrap_);
@@ -408,7 +536,7 @@ namespace Kit {
     const std::vector<std::string>& TableView::selectedRowData() const {
         static const std::vector<std::string> kEmpty;
         if (selected_ < 0 || selected_ >= static_cast<int>(cells_.size())) return kEmpty;
-        return cells_[static_cast<std::size_t>(selected_)];
+        return cells_[canonicalIndex(static_cast<std::size_t>(selected_))];
     }
 
     void TableView::activateRow(int index) { selectByUser(index); }
@@ -599,7 +727,7 @@ namespace Kit {
                 pushColumnLayout();
                 colWidthsDirty_ = false;
             }
-            const float kHitSlop = 5.0f;
+            const float kHitSlop = 4.0f;
             for (std::size_t b = 1; b < cols_.size() && b + 1 <= colX_.size(); ++b) {
                 const float bx = x() + colX_[b];
                 if (std::fabs(e.x - bx) <= kHitSlop) {
@@ -615,7 +743,36 @@ namespace Kit {
                     return true;
                 }
             }
-            return false;   // header click (sorting is not implemented)
+
+            // Header cell click: cycle Asc -> Desc -> None (when sorting is enabled and the column allows it).
+            if (!sortingEnabled_) return false;
+            const float relX = e.x - x();
+            int col = -1;
+            for (std::size_t i = 0; i + 1 < colX_.size(); ++i) {
+                if (relX >= colX_[i] && relX < colX_[i + 1]) {
+                    col = static_cast<int>(i);
+                    break;
+                }
+            }
+            if (col < 0 || !isColumnSortable(col)) return false;
+
+            if (sortCol_ != col) {
+                sortCol_ = col;
+                sortAsc_ = true;
+            } else if (sortAsc_) {
+                sortAsc_ = false;
+            } else {
+                sortCol_ = -1;
+                sortAsc_ = false;
+            }
+            reapplySortPreservingSelection(true);
+            headerSortPressed_ = true;
+            if (onSort_) {
+                if (sortCol_ < 0) onSort_(*this, -1, false);
+                else onSort_(*this, sortCol_, sortAsc_);
+            }
+            e.accept();
+            return true;
         }
 
         const int i = rowAtPoint(e.x, e.y);
@@ -655,6 +812,11 @@ namespace Kit {
         if (!isEnabled()) { pressedRow_ = -1; resizeBoundary_ = -1; return false; }
         if (resizeBoundary_ > 0) {
             resizeBoundary_ = -1;
+            e.accept();
+            return true;
+        }
+        if (headerSortPressed_) {
+            headerSortPressed_ = false;
             e.accept();
             return true;
         }
@@ -737,6 +899,7 @@ namespace Kit {
             const float cw = colX_[i + 1] - colX_[i];
 
             const std::string& title = cols_[i].title;
+            float titleWidth = 0.0f;
             if (!title.empty()) {
                 TextMetrics tm = fc.MeasureText(title, headerTextStyle_.font);
                 const float avail = std::max(0.0f, cw - cellPadX_ * 2.0f);
@@ -745,10 +908,36 @@ namespace Kit {
                     shown = drawutil::EllipsizeToWidth(fc, title, headerTextStyle_.font, avail);
                     tm = fc.MeasureText(shown, headerTextStyle_.font);
                 }
+                titleWidth = tm.width;
                 if (tm.width > 0.0f) {
                     const float ty = y() + (hh - tm.height) * 0.5f;
                     fc.AddText(shown, headerTextStyle_.font, cx + cellPadX_, ty + tm.ascent, titleColor);
                 }
+            }
+
+            if (sortCol_ == static_cast<int>(i)) {
+                // Solid 8x5 indicator 6px right of the title text, vertically centered in the header.
+                const float ax = cx + cellPadX_ + titleWidth + kSortArrowGap;
+                const float cy = y() + hh * 0.5f;
+                const float top = cy - kSortArrowH * 0.5f;
+                const float bot = cy + kSortArrowH * 0.5f;
+                const float mid = ax + kSortArrowW * 0.5f;
+                PlotVertex v[3];
+                auto setV = [&](int k, float px, float py) {
+                    v[k].x = px; v[k].y = py;
+                    v[k].r = titleColor.r; v[k].g = titleColor.g;
+                    v[k].b = titleColor.b; v[k].a = titleColor.a;
+                };
+                if (sortAsc_) {
+                    setV(0, mid, top);
+                    setV(1, ax, bot);
+                    setV(2, ax + kSortArrowW, bot);
+                } else {
+                    setV(0, ax, top);
+                    setV(1, ax + kSortArrowW, top);
+                    setV(2, mid, bot);
+                }
+                fc.AddTriangles(v, 3);
             }
 
             if (i > 0 && gridColor_.a > 0.0f)
