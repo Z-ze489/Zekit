@@ -17,10 +17,75 @@ namespace Kit {
     MenuBar::MenuBar() {
         SetPadding(6.0f, 0.0f, 6.0f, 0.0f);
         SetGap(6.0f, 0.0f);
+        SetFocusable(true);
 
         menu_ = &AddChild(BarMenu());
 
         ApplyTheme(Themes::Light());
+    }
+
+    MenuBar::~MenuBar() {
+        if (keyFilterId_ != 0 && keyFilter_) {
+            if (Window* w = window()) w->RemoveEventFilter(keyFilterId_);
+            keyFilterId_ = 0;
+        }
+        keyFilter_.reset();
+    }
+
+    MenuBar::MenuBar(MenuBar&&) noexcept = default;
+
+    void MenuBar::ensureKeyFilter() const {
+        if (keyFilterId_ != 0) return;
+        Window* w = window();
+        if (!w) return;
+        if (!keyFilter_)
+            keyFilter_ = std::make_unique<KeyFilter>(const_cast<MenuBar*>(this));
+        keyFilterId_ = w->InstallEventFilter(*keyFilter_);
+    }
+
+    bool MenuBar::KeyFilter::onKey(Window& win, KeyEvent& e) {
+        if (!owner_ || e.type != EventType::KeyPress) return false;
+        if (e.key != Key::F10 && e.key != Key::Alt) return false;
+        if (!owner_->isEnabled() || !owner_->isVisible()) return false;
+        if (owner_->openIndex_ >= 0 && owner_->menu_ && !owner_->menu_->isOpen())
+            owner_->openIndex_ = -1;
+        if (owner_->openIndex_ >= 0 || (owner_->menu_ && owner_->menu_->isOpen()))
+            return false;
+        win.setFocusedWidget(owner_);
+        owner_->enterKeyboardMode();
+        e.accept();
+        return true;
+    }
+
+    void MenuBar::enterKeyboardMode() {
+        keyboardActive_ = true;
+        if (keyIndex_ < 0 || keyIndex_ >= static_cast<int>(menus_.size())
+            || !menus_[static_cast<std::size_t>(keyIndex_)].enabled) {
+            keyIndex_ = -1;
+            for (std::size_t i = 0; i < menus_.size(); ++i) {
+                if (menus_[i].enabled) { keyIndex_ = static_cast<int>(i); break; }
+            }
+        }
+        requestRepaint();
+    }
+
+    void MenuBar::moveTitle(int dir) {
+        const int n = static_cast<int>(menus_.size());
+        if (n <= 0) return;
+        int i = keyIndex_;
+        for (int step = 0; step < n; ++step) {
+            if (i < 0) i = (dir > 0) ? 0 : (n - 1);
+            else {
+                i += dir;
+                if (i < 0) i = n - 1;
+                if (i >= n) i = 0;
+            }
+            if (menus_[static_cast<std::size_t>(i)].enabled) {
+                keyIndex_ = i;
+                break;
+            }
+        }
+        requestRepaint();
     }
 
     int MenuBar::AddMenu(std::string title) {
@@ -253,12 +318,16 @@ namespace Kit {
     bool MenuBar::OnMousePress(MouseEvent& e) {
         if (e.button != MouseButton::Left) return false;
 
+        ensureKeyFilter();
         if (openIndex_ >= 0 && menu_ && !menu_->isOpen()) openIndex_ = -1;
 
         const int idx = titleAtPoint(e.x, e.y);
         if (idx >= 0) {
+            keyIndex_ = idx;
+            keyboardActive_ = true;
             if (openIndex_ == idx) CloseMenu();
             else OpenDropdown(idx);
+            requestRepaint();
             return true;
         }
 
@@ -277,6 +346,9 @@ namespace Kit {
             hoverIndex_ = idx;
             requestRepaint();
         }
+        if (openIndex_ >= 0 && menu_ && menu_->isOpen() && idx >= 0 && idx != openIndex_) {
+            hoverTitleWhileOpen(e.x, e.y);
+        }
         return false;
     }
 
@@ -284,6 +356,67 @@ namespace Kit {
         if (hoverIndex_ < 0) return;
         hoverIndex_ = -1;
         requestRepaint();
+    }
+
+    void MenuBar::hoverTitleWhileOpen(float mx, float my) {
+        const int idx = titleAtPoint(mx, my);
+        if (idx >= 0 && menus_[static_cast<std::size_t>(idx)].enabled) {
+            if (hoverIndex_ != idx) {
+                hoverIndex_ = idx;
+                requestRepaint();
+            }
+            if (idx != openIndex_) OpenDropdown(idx);
+        } else if (hoverIndex_ != -1) {
+            hoverIndex_ = -1;
+            requestRepaint();
+        }
+    }
+
+    bool MenuBar::OnKeyPress(KeyEvent& e) {
+        ensureKeyFilter();
+        if (!keyboardActive_) enterKeyboardMode();
+        if (openIndex_ >= 0 && menu_ && menu_->isOpen()) return false;
+
+        switch (e.key) {
+        case Key::LeftArrow:
+            moveTitle(-1);
+            e.accept();
+            return true;
+        case Key::RightArrow:
+            moveTitle(1);
+            e.accept();
+            return true;
+        case Key::DownArrow:
+        case Key::UpArrow:
+        case Key::Enter:
+        case Key::Space:
+            if (keyIndex_ >= 0 && keyIndex_ < static_cast<int>(menus_.size())
+                && menus_[static_cast<std::size_t>(keyIndex_)].enabled) {
+                OpenDropdown(keyIndex_);
+            }
+            e.accept();
+            return true;
+        case Key::Escape:
+            keyboardActive_ = false;
+            requestRepaint();
+            e.accept();
+            return true;
+        default:
+            return false;
+        }
+    }
+
+    void MenuBar::OnFocusIn() {
+        requestRepaint();
+    }
+
+    void MenuBar::OnFocusOut() {
+        if (openingMenu_) return;
+        if (openIndex_ >= 0) return;
+        if (keyboardActive_) {
+            keyboardActive_ = false;
+            requestRepaint();
+        }
     }
 
     void MenuBar::OpenDropdown(int index) {
@@ -296,14 +429,23 @@ namespace Kit {
             openIndex_ = -1;
         }
         menu_->SetItems(menus_[static_cast<std::size_t>(index)].items);
+        menu_->SetOnClosed([this](Widget&) {
+            if (openIndex_ != -1 && menu_ && !menu_->isOpen()) {
+                openIndex_ = -1;
+                requestRepaint();
+            }
+        });
         const float bottom = (height() > 0.0f) ? y() + height() : resolvedBarHeight();
+        keyIndex_ = index;
+        openingMenu_ = true;
+        openIndex_ = index;
         menu_->OpenAt(menus_[static_cast<std::size_t>(index)].x, bottom);
         openIndex_ = menu_->isOpen() ? index : -1;
+        openingMenu_ = false;
         requestRepaint();
     }
 
-    void MenuBar::menuClosedByOutsidePress(float mx, float my) {
-        const int wasOpen = openIndex_;
+    void MenuBar::menuClosedByOutsidePress(float mx, float my, int wasOpen) {
         openIndex_ = -1;
 
         const int idx = titleAtPoint(mx, my);
@@ -313,11 +455,25 @@ namespace Kit {
 
     bool MenuBar::BarMenu::OnMousePress(MouseEvent& e) {
         const bool wasOpen = isOpen();
+        MenuBar* bar = nullptr;
+        int prevOpen = -1;
+        for (Widget* p = parent(); p; p = p->parent()) {
+            if (auto* b = dynamic_cast<MenuBar*>(p)) { bar = b; break; }
+        }
+        if (bar) prevOpen = bar->openIndex_;
         const bool consumed = MenuModal::OnMousePress(e);
-        if (wasOpen && !isOpen()) {
+        if (wasOpen && !isOpen() && bar) {
+            bar->menuClosedByOutsidePress(e.x, e.y, prevOpen);
+        }
+        return consumed;
+    }
+
+    bool MenuBar::BarMenu::OnMouseMove(MouseEvent& e) {
+        const bool consumed = MenuModal::OnMouseMove(e);
+        if (isOpen()) {
             for (Widget* p = parent(); p; p = p->parent()) {
                 if (auto* bar = dynamic_cast<MenuBar*>(p)) {
-                    bar->menuClosedByOutsidePress(e.x, e.y);
+                    bar->hoverTitleWhileOpen(e.x, e.y);
                     break;
                 }
             }
@@ -326,6 +482,7 @@ namespace Kit {
     }
 
     void MenuBar::Paint(FrameCollector& fc) const {
+        ensureKeyFilter();
         const ColorSet cs = barBox_.colors.get(WidgetState::Normal);
 
         if (cs.background.a > 0.0f && width() > 0.0f && height() > 0.0f)
@@ -353,7 +510,8 @@ namespace Kit {
             const bool open = (openIndex_ == static_cast<int>(i)) && menu_
                 && menu_->isOpen();
             const bool hov = (hoverIndex_ == static_cast<int>(i));
-            if ((open || hov) && m.enabled) {
+            const bool keyHi = keyboardActive_ && (keyIndex_ == static_cast<int>(i));
+            if ((open || hov || keyHi) && m.enabled) {
                 drawutil::PaintRoundedRect(fc, m.x, contentTopY, m.w, contentH,
                     titleRadius_, titleHover_);
             }

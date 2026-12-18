@@ -8,6 +8,7 @@
 #include "ZeMenuModal.h"
 #include "ZeTheme.h"   // the StyleSlot return type     // MenuModal / MenuItem: the drop-down menu body and data
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -29,6 +30,10 @@ namespace Kit {
         /// ApplyTheme is injected again after attaching to a window.
         /// The drop-down is an internal child widget, entering and leaving the widget tree together with this widget.
         MenuBar();
+        /// @brief Destructor (removes the window-level key filter installed for F10 / Alt)
+        ~MenuBar() override;
+        /// @brief Value semantics: moved with AddWidget
+        MenuBar(MenuBar&&) noexcept;
 
         // Drop-down menu
         // @brief Adds a menu title and returns the menu index used by subsequent interfaces.
@@ -60,6 +65,21 @@ namespace Kit {
 
         /// @brief Which menu's drop-down is currently open (-1 = none)
         int openedMenu() const { return openIndex_; }
+        /// @brief Internal drop-down widget (stable pointer after construction; for geometry queries/tests)
+        MenuModal* dropDown() const { return menu_; }
+        /// @brief Whether keyboard menu mode is active (F10 / Alt or title click)
+        bool isKeyboardActive() const { return keyboardActive_; }
+        /// @brief Keyboard-highlighted top-level title index (-1 = none)
+        int highlightedTitle() const { return keyIndex_; }
+        /// @brief Mouse-hovered top-level title index (-1 = none)
+        int hoveredTitle() const { return hoverIndex_; }
+        /// @brief Rect (client coordinates) of the index-th menu title; false if out of range
+        bool titleRect(int index, float& x, float& y, float& w, float& h) const {
+            if (index < 0 || index >= static_cast<int>(menus_.size())) return false;
+            const MenuEntry& m = menus_[static_cast<std::size_t>(index)];
+            x = m.x; y = this->y(); w = m.w; h = height();
+            return true;
+        }
 
         /// @brief Closes the currently open drop-down (idempotent no-op when none is open)
         void CloseMenu();
@@ -135,6 +155,9 @@ namespace Kit {
         bool OnMousePress(MouseEvent& e) override;
         bool OnMouseMove(MouseEvent& e) override;
         void OnMouseLeave() override;
+        bool OnKeyPress(KeyEvent& e) override;
+        void OnFocusIn() override;
+        void OnFocusOut() override;
 
     private:
         /// @brief One menu (title + drop-down content + layout cache)
@@ -155,7 +178,26 @@ namespace Kit {
             BarMenu() = default;
         protected:
             bool OnMousePress(MouseEvent& e) override;
+            bool OnMouseMove(MouseEvent& e) override;
         };
+
+        /// @brief Window-level filter: F10 / Alt enters keyboard menu mode from anywhere
+        class KeyFilter : public EventFilter {
+        public:
+            explicit KeyFilter(MenuBar* owner) : owner_(owner) {}
+            bool onKey(Window& win, KeyEvent& e) override;
+        private:
+            MenuBar* owner_ = nullptr;
+        };
+
+        /// @brief Installs the window-level key filter lazily once attached
+        void ensureKeyFilter() const;
+        /// @brief Enters keyboard menu mode (focus the bar, highlight a title)
+        void enterKeyboardMode();
+        /// @brief Moves the keyboard title highlight by dir (+/-1), wrapping over enabled titles
+        void moveTitle(int dir);
+        /// @brief Switches open dropdown on hover while a menu is open
+        void hoverTitleWhileOpen(float mx, float my);
 
         // Internal
         // @brief Title text width (measures real glyphs if a window exists, otherwise estimates from font size as fallback)
@@ -167,7 +209,7 @@ namespace Kit {
         /// @brief The drop-down was closed by an "outside press": checks the landing point and switches to another title (if any)
         /// @note Reported by `BarMenu::OnMousePress`;
         /// `wasOpen` distinguishes "clicking the open title = close" from "clicking another title = switch".
-        void  menuClosedByOutsidePress(float mx, float my);
+        void  menuClosedByOutsidePress(float mx, float my, int wasOpen);
         /// @brief The currently effective bar height (override first -> theme -> default 38)
         float resolvedBarHeight() const;
         /// @brief Requests a repaint (silently skips when no window is available)
@@ -183,7 +225,12 @@ namespace Kit {
         // ---- State ----
         int  openIndex_ = -1;                /// < Open menu (-1 = none)
         int  hoverIndex_ = -1;               /// < Hovered title (-1 = none)
+        int  keyIndex_ = -1;                 /// < Keyboard-highlighted title (-1 = none)
+        bool keyboardActive_ = false;        /// < Keyboard menu mode active
+        bool openingMenu_ = false;           /// < Guard: OpenDropdown is moving focus into the dropdown
         bool dragEnabled_ = false;           /// < Window drag (default off)
+        mutable std::unique_ptr<EventFilter> keyFilter_; /// < Window-level F10/Alt filter
+        mutable FilterId keyFilterId_ = 0;   /// < Installed filter handle (0 = not installed)
 
         // ---- Appearance (theme injection + override) ----
         BoxStyle  barBox_;                   /// < Bar body (theme injection)

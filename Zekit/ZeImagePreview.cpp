@@ -636,7 +636,9 @@ namespace Kit {
 
         if (dragging_ && clickBgCloses_) {
             const Geom g = computeGeom();
-            const bool onImage = g.valid && imgPxW_ > 0.0f &&
+            const bool inViewport = g.valid &&
+                drawutil::HitRect(e.x, e.y, g.vx, g.vy, g.vw, g.vh);
+            const bool onImage = g.valid && imgPxW_ > 0.0f && inViewport &&
                 drawutil::HitRect(e.x, e.y, g.ix, g.iy, g.iw, g.ih);
             const bool barelyMoved =
                 std::fabs(e.x - dragLastX_) < 3.0f && std::fabs(e.y - dragLastY_) < 3.0f;

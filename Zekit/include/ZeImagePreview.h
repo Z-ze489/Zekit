@@ -211,7 +211,7 @@ namespace Kit {
 
         /// @brief Whether double-click toggling "fit / 1:1" is enabled (enabled by default)
         void SetDoubleClickTogglesFit(bool on);
-        /// @brief Whether clicking empty background closes (default does NOT close -- a stray click while viewing a large image is annoying)
+        /// @brief Whether clicking outside the image (background / chrome) closes (default true)
         void SetClickBackgroundCloses(bool on);
 
         /// @brief Close callback (lifecycle notification; emitted by both programmatic Close and user Esc / X)
@@ -354,7 +354,7 @@ namespace Kit {
         long long lastClickMs_ = 0;       /// < double-click detection
         float     lastClickX_ = 0.0f, lastClickY_ = 0.0f;
         bool      doubleClickTogglesFit_ = true;
-        bool      clickBgCloses_ = false;
+        bool      clickBgCloses_ = true;
 
         // ---- Appearance ----
         bool    showTopBar_ = true;

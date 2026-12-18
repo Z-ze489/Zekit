@@ -30,7 +30,7 @@ namespace Kit {
         constexpr float kShadowPad = 8.0f;
         constexpr float kFallbackLineH = 20.0f;
         constexpr float kCloseSize = 18.0f;
-        constexpr float kCloseGap = 8.0f;
+        constexpr float kCloseGap = 16.0f;
 
         float BorderOf(const BoxStyle& box) {
             return std::max({ box.border.width[0], box.border.width[1],

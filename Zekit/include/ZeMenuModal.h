@@ -150,6 +150,12 @@ namespace Kit {
         ///  - `[]{...}` -- old style still usable; WARNING: do not capture external windows / widgets by reference
         ///    (under value semantics the capture made at construction time is a stack box that will become invalid).
         MenuAction            action;
+        /// @brief Submenu items (non-empty = this row opens a nested submenu on hover / click / Right)
+        std::vector<MenuItem> children;
+        /// @brief Draws a check mark in the leading slot (checkable menu item)
+        bool                  checked = false;
+        /// @brief Optional leading icon glyph text (UTF-8 symbol; drawn in the leading slot when checked == false)
+        std::string           icon;
     };
 
     /// @brief Menu modal window: floating command menu + whole-window input capture while open
@@ -204,6 +210,32 @@ namespace Kit {
 
         /// @brief Whether at least one activatable item exists (non-separator); the gate for `OpenAt`
         bool hasActivableItem() const;
+
+        /// @brief Sets the checked state of an item (no callbacks; visible immediately while open)
+        void SetItemChecked(std::size_t index, bool checked);
+
+        // Geometry / state queries (shared by paint, hit test and probes)
+
+        /// @brief Depth of open submenus (0 = root panel only, 1 = one submenu open, ...)
+        int submenuDepth() const { return static_cast<int>(subPath_.size()); }
+
+        /// @brief Active keyboard level (0 = root, 1.. = submenu depth)
+        int activeLevel() const { return activeLevel_; }
+
+        /// @brief Panel rect in client coordinates for level (0 root, 1.. submenu); false if invalid
+        bool panelRect(int level, float& x, float& y, float& w, float& h) const;
+
+        /// @brief Item row rect (unclipped, absolute client coordinates) for level and item index; false if invalid
+        bool itemRect(int level, int index, float& x, float& y, float& w, float& h) const;
+
+        /// @brief Current scroll offset (pixels) of a level (0 if not scrollable / invalid)
+        float scrollOffset(int level = 0) const;
+
+        /// @brief Item index highlighted by keyboard at level (-1 = none)
+        int highlightedItem(int level = 0) const;
+
+        /// @brief Item index hovered by mouse at level (-1 = none)
+        int hoveredItem(int level = 0) const;
 
         // Open state (modal)
 
@@ -366,39 +398,94 @@ namespace Kit {
         void hideNativePopup();
 
     private:
-        /// @brief Panel geometry shared by painting and hit testing, so visuals and clicks stay consistent.
-        struct MenuGeom {
-            float x = 0.0f;        /// < panel left edge (window coordinates, already clamped into the window)
-            float y = 0.0f;        /// < panel top edge
-            float w = 0.0f;        /// < panel width
-            float h = 0.0f;        /// < panel height
-            float listTop = 0.0f;  /// < top edge of the first row (= y + top padding + border)
-            float rowH = 0.0f;     /// < menu item row height
-            bool  valid = false;   /// < false = no displayable content, the caller skips as 0
+        /// @brief Per-level interaction state for a submenu (levels 1..)
+        struct LevelState {
+            int   hover = -1;
+            int   highlight = -1;
+            float scroll = 0.0f;
         };
 
-        /// @brief Computes the panel geometry (pure query, does not change state; the anchor is clamped into the window)
+        /// @brief Geometry of one menu panel (root or submenu)
+        struct PanelGeom {
+            const std::vector<MenuItem>* items = nullptr;
+            float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;
+            float listTop = 0.0f;    /// < top edge of the scrollable list viewport
+            float viewH = 0.0f;      /// < visible list height
+            float contentH = 0.0f;   /// < total rows height
+            float scroll = 0.0f;     /// < clamped scroll offset
+            float rowH = 0.0f;       /// < item row height
+            bool  scrollable = false;
+            bool  valid = false;
+        };
+
+        /// @brief Panel geometry shared by painting and hit testing, so visuals and clicks stay consistent.
+        struct MenuGeom {
+            std::vector<PanelGeom> panels;  /// < [0] = root, [1..] = open submenus along subPath_
+            bool  valid = false;            /// < false = no displayable content, the caller skips as 0
+        };
+
+        /// @brief Computes panel geometry (pure query, does not change state; anchored/clamped into the window)
         MenuGeom computeMenu() const;
 
-        /// @brief Row height occupied by item index (menu item -> itemHeight; separator -> separator slot height)
-        float rowHeight(std::size_t index) const;
+        /// @brief Items of a level (0 = root, 1.. = submenu along subPath_)
+        const std::vector<MenuItem>& levelItems(int level) const;
 
-        /// @brief Which menu item a point falls on (-1 = not on an activatable item, including separators / padding)
+        /// @brief Row height occupied by one item (separator -> separator slot, otherwise resolvedItemHeight)
+        float rowHeightOf(const MenuItem& item) const;
+        /// @brief Row height occupied by item index in the root menu
+        float rowHeight(std::size_t index) const;
+        /// @brief Sum of row heights before index in items
+        float rowOffsetOf(const std::vector<MenuItem>& items, int index) const;
+
+        /// @brief Index of the panel (level) containing the point (-1 = none; deepest panel wins)
+        int panelAtPoint(const MenuGeom& g, float px, float py) const;
+        /// @brief Item index at point inside a given level (-1 = outside / separator / padding)
+        int itemAtLevel(int level, float px, float py) const;
+        /// @brief Which menu item a point falls on in the root panel (-1 = none)
         int itemAtPoint(float px, float py) const;
 
-        /// @brief Index of the first activatable item (-1 if none)
+        /// @brief Index of the first activatable item in a list (-1 if none)
+        int firstEnabledIn(const std::vector<MenuItem>& items) const;
+        /// @brief Index of the first activatable item in root (-1 if none)
         int firstEnabled() const;
-
-        /// @brief Finds the next activatable item from from along dir (+/-1) (wraps, skips separators and disabled items)
+        /// @brief Finds the next activatable item in a list from from along dir (+/-1) (wraps, skips separators/disabled)
+        int nextEnabledIn(const std::vector<MenuItem>& items, int from, int dir) const;
+        /// @brief Finds the next activatable item in root from from along dir (+/-1)
         int nextEnabled(int from, int dir) const;
 
         /// @brief Current effective row height (explicit value first, otherwise the theme value, fallback 30)
         float resolvedItemHeight() const;
 
-        /// @brief Current effective panel width (override first, otherwise computed from content, fallback minimum width)
+        /// @brief Current effective panel width for a list (override first, otherwise computed from content, fallback minimum width)
+        float resolvedMenuWidthFor(const std::vector<MenuItem>& items) const;
+        /// @brief Current effective panel width for the root menu
         float resolvedMenuWidth() const;
 
-        /// @brief User activates an item; the only activation exit: close menu first, then item action, then OnItemSelected.
+        /// @brief Per-level hover/highlight/scroll accessors (level 0 = root fields, >=1 = subStates_)
+        int hoverOf(int level) const;
+        void setHoverOf(int level, int value);
+        int highlightOf(int level) const;
+        void setHighlightOf(int level, int value);
+        float scrollOf(int level) const;
+        void setScrollOf(int level, float value);
+
+        /// @brief Opens/keeps the submenu attached to item itemIndex of parent level; closes deeper levels when switching
+        void openSubmenuFrom(int parentLevel, int itemIndex);
+        /// @brief Closes submenus down to keep submenus (0 = close all submenus, root stays open)
+        void closeSubmenusTo(int keep);
+        /// @brief Schedules delayed closing of submenus deeper than keep levels
+        void scheduleSubClose(int keep);
+        void cancelSubClose();
+        /// @brief Closes pending submenus once the delay elapsed; wakes a frame if still waiting
+        void stepDelayedClose();
+        /// @brief Keeps the item row visible in its level's scroll viewport
+        void ensureVisible(int level, int index);
+        /// @brief Syncs the native popup carrier to the union of all open panels (geometry + repaint)
+        void syncNativePopup() const;
+
+        /// @brief User activates an item at level/index; close menu first, then action, then OnItemSelected.
+        void activateItemAt(int level, int index);
+        /// @brief User activates a root item (legacy entry)
         void activateItem(int index);
 
         /// @brief Fires the registered activation callbacks (payload version first, then sender version)
@@ -420,9 +507,16 @@ namespace Kit {
         bool  open_ = false;            /// < whether open
         float anchorX_ = 0.0f;          /// < anchor recorded by OpenAt (window coordinates)
         float anchorY_ = 0.0f;
-        int   highlight_ = -1;          /// < keyboard-highlighted item
-        int   hoverRow_ = -1;           /// < mouse-hovered item (-1 = none)
+        int   highlight_ = -1;          /// < keyboard-highlighted item (root)
+        int   hoverRow_ = -1;           /// < mouse-hovered item (root, -1 = none)
+        float rootScroll_ = 0.0f;       /// < root panel scroll offset (pixels)
         int   pressedItem_ = -1;        /// < item the press landed on (activated on release)
+        int   pressedLevel_ = 0;        /// < level of the pressed item
+        std::vector<int> subPath_;      /// < open submenu chain: item indices in parent levels
+        std::vector<LevelState> subStates_; /// < state for levels 1.. (size == subPath_.size())
+        int   activeLevel_ = 0;         /// < keyboard-active level (0 root, 1.. submenu)
+        long long subCloseAtMs_ = 0;    /// < delayed submenu close deadline (0 = none)
+        int   subCloseKeep_ = -1;       /// < number of submenu levels to keep when the delayed close fires
 
         // ---- Appearance (user-overridable) ----
         bool  scrimEnabled_ = false;    /// < whether to paint the modal scrim (off by default -- capture is unrelated to it)
