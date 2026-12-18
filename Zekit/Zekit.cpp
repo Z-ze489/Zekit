@@ -17,6 +17,7 @@
 #include "include/ZePopupHost.h"
 #include "ZeOverlayHost.h"
 #include "ZeSubWindow.h"
+#include "ZeBuiltinFileDialog.h"
 
 #include <algorithm>
 #include <atomic>
@@ -173,6 +174,8 @@ namespace Kit {
 
     struct Window::Impl : Plat::IWindowHost {
         std::unique_ptr<Plat::IWindow> m_native;
+
+        void* hostKitWindow() override { return m_ownerWindow; }
 
         // 创建本窗口的 UI 线程：控件树只能由该线程访问/修改。
         // 在 Impl 构造时（= Window 构造线程）捕获，不新增公开 API。
@@ -3915,6 +3918,12 @@ namespace Kit {
         out.clear();
         if (!m_impl || IsClosed()) return false;
         if (!Supports(Capability::NativeFileDialog)) {
+            // Explicit `ZEKIT_FILE_DIALOG=native` keeps the platform's diagnostic path;
+            // every other case can fall back to the in-process dialog.
+            const char* env = std::getenv("ZEKIT_FILE_DIALOG");
+            const std::string mode = env ? env : "";
+            if (mode != "native" && BuiltinFileDialog::Available())
+                return BuiltinFileDialog::Show(*this, desc, out);
             std::cerr << "[Zekit] ShowFileDialog：本平台没有原生文件对话框"
                          "（Capability::NativeFileDialog 为假）。"
                          "可以用 Kit::FileDropZone / 自己实现选择界面替代。\n";

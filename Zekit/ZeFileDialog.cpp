@@ -4,6 +4,7 @@
 
 #include "include/ZeFileDialog.h"
 #include "include/Zekit.h"
+#include "ZeBuiltinFileDialog.h"
 
 namespace Kit {
 
@@ -62,7 +63,7 @@ namespace Kit {
     }
 
     bool FileDialog::IsSupported(const Window& owner) {
-        return owner.Supports(Capability::NativeFileDialog);
+        return owner.Supports(Capability::NativeFileDialog) || BuiltinFileDialog::Available();
     }
 
     bool FileDialog::show(Window& owner, FileDialogDesc::Mode mode) {
