@@ -614,6 +614,7 @@ namespace Kit {
         BoxStyle box;                                 // Frame (background / border / radius / padding)
         Color4f  placeholderColor{ 0.0f, 0.0f, 0.0f, 0.0f };  // Placeholder background when there is no image
         Color4f  placeholderGlyph{ 0.0f, 0.0f, 0.0f, 0.0f };  // Placeholder icon (mountain / slash) color
+        Color4f  placeholderBorder{ 0.0f, 0.0f, 0.0f, 0.0f }; // Placeholder 1px outline (default: theme border color)
     };
 
     // Native canvas style (ZeCanvasView.h). Only visible on the first frame before the external renderer's sub-window exists and while the canvas is hidden.
@@ -2131,6 +2132,7 @@ namespace Kit {
             t.image.box.padding = { 0.0f, 0.0f, 0.0f, 0.0f };
             t.image.placeholderColor = t.bg;
             t.image.placeholderGlyph = t.muted;
+            t.image.placeholderBorder = t.border;
 
             // ---- ImagePreview (whole-window image previewer) ----
             // Scrim is near-black translucent (0.92); info bars use fixed translucent black with white text, not surface colors.

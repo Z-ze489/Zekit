@@ -47,6 +47,8 @@ namespace Kit {
         maxStars_ = (n > 0) ? n : 1;
         if (value_ > static_cast<float>(maxStars_)) value_ = static_cast<float>(maxStars_);
         hoverValue_ = -1.0f;
+        clearedOnPress_ = false;
+        hoverSuppressValue_ = -1.0f;
         notifyLayoutInputChanged();
         requestRepaint();
         RequestWindowRedraw();
@@ -69,6 +71,8 @@ namespace Kit {
     void Rating::SetValue(float v) {
         if (std::isnan(v)) v = 0.0f;
         value_ = snap(v);
+        clearedOnPress_ = false;
+        hoverSuppressValue_ = -1.0f;
         markStyled();
         requestRepaint();
         RequestWindowRedraw();
@@ -83,11 +87,23 @@ namespace Kit {
         RequestWindowRedraw();
     }
 
-    void Rating::SetAllowClear(bool on) { allowClear_ = on;   RequestWindowRedraw();}
+    void Rating::SetAllowClear(bool on) {
+        allowClear_ = on;
+        if (!on) {
+            clearedOnPress_ = false;
+            hoverSuppressValue_ = -1.0f;
+        }
+        RequestWindowRedraw();
+    }
 
     void Rating::SetReadOnly(bool ro) {
         readOnly_ = ro;
-        if (ro) { hoverValue_ = -1.0f; dragging_ = false; }
+        if (ro) {
+            hoverValue_ = -1.0f;
+            dragging_ = false;
+            clearedOnPress_ = false;
+            hoverSuppressValue_ = -1.0f;
+        }
         SetFocusable(!ro);
         requestRepaint();
         RequestWindowRedraw();
@@ -98,6 +114,8 @@ namespace Kit {
         if (!enabled) {
             hoverValue_ = -1.0f;
             dragging_ = false;
+            clearedOnPress_ = false;
+            hoverSuppressValue_ = -1.0f;
         }
         requestRepaint();
         RequestWindowRedraw();
@@ -224,9 +242,17 @@ namespace Kit {
         const float v = valueAtX(e.x);
 
         if (allowClear_ && v == value_ && v > 0.0f) {
+            // Same-value click clears once: suppress the release coordinate re-apply and
+            // keep the preview on 0 instead of flashing the old hover value back.
+            clearedOnPress_ = true;
+            hoverSuppressValue_ = v;
+            hoverValue_ = -1.0f;
             setByUser(0.0f);
         }
         else {
+            clearedOnPress_ = false;
+            hoverSuppressValue_ = -1.0f;
+            hoverValue_ = -1.0f;
             setByUser(v);
         }
         dragging_ = true;
@@ -241,6 +267,14 @@ namespace Kit {
 
         if (dragging_) {
             const float v = valueAtX(e.x);
+            if (clearedOnPress_) {
+                // Still on the star that was just cleared: stay cleared until the drag
+                // moves to a different value.
+                if (v == hoverSuppressValue_) return true;
+                clearedOnPress_ = false;
+                hoverSuppressValue_ = -1.0f;
+            }
+            hoverValue_ = -1.0f;
             if (v != value_) setByUser(v);
             return true;
         }
@@ -256,6 +290,18 @@ namespace Kit {
         }
 
         const float v = valueAtX(e.x);
+        if (hoverSuppressValue_ >= 0.0f) {
+            if (v == hoverSuppressValue_) {
+                // Just cleared this value: no hover preview until the pointer moves to another value.
+                if (hoverValue_ >= 0.0f) {
+                    hoverValue_ = -1.0f;
+                    requestRepaint();
+                    return true;
+                }
+                return false;
+            }
+            hoverSuppressValue_ = -1.0f;
+        }
         if (v == hoverValue_) return false;
         hoverValue_ = v;
         requestRepaint();
@@ -267,6 +313,13 @@ namespace Kit {
         if (!dragging_) return false;
 
         dragging_ = false;
+        if (clearedOnPress_) {
+            clearedOnPress_ = false;
+            hoverValue_ = -1.0f;
+            requestRepaint();
+            return true;
+        }
+        hoverValue_ = -1.0f;
         const float v = valueAtX(e.x);
         if (v != value_) setByUser(v);
         return true;
@@ -274,6 +327,8 @@ namespace Kit {
 
     void Rating::OnMouseLeave() {
         BoxWidget::OnMouseLeave();
+        hoverSuppressValue_ = -1.0f;
+        clearedOnPress_ = false;
         if (hoverValue_ >= 0.0f) {
             hoverValue_ = -1.0f;
             requestRepaint();
@@ -316,15 +371,6 @@ namespace Kit {
 
         const float cy = y() + h * 0.5f;
 
-        // Focus indicator: 1.5px ring around the star band using the hover/preview accent.
-        if (isEnabled() && hasFocus()) {
-            const float bandW = s * static_cast<float>(maxStars_)
-                              + g * static_cast<float>(maxStars_ - 1);
-            drawutil::PaintBox(fc, x() + 0.5f, cy - s * 0.5f - 0.5f,
-                std::min(w, bandW) + 8.0f, s + 4.0f, 6.0f, 1.5f,
-                hoverColor_.withAlpha(0.90f), Color4f{ 0.0f, 0.0f, 0.0f, 0.0f });
-        }
-
         for (int i = 0; i < maxStars_; ++i) {
             const float cx = x() + s * 0.5f + st * static_cast<float>(i);
 
@@ -343,6 +389,22 @@ namespace Kit {
             fc.PushClip(cx - r, cy - r, clipW, r * 2.0f);
             PaintStar(fc, cx, cy, r, active);
             fc.PopClip();
+        }
+
+        // Focus indicator drawn last and fully inside the widget rect, so the default
+        // 120x22 size never clips the right/top edges (same 2px primary + 2px white-inner
+        // convention as the modal buttons; AddRect respects the active clip).
+        if (isEnabled() && hasFocus()) {
+            const Theme& th = fc.GetTheme();
+            const float rr = std::min(4.0f, std::min(w, h) * 0.25f);
+            drawutil::PaintBox(fc, x(), y(), w, h, rr, 2.0f,
+                th.primary, Color4f{ 0.0f, 0.0f, 0.0f, 0.0f });
+            if (w > 4.0f && h > 4.0f &&
+                Themes::WcagContrast(Color4f::White(), th.bg) >= 3.0f) {
+                drawutil::PaintBox(fc, x() + 2.0f, y() + 2.0f, w - 4.0f, h - 4.0f,
+                    std::max(0.0f, rr - 2.0f), 2.0f,
+                    Color4f::White(), Color4f{ 0.0f, 0.0f, 0.0f, 0.0f });
+            }
         }
     }
 

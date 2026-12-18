@@ -119,6 +119,8 @@ namespace Kit {
 
         float hoverValue_ = -1.0f;      /// < Preview value (-1 = none)
         bool  dragging_ = false;        /// < Whether dragging is in progress
+        bool  clearedOnPress_ = false;  /// < Press cleared the value; release must not re-apply by coordinate
+        float hoverSuppressValue_ = -1.0f; /// < Hover preview stays off for the value that was just cleared
         // * 2026-11-07: removed `pressValue_` -- it was only ever written, never read.
         //   The "click again to clear" check uses `v == value_` **at press time** (see OnMousePress),
         //   so no extra copy is needed; keeping it only makes people think there is a drag-time guard.
