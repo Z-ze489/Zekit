@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 #include "include/ZeTextEditBase.h"
@@ -184,6 +185,207 @@ namespace Kit {
                 else break;
             }
             return best;
+        }
+
+        // ---- Word segmentation helpers (double-click / Ctrl+arrows / Ctrl+Backspace|Delete) ----
+        constexpr long long kDoubleClickMs = 400;
+        constexpr float     kDoubleClickSlop = 4.0f;
+
+        std::vector<std::size_t> utf8Offsets(std::string_view s) {
+            std::vector<std::size_t> b;
+            b.push_back(0);
+            std::size_t i = 0;
+            while (i < s.size()) {
+                const unsigned char c = static_cast<unsigned char>(s[i]);
+                std::size_t len = 1;
+                if (c < 0x80) len = 1;
+                else if ((c >> 5) == 0x6) len = 2;
+                else if ((c >> 4) == 0xE) len = 3;
+                else if ((c >> 3) == 0x1E) len = 4;
+                i += len;
+                if (i > s.size()) i = s.size();
+                b.push_back(i);
+            }
+            return b;
+        }
+
+        char32_t decodeAt(std::string_view s, const std::vector<std::size_t>& b, std::size_t i) {
+            if (i + 1 >= b.size()) return 0;
+            const std::size_t p = b[i];
+            const std::size_t n = b[i + 1] - p;
+            const unsigned char c = static_cast<unsigned char>(s[p]);
+            if (n <= 1) return c;
+            if (n == 2) return ((c & 0x1F) << 6) | (static_cast<unsigned char>(s[p + 1]) & 0x3F);
+            if (n == 3) return ((c & 0x0F) << 12)
+                | ((static_cast<unsigned char>(s[p + 1]) & 0x3F) << 6)
+                | (static_cast<unsigned char>(s[p + 2]) & 0x3F);
+            return ((c & 0x07) << 18)
+                | ((static_cast<unsigned char>(s[p + 1]) & 0x3F) << 12)
+                | ((static_cast<unsigned char>(s[p + 2]) & 0x3F) << 6)
+                | (static_cast<unsigned char>(s[p + 3]) & 0x3F);
+        }
+
+        enum class CharKind { Space, Punct, Word, Cjk };
+
+        bool isUnicodeSpace(char32_t c) {
+            if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v') return true;
+            if (c < 0x80) return false;
+            return c == 0x00A0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A)
+                || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000;
+        }
+
+        bool isCjkIdeograph(char32_t c) {
+            return (c >= 0x3400 && c <= 0x4DBF) || (c >= 0x4E00 && c <= 0x9FFF)
+                || (c >= 0xF900 && c <= 0xFAFF) || (c >= 0x20000 && c <= 0x2FA1F);
+        }
+
+        bool isUnicodePunct(char32_t c) {
+            if (c < 0x80) return false;
+            return (c >= 0x00A1 && c <= 0x00BF) || (c >= 0x2000 && c <= 0x206F)
+                || (c >= 0x2E00 && c <= 0x2E7F) || (c >= 0x3001 && c <= 0x303F)
+                || (c >= 0xFE10 && c <= 0xFE1F) || (c >= 0xFE30 && c <= 0xFE4F)
+                || (c >= 0xFF01 && c <= 0xFF0F) || (c >= 0xFF1A && c <= 0xFF20)
+                || (c >= 0xFF3B && c <= 0xFF40) || (c >= 0xFF5B && c <= 0xFF65);
+        }
+
+        CharKind classifyCp(char32_t c) {
+            if (isUnicodeSpace(c)) return CharKind::Space;
+            if (c < 0x20 || c == 0x7F) return CharKind::Space;
+            if (c < 0x80) {
+                if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
+                    return CharKind::Word;
+                return CharKind::Punct;
+            }
+            if (isCjkIdeograph(c)) return CharKind::Cjk;
+            if (isUnicodePunct(c)) return CharKind::Punct;
+            return CharKind::Word;
+        }
+
+        bool isSeparatorKind(CharKind k) { return k == CharKind::Space || k == CharKind::Punct; }
+
+        // Character index containing byte (byte == size picks the last character).
+        std::size_t charIndexAtByte(const std::vector<std::size_t>& b, std::size_t byte) {
+            const std::size_t n = b.size() - 1;
+            if (n == 0) return 0;
+            if (byte >= b[n]) return n - 1;
+            std::size_t lo = 0, hi = n - 1;
+            while (lo < hi) {
+                const std::size_t mid = lo + (hi - lo + 1) / 2;
+                if (b[mid] <= byte) lo = mid; else hi = mid - 1;
+            }
+            return lo;
+        }
+
+        // Boundary index k with b[k] <= byte (largest such k).
+        std::size_t boundaryIndexAtByte(const std::vector<std::size_t>& b, std::size_t byte) {
+            const std::size_t n = b.size() - 1;
+            if (byte >= b[n]) return n;
+            std::size_t lo = 0, hi = n;
+            while (lo < hi) {
+                const std::size_t mid = lo + (hi - lo + 1) / 2;
+                if (b[mid] <= byte) lo = mid; else hi = mid - 1;
+            }
+            return lo;
+        }
+
+        // [lo, hi) byte range of the word/run containing byte.
+        std::pair<std::size_t, std::size_t> wordRangeAt(std::string_view text, std::size_t byte) {
+            const std::vector<std::size_t> b = utf8Offsets(text);
+            const std::size_t n = b.size() - 1;
+            if (n == 0) return { 0, 0 };
+            const std::size_t i = charIndexAtByte(b, byte);
+            const char32_t cp = decodeAt(text, b, i);
+            const CharKind k = classifyCp(cp);
+            auto sameRun = [&](std::size_t j) -> bool {
+                const char32_t c = decodeAt(text, b, j);
+                const CharKind ck = classifyCp(c);
+                if (ck != k) return false;
+                if (k == CharKind::Cjk) return c == cp;  // adjacent identical CJK chars form a run
+                return true;
+            };
+            std::size_t lo = i, hi = i + 1;
+            while (lo > 0 && sameRun(lo - 1)) --lo;
+            while (hi < n && sameRun(hi)) ++hi;
+            return { b[lo], b[hi] };
+        }
+
+        std::size_t wordRunStart(std::string_view text, const std::vector<std::size_t>& b, std::size_t i) {
+            const std::size_t n = b.size() - 1;
+            if (i >= n) return i;
+            const char32_t cp = decodeAt(text, b, i);
+            const CharKind k = classifyCp(cp);
+            std::size_t lo = i;
+            while (lo > 0) {
+                const char32_t c = decodeAt(text, b, lo - 1);
+                if (classifyCp(c) != k) break;
+                if (k == CharKind::Cjk && c != cp) break;
+                --lo;
+            }
+            return lo;
+        }
+
+        std::size_t wordRunEnd(std::string_view text, const std::vector<std::size_t>& b, std::size_t i) {
+            const std::size_t n = b.size() - 1;
+            if (i >= n) return i;
+            const char32_t cp = decodeAt(text, b, i);
+            const CharKind k = classifyCp(cp);
+            std::size_t hi = i + 1;
+            while (hi < n) {
+                const char32_t c = decodeAt(text, b, hi);
+                if (classifyCp(c) != k) break;
+                if (k == CharKind::Cjk && c != cp) break;
+                ++hi;
+            }
+            return hi;
+        }
+
+        // Byte index to the start of the next word (right). Separator runs are skipped.
+        std::size_t nextWordBoundary(std::string_view text, std::size_t byte) {
+            const std::vector<std::size_t> b = utf8Offsets(text);
+            const std::size_t n = b.size() - 1;
+            if (n == 0) return 0;
+            const std::size_t k = boundaryIndexAtByte(b, byte);
+            if (k >= n) return text.size();
+            CharKind ck = classifyCp(decodeAt(text, b, k));
+            if (isSeparatorKind(ck)) {
+                std::size_t j = k;
+                while (j < n && isSeparatorKind(classifyCp(decodeAt(text, b, j)))) ++j;
+                return b[j];
+            }
+            std::size_t j = wordRunEnd(text, b, k);
+            while (j < n && isSeparatorKind(classifyCp(decodeAt(text, b, j)))) ++j;
+            return b[j];
+        }
+
+        // Byte index to the start of the previous word (left). Separator runs are skipped.
+        std::size_t prevWordBoundary(std::string_view text, std::size_t byte) {
+            const std::vector<std::size_t> b = utf8Offsets(text);
+            const std::size_t n = b.size() - 1;
+            if (n == 0) return 0;
+            std::size_t k = boundaryIndexAtByte(b, byte);
+            if (k == 0) return 0;
+            if (isSeparatorKind(classifyCp(decodeAt(text, b, k - 1)))) {
+                while (k > 0 && isSeparatorKind(classifyCp(decodeAt(text, b, k - 1)))) --k;
+                if (k == 0) return 0;
+            }
+            const std::size_t s = wordRunStart(text, b, k - 1);
+            return b[s];
+        }
+
+        // End of the word/run deleted by Ctrl+Delete starting at byte (includes trailing separators).
+        std::size_t rightDeleteBoundary(std::string_view text, std::size_t byte) {
+            const std::vector<std::size_t> b = utf8Offsets(text);
+            const std::size_t n = b.size() - 1;
+            if (n == 0) return 0;
+            const std::size_t k = boundaryIndexAtByte(b, byte);
+            if (k >= n) return text.size();
+            if (isSeparatorKind(classifyCp(decodeAt(text, b, k)))) {
+                std::size_t j = k;
+                while (j < n && isSeparatorKind(classifyCp(decodeAt(text, b, j)))) ++j;
+                if (j >= n) return text.size();
+                return nextWordBoundary(text, b[j]);
+            }
+            return nextWordBoundary(text, b[k]);
         }
     }
 
@@ -373,21 +575,54 @@ namespace Kit {
         if (before) {
             if (pos == 0) return;
             if (count > pos) count = pos;
-            pushUndoState(false);
             const std::size_t from = b[pos - count];
-            text_.erase(from, caret_ - from);
-            caret_ = from;
+            eraseRange(from, caret_, true, 2);   // consecutive Backspace merges within 500 ms
         }
         else {
             if (pos + count >= b.size()) count = b.size() - 1 - pos;
             if (count == 0) return;
-            pushUndoState(false);
-            text_.erase(caret_, b[pos + count] - caret_);
+            eraseRange(caret_, b[pos + count], true, 3);   // consecutive Delete merges within 500 ms
         }
-        selAnchor_ = caret_;
+    }
+
+    void TextEditBase::eraseRange(std::size_t lo, std::size_t hi, bool coalesce, int coalesceKind) {
+        if (readOnly_ || text_.empty()) return;
+        const std::vector<std::size_t> b = Utf8Boundaries(text_);
+        lo = snapToBoundary(b, std::min(lo, text_.size()));
+        hi = snapToBoundary(b, std::min(hi, text_.size()));
+        if (hi <= lo) return;
+        cancelVerticalPending();
+        pushUndoState(coalesce, coalesceKind);
+        text_.erase(lo, hi - lo);
+        caret_ = lo;
+        selAnchor_ = lo;
         resetBlink();
         requestCaretVisible();
         changed();
+    }
+
+    void TextEditBase::moveWord(int dir, bool select) {
+        const std::vector<std::size_t> b = Utf8Boundaries(text_);
+        const std::size_t cur = snapToBoundary(b, std::min(caret_, text_.size()));
+        const std::size_t target = (dir < 0) ? prevWordBoundary(text_, cur)
+            : nextWordBoundary(text_, cur);
+        setCaret(target, select);
+    }
+
+    void TextEditBase::deleteWord(bool before) {
+        if (readOnly_) return;
+        if (hasSelection()) { deleteSelection(); return; }
+        if (text_.empty()) return;
+        const std::size_t cur = snapToBoundary(Utf8Boundaries(text_), std::min(caret_, text_.size()));
+        if (before) {
+            const std::size_t lo = prevWordBoundary(text_, cur);
+            if (lo >= cur) return;
+            eraseRange(lo, cur, false, 0);
+        } else {
+            const std::size_t hi = rightDeleteBoundary(text_, cur);
+            if (hi <= cur) return;
+            eraseRange(cur, hi, false, 0);
+        }
     }
 
     void TextEditBase::setCaret(std::size_t byte, bool select) {
@@ -591,11 +826,62 @@ namespace Kit {
             selAnchor_ = p;
             ensureCaretVisible_ = true;
         }
+        if (hasClickSelect_) {
+            hasClickSelect_ = false;
+            const_cast<TextEditBase*>(this)->breakTypingCoalesce();
+            const std::size_t p = pointToCaret(fc, pressX_, pressY_);
+            if (pendingClickCount_ >= 3) {
+                if (!acceptsNewline()) {
+                    selAnchor_ = 0;
+                    caret_ = text_.size();
+                } else {
+                    // Select the whole logical line; include the trailing newline when present.
+                    std::size_t lineStart = 0;
+                    if (p > 0) {
+                        const std::size_t nl = text_.rfind('\n', p - 1);
+                        lineStart = (nl == std::string::npos) ? 0 : nl + 1;
+                    }
+                    std::size_t lineEnd = text_.find('\n', p);
+                    if (lineEnd != std::string::npos) ++lineEnd;
+                    else lineEnd = text_.size();
+                    if (lineEnd < lineStart) lineEnd = lineStart;
+                    selAnchor_ = lineStart;
+                    caret_ = lineEnd;
+                }
+                dragByWord_ = false;
+            } else {
+                const auto range = wordRangeAt(text_, p);
+                wordAnchorLo_ = range.first;
+                wordAnchorHi_ = range.second;
+                selAnchor_ = wordAnchorLo_;
+                caret_ = wordAnchorHi_;
+                dragByWord_ = true;
+            }
+            const_cast<TextEditBase*>(this)->resetBlink();
+            ensureCaretVisible_ = true;
+            RequestWindowRedraw();
+        }
         if (hasDrag_) {
             hasDrag_ = false;
             const_cast<TextEditBase*>(this)->breakTypingCoalesce();
-            caret_ = pointToCaret(fc, dragX_, dragY_);
+            if (dragByWord_) {
+                const std::size_t dp = pointToCaret(fc, dragX_, dragY_);
+                const auto range = wordRangeAt(text_, dp);
+                if (dp <= wordAnchorLo_) {
+                    selAnchor_ = wordAnchorHi_;
+                    caret_ = range.first;
+                } else if (dp >= wordAnchorHi_) {
+                    selAnchor_ = wordAnchorLo_;
+                    caret_ = range.second;
+                } else {
+                    selAnchor_ = wordAnchorLo_;
+                    caret_ = wordAnchorHi_;
+                }
+            } else {
+                caret_ = pointToCaret(fc, dragX_, dragY_);
+            }
             ensureCaretVisible_ = true;
+            RequestWindowRedraw();
         }
         applyPendingVertical(fc);
     }
@@ -807,14 +1093,43 @@ namespace Kit {
         if (!isEnabled()) return false;
         if (e.button != MouseButton::Left) return false;
         breakTypingCoalesce();
+
+        // Click counting (independent of paint): double = word, triple = line.
+        const unsigned long long now = nowMs();
+        int count = 1;
+        if (lastClickCount_ > 0 && lastClickCount_ < 3 && now - lastClickMs_ <= kDoubleClickMs
+            && std::fabs(e.x - lastClickX_) <= kDoubleClickSlop
+            && std::fabs(e.y - lastClickY_) <= kDoubleClickSlop) {
+            count = lastClickCount_ + 1;
+        }
+        lastClickX_ = e.x;
+        lastClickY_ = e.y;
+        lastClickMs_ = now;
+        lastClickCount_ = count;
+
         float cx = 0.f, cy = 0.f, cw = 0.f, ch = 0.f;
         contentRect(cx, cy, cw, ch);
         cx += leadingContentInset();
         pressX_ = e.x - cx + scrollX_;
         pressY_ = e.y - cy + scrollY_;
+        cancelVerticalPending();
+
+        if (count >= 2) {
+            // Double/triple click: selection applies at paint time (needs the text measurer).
+            hasPress_ = false;
+            hasClickSelect_ = true;
+            pendingClickCount_ = count;
+            dragging_ = (count == 2);
+            dragByWord_ = (count == 2);
+            hasDrag_ = false;
+            return true;
+        }
+
+        hasClickSelect_ = false;
+        pendingClickCount_ = 0;
+        dragByWord_ = false;
         hasPress_ = true;
         dragging_ = true;
-        cancelVerticalPending();
         return true;
     }
 
@@ -889,6 +1204,32 @@ namespace Kit {
             case Key::X: Cut();   return true;
             case Key::A: SelectAll(); return true;
             default: break;
+            }
+        }
+
+        // Word-wise movement/deletion and document boundaries (repeat allowed while held).
+        if (ctrl) {
+            switch (e.key) {
+            case Key::LeftArrow:
+                moveWord(-1, shift);
+                return true;
+            case Key::RightArrow:
+                moveWord(+1, shift);
+                return true;
+            case Key::Home:
+                setCaret(0, shift);
+                return true;
+            case Key::End:
+                setCaret(text_.size(), shift);
+                return true;
+            case Key::Backspace:
+                if (!readOnly_) deleteWord(true);
+                return true;
+            case Key::Delete:
+                if (!readOnly_) deleteWord(false);
+                return true;
+            default:
+                break;
             }
         }
 
@@ -1161,12 +1502,14 @@ namespace Kit {
 
     void TextEditBase::breakTypingCoalesce() {
         coalesceActive_ = false;
+        coalesceKind_ = 0;
     }
 
     void TextEditBase::ClearUndoHistory() {
         undoStack_.clear();
         redoStack_.clear();
         coalesceActive_ = false;
+        coalesceKind_ = 0;
         coalesceTimeMs_ = 0;
     }
 
@@ -1176,9 +1519,10 @@ namespace Kit {
         trimUndoStack(redoStack_);
     }
 
-    void TextEditBase::pushUndoState(bool coalesce) {
+    void TextEditBase::pushUndoState(bool coalesce, int coalesceKind) {
         const unsigned long long now = nowMs();
-        if (coalesce && coalesceActive_ && now - coalesceTimeMs_ < 500) {
+        if (coalesce && coalesceActive_ && coalesceKind_ == coalesceKind
+            && now - coalesceTimeMs_ < 500) {
             coalesceTimeMs_ = now;
             return;
         }
@@ -1186,6 +1530,7 @@ namespace Kit {
         trimUndoStack(undoStack_);
         redoStack_.clear();
         coalesceActive_ = coalesce;
+        coalesceKind_ = coalesce ? coalesceKind : 0;
         coalesceTimeMs_ = now;
     }
 
