@@ -152,6 +152,10 @@ namespace Kit {
         if (open_) return;
         open_ = true;
         SetVisible(true);
+        // An open drawer is a floating-layer focus target (isFocusTarget() == open_):
+        // take keyboard focus so Esc / key events reach OnKeyPress instead of staying
+        // on a control behind the scrim. (Tab still moves into the drawer's children.)
+        requestFocus();
         requestRepaint();
 
         if (onOpened_) onOpened_(*this);

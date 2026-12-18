@@ -773,6 +773,10 @@ namespace Kit {
                 SetItemHoverColor(rs.hover);
                 SetItemSelectedColor(rs.selected);
                 SetPadding(12.0f, 1.0f, 4.0f, 1.0f);
+                // Long directory names truncate with an ellipsis inside the row's text rect
+                // (keep the trailing 4px clear so ink never enters the panel's 12px right inset).
+                SetItemOverflow(TextOverflow::Ellipsis);
+                SetItemPaddingX(0.0f, 4.0f);
             }
         };
 

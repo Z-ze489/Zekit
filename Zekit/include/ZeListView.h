@@ -44,6 +44,7 @@
 #include "ZeScrollView.h"
 #include "ZeSelfAction.h"
 #include "ZeTextStyle.h"
+#include "ZeTextWidget.h"   // TextOverflow
 #include "ZeTheme.h"   // the StyleSlot return type
 
 #include <cstddef>
@@ -109,6 +110,17 @@ namespace Kit {
         /// @brief Currently effective row height
         float itemHeight() const { return itemHeight_; }
 
+        /// @brief How row text handles overflow (default `TextOverflow::Clip`, the historical behavior)
+        /// @note `TextOverflow::Ellipsis` truncates at UTF-8 boundaries and appends U+2026 within the row's text rect.
+        void SetItemOverflow(TextOverflow mode);
+        /// @brief Returns the current row text overflow mode
+        TextOverflow itemOverflow() const { return itemOverflow_; }
+
+        /// @brief Horizontal padding inside each row's text rect (left / right, default 0)
+        /// @note Applied independently of the list's layout padding; useful when a row's background spans
+        /// the full viewport but its text must keep clear of the border.
+        void SetItemPaddingX(float left, float right);
+
         /// @brief Full-row background of the hovered row (default theme `list.itemHoverColor`)
         void SetItemHoverColor(const Color4f& c);
         /// @brief Full-row background of the selected row (default theme `list.itemSelectedColor`)
@@ -166,6 +178,9 @@ namespace Kit {
 
         // ---- Appearance ----
         float   itemHeight_ = 28.0f;
+        TextOverflow itemOverflow_ = TextOverflow::Clip;
+        float   itemPadLeft_ = 0.0f;
+        float   itemPadRight_ = 0.0f;
         Color4f itemHoverColor_{ 0, 0, 0, 0 };
         Color4f itemSelectedColor_{ 0, 0, 0, 0 };
         TextStyle itemTextStyle_;

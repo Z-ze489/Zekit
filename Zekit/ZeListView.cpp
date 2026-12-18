@@ -49,6 +49,18 @@ namespace Kit {
                 RequestWindowRedraw();
             }
 
+            void SetOverflow(TextOverflow mode) {
+                if (overflow_ == mode) return;
+                overflow_ = mode;
+                RequestWindowRedraw();
+            }
+
+            void SetContentPaddingX(float left, float right) {
+                padLeft_ = (left > 0.0f) ? left : 0.0f;
+                padRight_ = (right > 0.0f) ? right : 0.0f;
+                RequestWindowRedraw();
+            }
+
             float hintWidth() const override {
                 if (prefWidth() > 0.0f) return prefWidth();
                 float w = 0.0f;
@@ -81,12 +93,48 @@ namespace Kit {
                 if (bg.a > 0.0f)
                     drawutil::PaintRoundedRect(fc, x(), y(), w, h, 0.0f, bg);
 
-                TextWidget::paintContent(fc);
+                if (overflow_ != TextOverflow::Ellipsis && padLeft_ <= 0.0f && padRight_ <= 0.0f) {
+                    TextWidget::paintContent(fc);
+                    return;
+                }
+                if (Text().empty()) return;
+
+                const float cw = w - padLeft_ - padRight_;
+                if (cw <= 0.0f) return;
+
+                const FontDesc& font = textStyle_.font;
+                std::string shown = Text();
+                TextMetrics tm = fc.MeasureText(shown, font);
+                if (tm.width <= 0.0f) return;
+
+                bool clipPushed = false;
+                if (tm.width > cw) {
+                    if (overflow_ == TextOverflow::Ellipsis) {
+                        shown = drawutil::Ellipsize(fc, shown, font, cw);
+                    }
+                    else {
+                        // Hard clip to the row's text rect so padding stays ink-free.
+                        fc.PushClip(x() + padLeft_, y(), cw, h);
+                        clipPushed = true;
+                    }
+                    tm = fc.MeasureText(shown, font);
+                }
+                if (tm.width > 0.0f) {
+                    const float tx = x() + padLeft_
+                        + TextWidget::alignOffsetX(textStyle_.hAlign, cw - tm.width);
+                    const float ty = y() + TextWidget::alignOffsetY(textStyle_.vAlign, h - tm.height);
+                    const ColorSet cs = resolvedTextColors(currentState());
+                    paintTextAt(fc, shown, tx, ty, tm, cs);
+                }
+                if (clipPushed) fc.PopClip();
             }
 
         private:
             bool    selected_ = false;
             float   rowH_ = 28.0f;
+            TextOverflow overflow_ = TextOverflow::Clip;
+            float   padLeft_ = 0.0f;
+            float   padRight_ = 0.0f;
             Color4f hoverColor_{ 0, 0, 0, 0 };
             Color4f selColor_{ 0, 0, 0, 0 };
         };
@@ -134,6 +182,8 @@ namespace Kit {
             row.SetFontDesc(itemTextStyle_.font);
             row.SetTextColor(itemTextStyle_.colors.get(WidgetState::Normal).text);
             row.SetTextAlign(itemTextStyle_.hAlign, itemTextStyle_.vAlign);
+            row.SetOverflow(itemOverflow_);
+            row.SetContentPaddingX(itemPadLeft_, itemPadRight_);
             Widget& placed = AddChild(std::move(row));
             rows_.push_back(&placed);
         }
@@ -188,6 +238,24 @@ namespace Kit {
         itemHeight_ = (h > 0.0f) ? h : 1.0f;
         for (Widget* r : rows_) static_cast<ListViewRow*>(r)->SetRowHeight(itemHeight_);
         Invalidate();
+        RequestWindowRedraw();
+    }
+
+    void ListView::SetItemOverflow(TextOverflow mode) {
+        if (itemOverflow_ == mode) return;
+        itemOverflow_ = mode;
+        for (Widget* r : rows_) static_cast<ListViewRow*>(r)->SetOverflow(itemOverflow_);
+        RequestWindowRedraw();
+    }
+
+    void ListView::SetItemPaddingX(float left, float right) {
+        const float l = (left > 0.0f) ? left : 0.0f;
+        const float rr = (right > 0.0f) ? right : 0.0f;
+        if (itemPadLeft_ == l && itemPadRight_ == rr) return;
+        itemPadLeft_ = l;
+        itemPadRight_ = rr;
+        for (Widget* r : rows_)
+            static_cast<ListViewRow*>(r)->SetContentPaddingX(itemPadLeft_, itemPadRight_);
         RequestWindowRedraw();
     }
 
