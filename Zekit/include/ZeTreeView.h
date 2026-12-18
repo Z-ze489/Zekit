@@ -6,6 +6,7 @@
 #pragma once
 #include "ZeScrollView.h"
 #include "ZeSelfAction.h"
+#include "ZeCheckbox.h"   // Kit::CheckState (Unchecked / Checked / Partial)
 #include "ZeTextStyle.h"
 #include "ZeTheme.h"   // the StyleSlot return type
 
@@ -14,6 +15,8 @@
 #include <vector>
 
 namespace Kit {
+
+    class InputBox;   /// < Inline rename editor (created lazily during rename)
 
     /// @brief Expandable / collapsible hierarchical list
     class TreeView : public ScrollView {
@@ -87,6 +90,52 @@ namespace Kit {
         /// @brief Sender-only form
         void SetOnNodeToggled(SelfAction cb) { onTogSelf_ = std::move(cb); }
 
+        // -------------------------------------------------------------------
+        // Checkboxes (tri-state, parent/child cascade)
+        // -------------------------------------------------------------------
+
+        /// @brief Enables / disables per-row checkboxes (default off).
+        /// When off the row appearance and layout are byte-for-byte identical to the plain tree.
+        void SetCheckable(bool on);
+        bool isCheckable() const { return checkable_; }
+
+        /// @brief Programmatically sets a node's checked state (does not trigger callbacks).
+        /// @param cascade When true, the whole subtree under `id` is set to `checked`.
+        /// @note Ancestors are always recomputed afterwards: all children checked => Checked,
+        /// no children checked => Unchecked, otherwise Partial.
+        void SetNodeChecked(int id, bool checked, bool cascade = true);
+        /// @brief Whether the node is fully checked (Partial / Unchecked return false)
+        bool isNodeChecked(int id) const;
+        /// @brief Tri-state check state of a node (Unchecked / Checked / Partial)
+        CheckState nodeCheckState(int id) const;
+
+        /// @brief Checkbox toggle callback (payload: node id + new CheckState as int), user path only
+        void SetOnNodeChecked(SelfAction2<int, int> cb) { onChk_ = std::move(cb); }
+        /// @brief Sender-only checkbox callback; dispatched after the payload form
+        void SetOnNodeChecked(SelfAction cb) { onChkSelf_ = std::move(cb); }
+
+        // -------------------------------------------------------------------
+        // Inline rename
+        // -------------------------------------------------------------------
+
+        /// @brief Enables / disables inline rename (double-click row or F2; default off).
+        /// Ignored while the tree is read-only.
+        void SetRenamable(bool on);
+        bool isRenamable() const { return renamable_; }
+        /// @brief Starts inline editing on `id` (requires renamable and not read-only)
+        void BeginRename(int id);
+        /// @brief Whether an inline rename editor is currently open
+        bool isRenaming() const { return renaming_; }
+        /// @brief Node being renamed (-1 when not renaming)
+        int renamingNode() const { return renaming_ ? renameNode_ : -1; }
+
+        /// @brief Rename committed callback (node id + final text; empty input falls back to the old name)
+        void SetOnNodeRenamed(SelfAction2<int, std::string> cb) { onRenamed_ = std::move(cb); }
+
+        /// @brief Read-only mode: disables inline rename (SetRenamable is ignored / cleared)
+        void SetReadOnly(bool ro);
+        bool isReadOnly() const { return readOnly_; }
+
         // Appearance
 
         /// @brief Row height (pixels, must be > 0)
@@ -118,7 +167,8 @@ namespace Kit {
         // -------------------------------------------------------------------
         // Keyboard / mouse
         // -------------------------------------------------------------------
-        // @brief `Up` / `Down` move selection, `Right` expands, `Left` collapses, `Home` / `End` jump to first / last
+        // @brief `Up` / `Down` move selection, `Right` expands, `Left` collapses, `Home` / `End` jump to first / last,
+        //        `Space` toggles the selected row's checkbox (when checkable), `F2` starts rename (when renamable)
         bool OnKeyPress(KeyEvent& e) override;
 
         /// @brief Left button press: scrollbar first;
@@ -142,6 +192,7 @@ namespace Kit {
             int  depth = 0;          /// < Depth (root = 0)
             bool expanded = true;    /// < Whether its own subtree is expanded
             bool hasChildren = false;/// < Whether it has children (determines whether the indicator is painted)
+            bool checked = false;    /// < Own checkbox flag (leaves); parents are derived from children
         };
 
         /// @brief Builds all row widgets from nodes_ (clears and rebuilds; used only on Add/Clear)
@@ -167,6 +218,23 @@ namespace Kit {
         /// @brief Requests a repaint
         void requestRedraw();
 
+        // ---- Checkbox helpers ----
+        void setSubtreeChecked(int id, bool checked);
+        void recomputeAncestors(int id);
+        /// @brief Whether a point falls on the 16x16 checkbox hot zone of a node
+        bool hitCheckbox(float px, float py, int id) const;
+        /// @brief User toggles a node's checkbox (cascade + callback)
+        void toggleCheckByUser(int id);
+        /// @brief Notifies checkbox callbacks (payload first, then sender-only)
+        void notifyChecked(int id, int state);
+
+        // ---- Rename helpers ----
+        void destroyEditor();
+        void positionEditor();
+        void commitRename(const std::string& text);
+        void cancelRename();
+        void onEditorBlur();
+
         // ---- Data ----
         std::vector<Node>    nodes_;
         std::vector<int>     visible_;   /// < Visible node ids (in display order)
@@ -175,6 +243,22 @@ namespace Kit {
         // ---- Selection state ----
         int selected_ = -1;
         int pressedRow_ = -1;
+
+        // ---- Checkbox state ----
+        bool checkable_ = false;
+
+        // ---- Rename state ----
+        bool renamable_ = false;
+        bool readOnly_ = false;
+        bool renaming_ = false;
+        int  renameNode_ = -1;
+        std::string renameOriginal_;
+        InputBox* editor_ = nullptr;
+        int  editorRow_ = -1;
+        long long lastClickMs_ = 0;
+        int  lastClickNode_ = -1;
+        float lastClickX_ = 0.0f;
+        float lastClickY_ = 0.0f;
 
         // ---- Appearance ----
         float   rowHeight_ = 28.0f;
@@ -189,12 +273,16 @@ namespace Kit {
         float   borderWidth_ = 0.0f;
         float   radius_ = 0.0f;
         Color4f focusColor_{ 0, 0, 0, 0 };   /// < focus ring color (theme primary)
+        Color4f checkMarkColor_{ 1, 1, 1, 1 }; /// < check/bar glyph color on the accent fill
 
         // ---- Callbacks ----
         SelfAction1<int> onSel_;
         SelfAction       onSelSelf_;
         SelfAction1<int> onTog_;
         SelfAction       onTogSelf_;
+        SelfAction2<int, int>         onChk_;
+        SelfAction                    onChkSelf_;
+        SelfAction2<int, std::string> onRenamed_;
     };
 
 } // namespace Kit
