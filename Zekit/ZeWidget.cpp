@@ -18,6 +18,7 @@
 #include "include/ZeWidget.h"
 #include "include/ZeTooltip.h"
 #include "include/Zekit.h"
+#include "include/ZeLayoutBase.h"
 #include "ZeLayoutInternal.h"
 #include "ZePaintCache.h"
 
@@ -58,6 +59,28 @@ namespace Kit {
 
     void BumpPaintAllEpoch() {
         g_paintAllEpoch.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    namespace {
+        // 子树脱离窗口/被移出父容器时，把其中所有 LayoutBase 从窗口的
+        // "帧前统一触发布局回调"队列同步摘除。否则已 detach 但仍由父容器
+        // owned_ 暂存（或随后被销毁）的节点会在队列里留下悬垂指针，
+        // 下一帧 flushPendingLayoutCallbacks 访问 parent() 即 UAF。
+        void PurgeLayoutCallbacks(Window* win, Widget& root) {
+            if (!win) return;
+            std::vector<Widget*> stack;
+            stack.push_back(&root);
+            while (!stack.empty()) {
+                Widget* w = stack.back();
+                stack.pop_back();
+                if (!w) continue;
+                if (auto* lb = dynamic_cast<LayoutBase*>(w))
+                    WindowAccess::RemoveLayoutChanged(*win, *lb);
+                for (Widget* c : w->children()) {
+                    if (c) stack.push_back(c);
+                }
+            }
+        }
     }
 
     Widget::Widget(Widget&& other) noexcept
@@ -368,6 +391,7 @@ namespace Kit {
 
     void Widget::RemoveWidget(Widget& child) {
         checkTreeMutationThread();
+        if (Window* win = window()) PurgeLayoutCallbacks(win, child);
         auto& v = children_;
         v.erase(std::remove(v.begin(), v.end(), &child), v.end());
         if (child.parent_ == this) child.parent_ = nullptr;
@@ -398,7 +422,10 @@ namespace Kit {
             // 子树销毁前 parent 链仍有效，先解绑窗口指向本子树的悬停/按压/焦点弱指针，
             // 避免销毁后指针复位流程解引用已释放内存。
             win->DetachSubtree(*this);
-            for (Widget* c : children_) win->RemoveWidget(*c);
+            for (Widget* c : children_) {
+                PurgeLayoutCallbacks(win, *c);
+                win->RemoveWidget(*c);
+            }
         }
 
         children_.clear();
@@ -415,6 +442,7 @@ namespace Kit {
             if (it->get() != &child) continue;
 
             if (Window* win = window()) {
+                PurgeLayoutCallbacks(win, child);
                 for (Widget* f = win->focusedWidget(); f; f = f->parent()) {
                     if (f == &child) { win->setFocusedWidget(nullptr); break; }
                 }
