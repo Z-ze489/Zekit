@@ -7,6 +7,7 @@
 #include "include/ZeCodeEditor.h"
 #include "include/Zekit.h"
 #include "ZeFrameCollector.h"
+#include "ZeDrawUtil.h"
 
 namespace Kit {
 
@@ -46,6 +47,46 @@ namespace Kit {
             return std::isdigit(c);
         }
 
+        std::string encodeUtf8Cp(char32_t c) {
+            const uint32_t cp = static_cast<uint32_t>(c);
+            if (cp == 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return {};
+            std::string out;
+            if (cp < 0x80) {
+                out.push_back(static_cast<char>(cp));
+            } else if (cp < 0x800) {
+                out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+                out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+            } else if (cp < 0x10000) {
+                out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+                out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+                out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+            } else {
+                out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+                out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+                out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+                out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+            }
+            return out;
+        }
+
+        // Colors / metrics of the find bar (widget-local geometry constants).
+        constexpr float kFindInset = 12.0f;
+        constexpr float kFindFieldW = 260.0f;
+        constexpr float kFindFieldH = 28.0f;
+        constexpr float kFindBarH = 40.0f;
+        constexpr float kFindPadX = 6.0f;
+        constexpr float kFindPadY = 6.0f;
+        constexpr float kFindCountW = 46.0f;
+        constexpr float kFindCaseW = 28.0f;
+        constexpr float kFindBtn = 26.0f;
+        constexpr float kFindGap1 = 6.0f;
+        constexpr float kFindGap2 = 4.0f;
+        constexpr float kFindGap3 = 2.0f;
+
+        Color4f findErrorColor(const Theme& th) {
+            if (Themes::Luminance(th.bg) < 0.5f) return th.danger;
+            return Color4f::FromHex(0xEF4444);
+        }
     }
 
     void CppHighlighter::highlight(std::string_view line,
@@ -417,50 +458,522 @@ namespace Kit {
 
     void CodeEditor::paintContent(FrameCollector& fc) const {
         TextEditBase::paintContent(fc);
-        if (!showLineNumbers_) return;
+        if (showLineNumbers_) {
+            const float inset = leadingContentInset();
+            if (inset > 0.0f) {
+                float cx = 0.0f, cy = 0.0f, cw = 0.0f, ch = 0.0f;
+                contentRect(cx, cy, cw, ch);
+                const float bl = box_.border.width[Border::Left];
+                const float bt = box_.border.width[Border::Top];
+                const float bb = box_.border.width[Border::Bottom];
 
-        const float inset = leadingContentInset();
-        if (inset <= 0.0f) return;
+                const float gutterX = x() + bl;
+                const float gutterY = y() + bt;
+                const float gutterH = std::max(0.0f, height() - bt - bb);
+                const float gutterRight = cx + inset;          // code text starts here
+                const float gutterW = std::max(0.0f, gutterRight - gutterX);
+                if (gutterW > 0.0f && gutterH > 0.0f) {
+                    const Theme& th = fc.GetTheme();
+                    fc.AddRect(gutterX, gutterY, gutterW, gutterH, th.code.gutterBackground);
 
-        float cx = 0.0f, cy = 0.0f, cw = 0.0f, ch = 0.0f;
-        contentRect(cx, cy, cw, ch);
-        const float bl = box_.border.width[Border::Left];
-        const float bt = box_.border.width[Border::Top];
-        const float bb = box_.border.width[Border::Bottom];
+                    const EditLayout& L = layout();
+                    if (L.valid && !L.lines.empty()) {
+                        const Color4f numColor = isEnabled()
+                            ? th.code.lineNumber : resolvedTextColors(WidgetState::Disabled).text;
+                        const FontDesc& font = textStyle_.font;
+                        const float numRight = gutterRight - 6.0f;
+                        const float baseY = L.areaY - scrollY();
 
-        const float gutterX = x() + bl;
-        const float gutterY = y() + bt;
-        const float gutterH = std::max(0.0f, height() - bt - bb);
-        const float gutterRight = cx + inset;          // code text starts here
-        const float gutterW = std::max(0.0f, gutterRight - gutterX);
-        if (gutterW <= 0.0f || gutterH <= 0.0f) return;
+                        fc.PushClip(gutterX, gutterY, gutterW, gutterH);
+                        int lineNo = 1;
+                        for (std::size_t i = 0; i < L.lines.size(); ++i) {
+                            const EditLine& ln = L.lines[i];
+                            const bool newLogical = (i == 0) || L.lines[i - 1].hard;
+                            if (i > 0 && L.lines[i - 1].hard) ++lineNo;
+                            if (!newLogical) continue;
+                            const float ly = baseY + ln.top;
+                            if (ly + L.lineHeight < L.areaY || ly > L.areaY + L.areaH) continue;
+                            const std::string num = std::to_string(lineNo);
+                            const TextMetrics tm = fc.MeasureText(num, font);
+                            fc.AddText(num, font, numRight - tm.width, ly + tm.ascent, numColor);
+                        }
+                        fc.PopClip();
+                    }
+                }
+            }
+        }
+        if (findOpen_) paintFindBar(fc);
+    }
 
+    // ---- Find bar -----------------------------------------------------------------
+
+    void CodeEditor::computeFindBarLayout(float& bx, float& by, float& bw, float& bh,
+        float& fx, float& fy, float& fw, float& fh,
+        float& caseX, float& prevX, float& nextX, float& closeX,
+        float& btnY, float& btnS, float& countX, float& countW) const {
+        bw = kFindPadX + kFindFieldW + kFindGap1 + kFindCountW + kFindGap2
+           + kFindCaseW + kFindGap3 + kFindBtn + kFindGap3 + kFindBtn + kFindGap3 + kFindBtn + kFindPadX;
+        bh = kFindBarH;
+        bx = width() - kFindInset - bw;
+        if (bx < 2.0f) bx = 2.0f;
+        by = kFindInset;
+
+        // Keep the first-line caret uncovered: if the caret sits underneath the default card position,
+        // push the card down below that line (still right-aligned).
+        const float localCaretX = caretPixelX() - x();
+        const float localCaretY = caretPixelY() - y();
+        const float lineH = caretLineHeight();
+        if (!layout().lines.empty() && caretLineIndex() == 0 && lineH > 0.0f) {
+            const bool overlapY = localCaretY < by + bh && localCaretY + lineH > by;
+            const bool overlapX = localCaretX >= bx && localCaretX <= bx + bw;
+            if (overlapY && overlapX) {
+                const float cand = localCaretY + lineH + 4.0f;
+                if (cand + bh <= height() - 2.0f) by = cand;
+            }
+        }
+
+        fx = bx + kFindPadX;
+        fy = by + kFindPadY;
+        fw = kFindFieldW;
+        fh = kFindFieldH;
+
+        float cur = fx + fw + kFindGap1;
+        countX = cur;
+        countW = kFindCountW;
+        cur += countW + kFindGap2;
+        caseX = cur;
+        cur += kFindCaseW + kFindGap3;
+        prevX = cur;
+        cur += kFindBtn + kFindGap3;
+        nextX = cur;
+        cur += kFindBtn + kFindGap3;
+        closeX = cur;
+        btnS = kFindBtn;
+        btnY = by + (bh - kFindBtn) * 0.5f;
+    }
+
+    void CodeEditor::FindBarRect(float& x0, float& y0, float& w, float& h) const {
+        float fx, fy, fw, fh, caseX, prevX, nextX, closeX, btnY, btnS, countX, countW;
+        computeFindBarLayout(x0, y0, w, h, fx, fy, fw, fh,
+            caseX, prevX, nextX, closeX, btnY, btnS, countX, countW);
+    }
+
+    void CodeEditor::FindFieldRect(float& x0, float& y0, float& w, float& h) const {
+        float bx, by, bw, bh, caseX, prevX, nextX, closeX, btnY, btnS, countX, countW;
+        computeFindBarLayout(bx, by, bw, bh, x0, y0, w, h,
+            caseX, prevX, nextX, closeX, btnY, btnS, countX, countW);
+    }
+
+    std::string CodeEditor::FindCountText() const {
+        if (findQuery_.empty() || findMatches_.empty()) return "0/0";
+        const int cur = (findCurrent_ >= 0) ? findCurrent_ + 1 : 0;
+        return std::to_string(cur) + "/" + std::to_string(findMatches_.size());
+    }
+
+    void CodeEditor::OpenFindBar() {
+        if (findOpen_) {
+            // Already open: just focus the field, do not rebuild query / matches / saved selection.
+            findFieldFocused_ = true;
+            RequestWindowRedraw();
+            return;
+        }
+        findOpen_ = true;
+        findFieldFocused_ = true;
+        findPressInBar_ = false;
+        findHover_ = 0;
+        findSavedCaret_ = caretByte();
+        findSavedAnchor_ = selectionAnchorByte();
+        findOriginCaret_ = caretByte();
+        findQuery_.clear();
+        findFieldCursor_ = 0;
+        findCaseSensitive_ = false;
+        findMatches_.clear();
+        findCurrent_ = -1;
+        ClearMatchHighlights();
+        RequestWindowRedraw();
+    }
+
+    void CodeEditor::restoreFindSelection() {
+        const std::vector<std::size_t> b = Utf8Boundaries(text_);
+        auto snap = [&b](std::size_t byte, std::size_t size) {
+            const std::size_t v = std::min(byte, size);
+            std::size_t best = 0;
+            for (std::size_t x : b) {
+                if (x <= v) best = x;
+                else break;
+            }
+            return best;
+        };
+        setSelectionBytes(snap(findSavedAnchor_, text_.size()),
+            snap(findSavedCaret_, text_.size()));
+        cancelVerticalPending();
+        breakTypingCoalesce();
+        resetBlink();
+        requestCaretVisible();
+        RequestWindowRedraw();
+    }
+
+    void CodeEditor::CloseFindBar() {
+        if (!findOpen_) return;
+        findOpen_ = false;
+        findFieldFocused_ = false;
+        findPressInBar_ = false;
+        findHover_ = 0;
+        ClearMatchHighlights();
+        findMatches_.clear();
+        findCurrent_ = -1;
+        findQuery_.clear();
+        findFieldCursor_ = 0;
+        restoreFindSelection();
+        RequestWindowRedraw();
+    }
+
+    void CodeEditor::refreshFindMatches(bool selectCurrent) {
+        findMatches_ = FindMatches(findQuery_, findCaseSensitive_);
+        if (findQuery_.empty() || findMatches_.empty()) {
+            findCurrent_ = -1;
+            SetMatchHighlights(findMatches_, -1);
+            if (selectCurrent && findOpen_) restoreFindSelection();
+            RequestWindowRedraw();
+            return;
+        }
+        int idx = 0;
+        bool found = false;
+        for (std::size_t i = 0; i < findMatches_.size(); ++i) {
+            if (findMatches_[i].begin >= findOriginCaret_) {
+                idx = static_cast<int>(i);
+                found = true;
+                break;
+            }
+        }
+        if (!found) idx = 0;   // wrap to the first match
+        findCurrent_ = idx;
+        SetMatchHighlights(findMatches_, findCurrent_);
+        if (selectCurrent) {
+            const MatchRange& m = findMatches_[static_cast<std::size_t>(findCurrent_)];
+            SelectRange(m.begin, m.end);
+        }
+        RequestWindowRedraw();
+    }
+
+    void CodeEditor::FindNext() {
+        if (!findOpen_ || findMatches_.empty()) return;
+        const int n = static_cast<int>(findMatches_.size());
+        findCurrent_ = (findCurrent_ < 0) ? 0 : (findCurrent_ + 1) % n;
+        SetMatchHighlights(findMatches_, findCurrent_);
+        const MatchRange& m = findMatches_[static_cast<std::size_t>(findCurrent_)];
+        SelectRange(m.begin, m.end);
+        RequestWindowRedraw();
+    }
+
+    void CodeEditor::FindPrev() {
+        if (!findOpen_ || findMatches_.empty()) return;
+        const int n = static_cast<int>(findMatches_.size());
+        findCurrent_ = (findCurrent_ <= 0) ? (n - 1) : (findCurrent_ - 1);
+        SetMatchHighlights(findMatches_, findCurrent_);
+        const MatchRange& m = findMatches_[static_cast<std::size_t>(findCurrent_)];
+        SelectRange(m.begin, m.end);
+        RequestWindowRedraw();
+    }
+
+    void CodeEditor::ToggleFindCaseSensitive() {
+        findCaseSensitive_ = !findCaseSensitive_;
+        refreshFindMatches(true);
+    }
+
+    void CodeEditor::insertFindText(const std::string& utf8) {
+        if (utf8.empty()) return;
+        findQuery_.insert(findFieldCursor_, utf8);
+        findFieldCursor_ += utf8.size();
+        refreshFindMatches(true);
+    }
+
+    void CodeEditor::eraseFindFieldChar(bool before) {
+        const std::vector<std::size_t> b = Utf8Boundaries(findQuery_);
+        std::size_t pos = 0;
+        while (pos < b.size() && b[pos] != findFieldCursor_) ++pos;
+        if (pos >= b.size()) {
+            pos = b.size() - 1;
+            findFieldCursor_ = findQuery_.size();
+        }
+        if (before) {
+            if (pos == 0) return;
+            const std::size_t from = b[pos - 1];
+            findQuery_.erase(from, findFieldCursor_ - from);
+            findFieldCursor_ = from;
+        } else {
+            if (pos + 1 >= b.size()) return;
+            const std::size_t to = b[pos + 1];
+            findQuery_.erase(findFieldCursor_, to - findFieldCursor_);
+        }
+        refreshFindMatches(true);
+    }
+
+    void CodeEditor::moveFindFieldCursor(int dir) {
+        const std::vector<std::size_t> b = Utf8Boundaries(findQuery_);
+        std::size_t pos = 0;
+        while (pos < b.size() && b[pos] != findFieldCursor_) ++pos;
+        if (pos >= b.size()) pos = b.size() - 1;
+        if (dir < 0) {
+            if (pos == 0) return;
+            findFieldCursor_ = b[pos - 1];
+        } else {
+            if (pos + 1 >= b.size()) return;
+            findFieldCursor_ = b[pos + 1];
+        }
+        RequestWindowRedraw();
+    }
+
+    void CodeEditor::paintFindBar(FrameCollector& fc) const {
+        if (!findOpen_) return;
         const Theme& th = fc.GetTheme();
-        fc.AddRect(gutterX, gutterY, gutterW, gutterH, th.code.gutterBackground);
+        float bx, by, bw, bh, fx, fy, fw, fh, caseX, prevX, nextX, closeX, btnY, btnS, countX, countW;
+        computeFindBarLayout(bx, by, bw, bh, fx, fy, fw, fh,
+            caseX, prevX, nextX, closeX, btnY, btnS, countX, countW);
+        const float ax = x(), ay = y();
+        const float barAbsX = ax + bx, barAbsY = ay + by;
 
-        const EditLayout& L = layout();
-        if (!L.valid || L.lines.empty()) return;
+        // Card: truly translucent surface background, then a 1px border ring on top
+        // (drawing an opaque border rect underneath would tint the translucent fill).
+        drawutil::PaintRoundedRect(fc, barAbsX, barAbsY, bw, bh, th.radiusM,
+            th.surface.withAlpha(0.94f));
+        fc.AddDashedRect(barAbsX, barAbsY, bw, bh, th.radiusM, 1.0f,
+            1.0e6f, 1.0f, th.border);
 
-        const Color4f numColor = isEnabled()
-            ? th.code.lineNumber : resolvedTextColors(WidgetState::Disabled).text;
-        const FontDesc& font = textStyle_.font;
-        const float numRight = gutterRight - 6.0f;
-        const float baseY = L.areaY - scrollY();
+        // Single-line input field
+        const bool noMatch = !findQuery_.empty() && findMatches_.empty();
+        const Color4f borderCol = noMatch ? findErrorColor(th)
+            : (findFieldFocused_ ? th.primary : th.border);
+        findFieldBorderColor_ = borderCol;
+        Color4f fieldBg = th.input.box.colors.get(WidgetState::Normal).background;
+        if (fieldBg.a <= 0.0f) fieldBg = th.surface;
+        drawutil::PaintBox(fc, ax + fx, ay + fy, fw, fh, th.radiusS, 1.0f, borderCol, fieldBg);
 
-        fc.PushClip(gutterX, gutterY, gutterW, gutterH);
-        int lineNo = 1;
-        for (std::size_t i = 0; i < L.lines.size(); ++i) {
-            const EditLine& ln = L.lines[i];
-            const bool newLogical = (i == 0) || L.lines[i - 1].hard;
-            if (i > 0 && L.lines[i - 1].hard) ++lineNo;
-            if (!newLogical) continue;
-            const float ly = baseY + ln.top;
-            if (ly + L.lineHeight < L.areaY || ly > L.areaY + L.areaH) continue;
-            const std::string num = std::to_string(lineNo);
-            const TextMetrics tm = fc.MeasureText(num, font);
-            fc.AddText(num, font, numRight - tm.width, ly + tm.ascent, numColor);
+        // Field text / placeholder / caret
+        const FontDesc fieldFont = th.input.text.font;
+        fc.PushClip(ax + fx + 1.0f, ay + fy + 1.0f, fw - 2.0f, fh - 2.0f);
+        {
+            const float textTopPad = 0.0f;
+            if (findQuery_.empty()) {
+                const std::string_view ph = "Find";
+                const TextMetrics ptm = fc.MeasureText(ph, fieldFont);
+                const float ty = ay + fy + (fh - ptm.height) * 0.5f;
+                if (ptm.width > 0.0f) {
+                    fc.AddText(ph, fieldFont, ax + fx + 8.0f, ty + ptm.ascent, th.muted);
+                }
+            } else {
+                const TextMetrics tm = fc.MeasureText(findQuery_, fieldFont);
+                const float cursorX = fc.MeasureText(
+                    std::string_view(findQuery_).substr(0, findFieldCursor_), fieldFont).width;
+                const float maxTextW = std::max(1.0f, fw - 16.0f);
+                const float shift = (cursorX > maxTextW) ? (cursorX - maxTextW) : 0.0f;
+                const float tx = ax + fx + 8.0f - shift;
+                const float ty = ay + fy + (fh - tm.height) * 0.5f;
+                if (tm.width > 0.0f) {
+                    fc.AddText(findQuery_, fieldFont, tx, ty + tm.ascent, th.text);
+                }
+                if (findFieldFocused_) {
+                    fc.AddRect(tx + cursorX, ty + textTopPad, 1.5f,
+                        std::max(1.0f, tm.height), th.primary);
+                }
+            }
+            if (findQuery_.empty() && findFieldFocused_) {
+                const TextMetrics ptm = fc.MeasureText("Ag", fieldFont);
+                const float ty = ay + fy + (fh - ptm.height) * 0.5f;
+                fc.AddRect(ax + fx + 8.0f, ty, 1.5f, std::max(1.0f, ptm.height), th.primary);
+            }
         }
         fc.PopClip();
+
+        // Counter
+        FontDesc smallFont = fieldFont;
+        if (th.fontS > 0) smallFont.pixelSize = th.fontS;
+        const std::string countText = FindCountText();
+        const Color4f countColor = noMatch ? th.muted : th.text;
+        drawutil::PaintTextCentered(fc, countText, smallFont,
+            ax + countX, ay + by, countW, bh, countColor);
+
+        // Aa case toggle
+        if (findCaseSensitive_) {
+            drawutil::PaintRoundedRect(fc, ax + caseX, ay + btnY, kFindCaseW, btnS,
+                th.radiusS, th.primary.withAlpha(0.16f));
+        } else if (findHover_ == 2) {
+            drawutil::PaintRoundedRect(fc, ax + caseX, ay + btnY, kFindCaseW, btnS,
+                th.radiusS, th.text.withAlpha(0.06f));
+        }
+        drawutil::PaintTextCentered(fc, "Aa", smallFont,
+            ax + caseX, ay + btnY, kFindCaseW, btnS,
+            findCaseSensitive_ ? th.primary : (findHover_ == 2 ? th.text : th.muted));
+
+        // Prev / Next chevrons
+        const Color4f arrowBase = findMatches_.empty() ? th.disabled : th.muted;
+        auto drawChevron = [&](float lx, bool right, int hoverId) {
+            if (findHover_ == hoverId) {
+                drawutil::PaintRoundedRect(fc, ax + lx, ay + btnY, btnS, btnS,
+                    th.radiusS, th.text.withAlpha(0.06f));
+            }
+            const Color4f c = (findHover_ == hoverId && !findMatches_.empty()) ? th.text : arrowBase;
+            const float cx = ax + lx + btnS * 0.5f;
+            const float cy = ay + btnY + btnS * 0.5f;
+            const float tipX = cx + (right ? 4.0f : -4.0f);
+            const float tailX = cx + (right ? -3.0f : 3.0f);
+            drawutil::PaintThickSegment(fc, tailX, cy - 5.0f, tipX, cy, 1.6f, c);
+            drawutil::PaintThickSegment(fc, tipX, cy, tailX, cy + 5.0f, 1.6f, c);
+        };
+        drawChevron(prevX, false, 3);
+        drawChevron(nextX, true, 4);
+
+        // Close X
+        if (findHover_ == 5) {
+            drawutil::PaintRoundedRect(fc, ax + closeX, ay + btnY, btnS, btnS,
+                th.radiusS, th.text.withAlpha(0.06f));
+        }
+        {
+            const Color4f c = (findHover_ == 5) ? th.text : th.muted;
+            const float cx = ax + closeX + btnS * 0.5f;
+            const float cy = ay + btnY + btnS * 0.5f;
+            drawutil::PaintThickSegment(fc, cx - 4.0f, cy - 4.0f, cx + 4.0f, cy + 4.0f, 1.5f, c, false);
+            drawutil::PaintThickSegment(fc, cx + 4.0f, cy - 4.0f, cx - 4.0f, cy + 4.0f, 1.5f, c, false);
+        }
+    }
+
+    bool CodeEditor::OnKeyPress(KeyEvent& e) {
+        if (!isEnabled()) return false;
+        const bool ctrl = hasModifier(e.modifiers, KeyboardModifiers::Control);
+        const bool shift = hasModifier(e.modifiers, KeyboardModifiers::Shift);
+
+        if (ctrl && e.key == Key::F && !e.isRepeat) {
+            if (!hasFocus()) return false;
+            OpenFindBar();
+            return true;
+        }
+        if (findOpen_) {
+            if (e.key == Key::Escape && !ctrl) {
+                CloseFindBar();
+                return true;
+            }
+            if (!findFieldFocused_) {
+                return TextEditBase::OnKeyPress(e);
+            }
+            if (ctrl && e.key == Key::F) return true;
+            if (e.key == Key::Enter) {
+                if (shift) FindPrev(); else FindNext();
+                return true;
+            }
+            if (e.key == Key::Backspace) { eraseFindFieldChar(true); return true; }
+            if (e.key == Key::Delete)    { eraseFindFieldChar(false); return true; }
+            if (e.key == Key::LeftArrow) { moveFindFieldCursor(-1); return true; }
+            if (e.key == Key::RightArrow){ moveFindFieldCursor(+1); return true; }
+            if (e.key == Key::Home) { findFieldCursor_ = 0; RequestWindowRedraw(); return true; }
+            if (e.key == Key::End)  { findFieldCursor_ = findQuery_.size(); RequestWindowRedraw(); return true; }
+            if (ctrl && e.key == Key::V) {
+                if (Window* win = window()) {
+                    std::string clip = win->GetClipboardText();
+                    std::string clean;
+                    for (char ch : clip) {
+                        const unsigned char uc = static_cast<unsigned char>(ch);
+                        clean.push_back((uc < 0x20 || uc == 0x7F) ? ' ' : ch);
+                    }
+                    if (!clean.empty()) insertFindText(clean);
+                }
+                return true;
+            }
+            // While the find field owns input, swallow every other key so the document is untouched.
+            e.accept();
+            return true;
+        }
+        return TextEditBase::OnKeyPress(e);
+    }
+
+    bool CodeEditor::OnCharInput(KeyEvent& e) {
+        if (!isEnabled()) return false;
+        if (findOpen_ && findFieldFocused_) {
+            const char32_t ch = e.character;
+            if (ch < 0x20 || ch == 0x7F) return true;
+            const std::string utf8 = encodeUtf8Cp(ch);
+            if (!utf8.empty()) insertFindText(utf8);
+            return true;
+        }
+        return TextEditBase::OnCharInput(e);
+    }
+
+    bool CodeEditor::OnMousePress(MouseEvent& e) {
+        if (!isEnabled()) return false;
+        if (findOpen_) {
+            float bx, by, bw, bh, fx, fy, fw, fh, caseX, prevX, nextX, closeX, btnY, btnS, countX, countW;
+            computeFindBarLayout(bx, by, bw, bh, fx, fy, fw, fh,
+                caseX, prevX, nextX, closeX, btnY, btnS, countX, countW);
+            const float lx = e.x - x();
+            const float ly = e.y - y();
+            if (drawutil::HitRect(lx, ly, bx, by, bw, bh)) {
+                findPressInBar_ = true;
+                if (e.button != MouseButton::Left) return true;
+                if (drawutil::HitRect(lx, ly, closeX, btnY, btnS, btnS)) {
+                    CloseFindBar();
+                    return true;
+                }
+                if (drawutil::HitRect(lx, ly, caseX, btnY, kFindCaseW, btnS)) {
+                    ToggleFindCaseSensitive();
+                    return true;
+                }
+                if (drawutil::HitRect(lx, ly, prevX, btnY, btnS, btnS)) {
+                    findFieldFocused_ = true;
+                    FindPrev();
+                    RequestWindowRedraw();
+                    return true;
+                }
+                if (drawutil::HitRect(lx, ly, nextX, btnY, btnS, btnS)) {
+                    findFieldFocused_ = true;
+                    FindNext();
+                    RequestWindowRedraw();
+                    return true;
+                }
+                if (drawutil::HitRect(lx, ly, fx, fy, fw, fh)) {
+                    findFieldFocused_ = true;
+                    findFieldCursor_ = findQuery_.size();
+                    RequestWindowRedraw();
+                    return true;
+                }
+                return true;
+            }
+            if (findFieldFocused_) {
+                findFieldFocused_ = false;
+                RequestWindowRedraw();
+            }
+        }
+        return TextEditBase::OnMousePress(e);
+    }
+
+    bool CodeEditor::OnMouseMove(MouseEvent& e) {
+        if (findOpen_) {
+            float bx, by, bw, bh, fx, fy, fw, fh, caseX, prevX, nextX, closeX, btnY, btnS, countX, countW;
+            computeFindBarLayout(bx, by, bw, bh, fx, fy, fw, fh,
+                caseX, prevX, nextX, closeX, btnY, btnS, countX, countW);
+            const float lx = e.x - x();
+            const float ly = e.y - y();
+            int hover = 0;
+            if (drawutil::HitRect(lx, ly, bx, by, bw, bh)) {
+                if (drawutil::HitRect(lx, ly, closeX, btnY, btnS, btnS)) hover = 5;
+                else if (drawutil::HitRect(lx, ly, nextX, btnY, btnS, btnS)) hover = 4;
+                else if (drawutil::HitRect(lx, ly, prevX, btnY, btnS, btnS)) hover = 3;
+                else if (drawutil::HitRect(lx, ly, caseX, btnY, kFindCaseW, btnS)) hover = 2;
+                else if (drawutil::HitRect(lx, ly, fx, fy, fw, fh)) hover = 1;
+            }
+            if (hover != findHover_) {
+                findHover_ = hover;
+                RequestWindowRedraw();
+            }
+            if (hover != 0) return true;
+        }
+        return TextEditBase::OnMouseMove(e);
+    }
+
+    bool CodeEditor::OnMouseRelease(MouseEvent& e) {
+        if (findPressInBar_) {
+            findPressInBar_ = false;
+            return true;
+        }
+        return TextEditBase::OnMouseRelease(e);
     }
 
 }

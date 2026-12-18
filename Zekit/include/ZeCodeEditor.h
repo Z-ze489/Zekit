@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -118,6 +119,41 @@ namespace Kit {
         /// @brief Paints the code text (with the content inset for the gutter), then the gutter background + numbers
         void paintContent(FrameCollector& fc) const override;
 
+        // ---- Find bar (Ctrl+F) ----
+        // Overlay card at the widget's top-right (12px inset from right/top, 260px single-line input).
+        // Typing filters live without touching the document text or the undo stack.
+        // Esc restores the selection that existed before the bar was opened and clears highlights.
+
+        /// @brief Opens the find bar (or, if already open, just focuses its input field without rebuilding state).
+        void OpenFindBar();
+        /// @brief Closes the find bar, clears match highlights and restores the pre-open selection.
+        void CloseFindBar();
+        bool isFindBarOpen() const { return findOpen_; }
+        bool isFindFieldFocused() const { return findOpen_ && findFieldFocused_; }
+        const std::string& FindQuery() const { return findQuery_; }
+        bool isFindCaseSensitive() const { return findCaseSensitive_; }
+        /// @brief Current match index (0-based) or -1 when there is no match.
+        int FindCurrentMatch() const { return findCurrent_; }
+        std::size_t FindMatchCount() const { return findMatches_.size(); }
+        /// @brief Counter text shown in the bar ("3/17", "0/0").
+        std::string FindCountText() const;
+        /// @brief Moves the current match forward (wraps) and scrolls it into view.
+        void FindNext();
+        /// @brief Moves the current match backward (wraps) and scrolls it into view.
+        void FindPrev();
+        /// @brief Toggles the Aa case-sensitive switch and recomputes matches.
+        void ToggleFindCaseSensitive();
+        /// @brief Width of the single-line find input in pixels (260).
+        float FindInputWidth() const { return 260.0f; }
+        /// @brief Distance from the widget's right/top edges to the find bar (12).
+        float FindBarInset() const { return 12.0f; }
+        /// @brief Find bar card rect in widget-local coordinates.
+        void FindBarRect(float& x, float& y, float& w, float& h) const;
+        /// @brief Find input field rect in widget-local coordinates.
+        void FindFieldRect(float& x, float& y, float& w, float& h) const;
+        /// @brief Border color used for the find input on the last painted frame.
+        Color4f FindInputBorderColor() const { return findFieldBorderColor_; }
+
     protected:
         // Layout (same as TextArea: segmentation + soft wrap)
         void buildLayout(FrameCollector& fc, EditLayout& out) const override;
@@ -140,6 +176,13 @@ namespace Kit {
         bool keyVerticalMove(int delta, bool select) override {
             return beginVerticalMove(delta, select);
         }
+
+        // Find-bar event handling (field typing/keys and bar hit testing)
+        bool OnKeyPress(KeyEvent& e) override;
+        bool OnCharInput(KeyEvent& e) override;
+        bool OnMousePress(MouseEvent& e) override;
+        bool OnMouseMove(MouseEvent& e) override;
+        bool OnMouseRelease(MouseEvent& e) override;
 
         /// @brief Theme box takes the codeEditor section
         const BoxStyle& themeBox(const Theme& t) const override;
@@ -166,6 +209,32 @@ namespace Kit {
         void wrapParagraph(const WidthFn& measure, std::string_view all,
             std::size_t begin, std::size_t end, bool hard,
             float avail, EditLayout& out) const;
+
+        // ---- Find bar internals ----
+        void refreshFindMatches(bool selectCurrent);
+        void restoreFindSelection();
+        void eraseFindFieldChar(bool before);
+        void moveFindFieldCursor(int dir);
+        void insertFindText(const std::string& utf8);
+        void paintFindBar(FrameCollector& fc) const;
+        void computeFindBarLayout(float& bx, float& by, float& bw, float& bh,
+            float& fx, float& fy, float& fw, float& fh,
+            float& caseX, float& prevX, float& nextX, float& closeX,
+            float& btnY, float& btnS, float& countX, float& countW) const;
+
+        bool        findOpen_ = false;
+        bool        findFieldFocused_ = false;
+        bool        findCaseSensitive_ = false;
+        bool        findPressInBar_ = false;
+        int         findHover_ = 0;                 // 0 none, 1 field, 2 Aa, 3 prev, 4 next, 5 close
+        std::string findQuery_;
+        std::size_t findFieldCursor_ = 0;           // Byte offset inside findQuery_
+        std::vector<MatchRange> findMatches_;
+        int         findCurrent_ = -1;              // 0-based current match index (-1 = none)
+        std::size_t findSavedCaret_ = 0;            // Caret before the bar opened
+        std::size_t findSavedAnchor_ = 0;           // Selection anchor before the bar opened
+        std::size_t findOriginCaret_ = 0;           // Search origin ("nearest match after cursor")
+        mutable Color4f findFieldBorderColor_{ 0.0f, 0.0f, 0.0f, 0.0f }; // Last painted input border
 
         std::shared_ptr<SyntaxHighlighter> highlighter_;   /// < syntax highlighter (nullable)
         Color4f tokenColor_[static_cast<int>(SyntaxTokenKind::Count)]; /// < color of each category

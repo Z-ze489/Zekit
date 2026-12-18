@@ -45,6 +45,13 @@ namespace Kit {
         bool valid = false;            // Whether this layout is valid (rebuilt by the base when invalid)
     };
 
+    // Front-end search primitives: a byte range [begin, end) in the UTF-8 text.
+    // Matches never modify the text or the undo history.
+    struct MatchRange {
+        std::size_t begin = 0;   // Start byte offset (on a UTF-8 boundary)
+        std::size_t end = 0;     // End byte offset (exclusive, on a UTF-8 boundary)
+    };
+
     // Shared editing core for editable text widgets; not instantiated directly because buildLayout is pure virtual.
     // Derived classes override buildLayout to wrap Text() into lines and provide hintWidth / hintHeight.
     class TextEditBase : public TextWidget {
@@ -145,6 +152,24 @@ namespace Kit {
 
         // Selected text (empty string without a selection)
         std::string SelectedText() const;
+        // ---- Find primitives (no text change, no undo history entry) ----
+        // Finds all non-overlapping occurrences of `needle` in Text(), returned as ascending,
+        // UTF-8 boundary-aligned byte ranges. Empty needle yields an empty list.
+        // caseSensitive=false folds ASCII (plus Latin-1 / Greek / Cyrillic) case per code point.
+        std::vector<MatchRange> FindMatches(const std::string& needle, bool caseSensitive = false) const;
+        // Stores ranges to paint as match highlights (rendering only; currentIndex < 0 = no current item).
+        void SetMatchHighlights(const std::vector<MatchRange>& all, int currentIndex);
+        // Clears all match highlights / current item.
+        void ClearMatchHighlights();
+        // Sets the selection to [begin, end) (clamped to UTF-8 boundaries), puts the caret at end
+        // and requests scrolling the caret into view. Does not touch text or undo history.
+        void SelectRange(std::size_t begin, std::size_t end);
+        // Read-only inspection of the highlight state (count = number of stored match ranges).
+        std::size_t MatchHighlightCount() const { return matchHighlights_.size(); }
+        int CurrentMatchIndex() const { return matchCurrent_; }
+        // Ranges currently stored for match highlighting.
+        const std::vector<MatchRange>& MatchHighlights() const { return matchHighlights_; }
+
 
         // Copies selection if any, otherwise the whole text (Ctrl+C). Returns true if something was written to the clipboard;
         // false when there is nothing to copy. Allowed while read-only; empty content does not touch the clipboard.
@@ -249,6 +274,16 @@ namespace Kit {
         // derived classes changing wrap-affecting parameters must call it too.
         void markLayoutDirty() { layoutDirty_ = true; }
 
+        // Shared editing-state helpers (used by derived widgets such as CodeEditor's find bar).
+        // Resets the blink phase anchor so the caret is immediately visible after an edit.
+        void resetBlink() { caretAnchor_ = std::chrono::steady_clock::now(); }
+        // Cancels a pending vertical move; any non-vertical operation must call this to clear it.
+        void cancelVerticalPending();
+        // Requests "keep the caret in view" (scroll clamped once on next paint)
+        void requestCaretVisible() { ensureCaretVisible_ = true; }
+        // Ends an active typing merge run (any caret/selection move or non-typing action calls this).
+        void breakTypingCoalesce();
+
         // Editing internals for derived classes that trigger edits.
 
         // Inserts UTF-8 at the caret, replacing any selection first and firing OnTextChanged.
@@ -318,6 +353,16 @@ namespace Kit {
         // Caret x in widget coordinates, computed during the previous paint.
         // Keyboard time has no measurer, so only this cache is readable.
         float caretPixelX() const { return caretPixelX_; }
+        // Caret y / line height in widget coordinates from the previous paint, and byte-offset accessors
+        // used by derived widgets (e.g. CodeEditor's find bar saving/restoring the pre-open selection).
+        float caretPixelY() const { return caretPixelY_; }
+        float caretLineHeight() const { return caretLineH_; }
+        std::size_t caretByte() const { return caret_; }
+        std::size_t selectionAnchorByte() const { return selAnchor_; }
+        void setSelectionBytes(std::size_t anchor, std::size_t caret) {
+            selAnchor_ = anchor;
+            caret_ = caret;
+        }
 
         // Geometry (needs the measurer -- callable only during painting)
 
@@ -350,12 +395,6 @@ namespace Kit {
         bool hasSelection() const { return selAnchor_ != caret_; }
         // Collapses the selection (anchor follows the caret)
         void clearSelection() { selAnchor_ = caret_; }
-        // Resets the blink phase anchor so the caret is immediately visible after an edit.
-        void resetBlink() { caretAnchor_ = std::chrono::steady_clock::now(); }
-        // Cancels a pending vertical move; any non-vertical operation must call this to clear it.
-        void cancelVerticalPending();
-        // Requests "keep the caret in view" (scroll clamped once on next paint)
-        void requestCaretVisible() { ensureCaretVisible_ = true; }
         // Inserts an indent (Tab goes here when acceptsTab() is true)
         void insertTabIndent();
         // Outdents (Shift+Tab: removes up to one Tab width of spaces before the caret on this line)
@@ -370,6 +409,8 @@ namespace Kit {
         void applyPendingVertical(FrameCollector& fc) const;
         // Clamps scroll offsets so the caret stays in view
         void clampScroll(FrameCollector& fc) const;
+        // Paints all-match / current-match highlight rects (primary@12% / primary@32% + 2px left bar)
+        void paintMatchHighlights(FrameCollector& fc, float blockOffsetX, float blockOffsetY) const;
         // Paints the selection highlight (per-line rects; translucent blue)
         void paintSelection(FrameCollector& fc, float blockOffsetX, float blockOffsetY) const;
         // Paints each line's text (or the placeholder)
@@ -394,8 +435,6 @@ namespace Kit {
         void pushUndoState(bool coalesce, int coalesceKind = 1);
         // Restores a snapshot without touching the stacks; fires changed().
         void restoreUndoState(UndoSnapshot s);
-        // Ends an active typing merge run (any caret/selection move or non-typing action calls this).
-        void breakTypingCoalesce();
         // Internal insert with explicit coalescing flag (OnCharInput uses true, all others false).
         void insertTextImpl(const std::string& utf8, bool coalesce);
         // Erases byte range [lo, hi) on character boundaries, recording one undo snapshot (optionally coalesced).
@@ -441,6 +480,10 @@ namespace Kit {
         mutable std::size_t selAnchor_ = 0;    // Selection anchor (!= caret_ means a selection exists)
         mutable float scrollX_ = 0.0f;         // Horizontal scroll offset (clamped with the caret at paint time)
         mutable float scrollY_ = 0.0f;         // Vertical scroll offset (same; always 0 for single line)
+
+        // Match highlight state (rendering only; never touches text or undo)
+        std::vector<MatchRange> matchHighlights_;  // All ranges to paint
+        int                     matchCurrent_ = -1; // Current range index (-1 = none)
 
         mutable EditLayout layout_;            // This frame's layout (derived fills lines, base completes)
         mutable bool layoutDirty_ = true;      // Text/size/line height changed -> rebuilt next frame
