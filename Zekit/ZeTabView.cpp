@@ -277,6 +277,14 @@ namespace Kit {
         }
 
         fc.PopClip();
+
+        // Focus ring: TabView is keyboard-navigable (Left/Right/Home/End); show a 2px primary
+        // outline around the whole control while it holds focus, matching ListView/TreeView.
+        if (isEnabled() && hasFocus()) {
+            const Theme& th = fc.GetTheme();
+            drawutil::PaintBox(fc, x(), y(), width(), height(), 0.0f, 2.0f,
+                th.primary, Color4f{ 0.0f, 0.0f, 0.0f, 0.0f });
+        }
     }
 
     void TabView::requestRedraw() {
