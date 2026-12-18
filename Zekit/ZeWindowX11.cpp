@@ -3,6 +3,7 @@
 
 #include "ZeWindowX11.h"
 #include "ZeActivationTracker.h"
+#include "ZeBuiltinFileDialog.h"
 #include "include/ZeEmbeddedRes.h"
 
 #if defined(__linux__) && !defined(__OHOS__)
@@ -3544,38 +3545,14 @@ namespace Plat {
 		m_impl->ApplyCursorGlyph(c);
 	}
 
-	namespace {
-		bool HasExternalFileDialog() {
-			static const bool ok = [] {
-				const char* pathEnv = ::getenv("PATH");
-				if (!pathEnv) return false;
-				for (const char* exe : { "zenity", "kdialog" }) {
-					for (const char* p = pathEnv; *p; ) {
-						const char* sep = std::strchr(p, ':');
-						const std::size_t len = sep ? static_cast<std::size_t>(sep - p)
-							: std::strlen(p);
-						if (len > 0) {
-							std::string cand(p, len);
-							cand += '/';
-							cand += exe;
-							if (::access(cand.c_str(), X_OK) == 0) return true;
-						}
-						if (!sep) break;
-						p = sep + 1;
-					}
-				}
-				return false;
-				}();
-			return ok;
-		}
-	}
-
 	Cap X11Window::Capabilities() const {
 		Cap c = kDesktopCapabilities | Cap::PopupWindow;
 
 		c |= Cap::FileDrop;
 
-		if (HasExternalFileDialog()) c |= Cap::NativeFileDialog;
+		// FileDialog is always available on X11: external zenity/kdialog when present,
+		// otherwise the in-process BuiltinFileDialog fallback (see ShowFileDialog).
+		c |= Cap::NativeFileDialog;
 
 		c = Cleared(c, Cap::DarkTitleBar);
 
@@ -3656,6 +3633,20 @@ namespace Plat {
 		if (!m_impl || !m_impl->Alive()) return false;
 		Display* dpy = m_impl->m_dpy;
 		if (!dpy) return false;
+
+		// Backend selection: ZEKIT_FILE_DIALOG=native|builtin|auto (default auto).
+		const Kit::BuiltinFileDialog::BackendInfo backend =
+			Kit::BuiltinFileDialog::ResolveBackend();
+		if (backend.backend == Kit::BuiltinFileDialog::Backend::Builtin) {
+			Kit::Window* hostWin = m_impl->m_host
+				? static_cast<Kit::Window*>(m_impl->m_host->hostKitWindow())
+				: nullptr;
+			if (!hostWin) {
+				std::cerr << "[Zekit] 文件对话框不可用：宿主窗口不可用，无法打开内建文件对话框\n";
+				return false;
+			}
+			return Kit::BuiltinFileDialog::Show(*hostWin, desc, out);
+		}
 
 		const auto which = [](const char* exe) -> std::string {
 			const char* pathEnv = ::getenv("PATH");

@@ -290,6 +290,10 @@ namespace Plat {
 		// At raise time GetClientOrigin()/GetClientSize() already return the new values.
 		// Unrelated to repainting; paint decisions go through OnRequestRedraw. Default is a no-op.
 		virtual void OnHostGeometryChanged() {}
+
+		// Back-pointer to the owning Kit::Window (opaque to keep the platform layer free of Kit headers).
+		// Used by platform file-dialog fallbacks that need to build an in-process dialog on the host window.
+		virtual void* hostKitWindow() { return nullptr; }
 	};
 
 	// Relationship between this window and `parent` (meaningful only when parent != nullptr).
