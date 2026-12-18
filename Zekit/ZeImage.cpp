@@ -2,6 +2,7 @@
 #include "pch.h"
 
 #include <algorithm>
+#include <filesystem>
 #include <string>
 #include <utility>
 #include <vector>
@@ -25,15 +26,31 @@ namespace Kit {
     }
 
     void Image::clearFrame() {
+        if (!frameCleared_) placeholderBox_ = box_;
+        frameCleared_ = true;
         box_.colors = MultiStateColors{};
         box_.border = Border{};
         box_.shadow.enabled = false;
         box_.outline.enabled = false;
     }
 
+    void Image::restoreFrame() {
+        if (!frameCleared_) return;
+        box_ = placeholderBox_;
+        frameCleared_ = false;
+    }
+
+    bool Image::sourceFileExists() const {
+        if (path_.empty()) return false;
+        std::error_code ec;
+        return std::filesystem::exists(path_, ec)
+            && !std::filesystem::is_directory(path_, ec);
+    }
+
     void Image::SetSource(std::string path) {
         path_ = std::move(path);
-        if (hasSource()) clearFrame();
+        if (hasSource() && sourceFileExists()) clearFrame();
+        else restoreFrame();
         RequestWindowRedraw();
     }
 
@@ -77,11 +94,34 @@ namespace Kit {
         return t.image.box;
     }
 
+    WidgetState Image::currentState() const {
+        return isEnabled() ? WidgetState::Normal : WidgetState::Disabled;
+    }
+
     void Image::ApplyTheme(const Theme& t) {
         BoxWidget::ApplyTheme(t);
+
+        // Placeholder state always shows a visible 1px frame using the dedicated token.
+        // Fallback chain: placeholderBorder -> t.border -> image.box border -> card border.
+        Color4f pb = t.image.placeholderBorder;
+        if (pb.a <= 0.0f) pb = t.border;
+        if (pb.a <= 0.0f) pb = t.image.box.colors.get(WidgetState::Normal).border;
+        if (pb.a <= 0.0f) pb = t.card.box.colors.get(WidgetState::Normal).border;
+        if (pb.a > 0.0f) {
+            box_.colors.get(WidgetState::Normal).border = pb;
+            Border& b = box_.border;
+            if (b.width[Border::Top] <= 0.0f && b.width[Border::Right] <= 0.0f &&
+                b.width[Border::Bottom] <= 0.0f && b.width[Border::Left] <= 0.0f) {
+                b.width[Border::Top] = b.width[Border::Right] =
+                    b.width[Border::Bottom] = b.width[Border::Left] = 1.0f;
+            }
+        }
+
         if (!placeholderSet_) placeholderColor_ = t.image.placeholderColor;
         placeholderGlyph_ = t.image.placeholderGlyph;
-        if (hasSource()) clearFrame();
+        placeholderBox_ = box_;
+        frameCleared_ = false;
+        if (hasSource() && sourceFileExists()) clearFrame();
     }
 
     float Image::hintWidth() const {
@@ -101,29 +141,66 @@ namespace Kit {
         const float h = height();
         if (w <= 0.0f || h <= 0.0f) return;
 
-        const float bl = box_.border.width[Border::Left];
-        const float bt = box_.border.width[Border::Top];
-        const float br = box_.border.width[Border::Right];
-        const float bb = box_.border.width[Border::Bottom];
-        const float cx = x() + bl + box_.padding.left;
-        const float cy = y() + bt + box_.padding.top;
-        const float cw = std::max(0.0f, w - bl - br - box_.padding.left - box_.padding.right);
-        const float ch = std::max(0.0f, h - bt - bb - box_.padding.top - box_.padding.bottom);
-        if (cw <= 0.0f || ch <= 0.0f) return;
         // disabled 整体淡出（默认 0.45，theme.disabledOpacity 可配置）；normal 状态倍率 1，不入栈。
         const FrameCollector::OpacityGuard disabledFade(fc,
             isEnabled() ? 1.0f : fc.GetTheme().disabledOpacity);
 
+        const BoxStyle* frame = &box_;
         if (hasSource()) {
+            const float bl = box_.border.width[Border::Left];
+            const float bt = box_.border.width[Border::Top];
+            const float br = box_.border.width[Border::Right];
+            const float bb = box_.border.width[Border::Bottom];
+            const float cx = x() + bl + box_.padding.left;
+            const float cy = y() + bt + box_.padding.top;
+            const float cw = std::max(0.0f, w - bl - br - box_.padding.left - box_.padding.right);
+            const float ch = std::max(0.0f, h - bt - bb - box_.padding.top - box_.padding.bottom);
+            if (cw <= 0.0f || ch <= 0.0f) return;
+
             Color4f tint = tint_;
             tint.a *= box_.opacity;
-            fc.AddImage(path_, cx, cy, cw, ch, drawMode_, hAlign_, vAlign_, tint);
-            return;
+            if (fc.AddImage(path_, cx, cy, cw, ch, drawMode_, hAlign_, vAlign_, tint)) {
+                return;
+            }
+            // Load failure falls through to the same placeholder state as an empty
+            // source. If the box frame was dropped for the sourced state, repaint the
+            // saved placeholder chrome here (BoxWidget::Paint already ran).
+            if (!frameCleared_) {
+                // Frame was already painted by BoxWidget::Paint.
+            }
+            else {
+                const BoxStyle& pb = placeholderBox_;
+                const Color4f body = pb.colors.get(WidgetState::Normal).background;
+                const Color4f border = pb.colors.get(WidgetState::Normal).border;
+                const float bw = std::max(std::max(pb.border.width[Border::Left], pb.border.width[Border::Right]),
+                    std::max(pb.border.width[Border::Top], pb.border.width[Border::Bottom]));
+                const float radius = resolveRadius(pb, fc.GetTheme());
+                drawutil::PaintBox(fc, x(), y(), w, h, radius, bw,
+                    Color4f{ border.r, border.g, border.b, border.a * pb.opacity },
+                    Color4f{ body.r, body.g, body.b, body.a * pb.opacity });
+                frame = &pb;
+            }
         }
+
+        const float bl = frame->border.width[Border::Left];
+        const float bt = frame->border.width[Border::Top];
+        const float br = frame->border.width[Border::Right];
+        const float bb = frame->border.width[Border::Bottom];
+        const float cx = x() + bl + frame->padding.left;
+        const float cy = y() + bt + frame->padding.top;
+        const float cw = std::max(0.0f, w - bl - br - frame->padding.left - frame->padding.right);
+        const float ch = std::max(0.0f, h - bt - bb - frame->padding.top - frame->padding.bottom);
+        if (cw <= 0.0f || ch <= 0.0f) return;
 
         Color4f ph = placeholderColor_;
         ph.a *= box_.opacity;
-        drawutil::PaintRoundedRect(fc, cx, cy, cw, ch, 0.0f, ph);
+        // Placeholder fill follows the same corner radius as the frame minus the border.
+        float outerRadius = resolveRadius(*frame, fc.GetTheme());
+        if (frame->radiusMode == RadiusMode::Capsule)
+            outerRadius = 0.5f * std::min(w, h);
+        const float maxBorder = std::max(std::max(bl, bt), std::max(br, bb));
+        const float innerRadius = std::max(0.0f, outerRadius - maxBorder);
+        drawutil::PaintRoundedRect(fc, cx, cy, cw, ch, innerRadius, ph);
 
         Color4f g = placeholderGlyph_;
         g.a *= box_.opacity;

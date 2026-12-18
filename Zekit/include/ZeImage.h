@@ -63,16 +63,27 @@ namespace Kit {
         /// @brief Default box style taken from the theme `image` section
         const BoxStyle& themeBox(const Theme& t) const override;
 
+        /// @brief Placeholder state ignores hover/press/focus (non-interactive display);
+        /// disabled still maps to WidgetState::Disabled so existing fade behavior is kept.
+        WidgetState currentState() const override;
+
         /// @brief Paints the image (or the placeholder)
         void paintContent(FrameCollector& fc) const override;
 
     private:
         /// @brief Drop the placeholder box chrome (fill / border / shadow / outline).
         /// A sourced image is drawn on its own; the box frame belongs to the empty
-        /// placeholder state only.
+        /// placeholder state only. The dropped frame is kept in placeholderBox_
+        /// so clearing/failing the source can restore it.
         void clearFrame();
+        /// @brief Restore the placeholder frame saved by clearFrame().
+        void restoreFrame();
+        /// @brief Whether a non-empty source path currently points at a readable file.
+        bool sourceFileExists() const;
 
         std::string     path_;
+        BoxStyle        placeholderBox_;
+        bool            frameCleared_ = false;
         BgImageDrawMode drawMode_ = BgImageDrawMode::Fit;
         BgImageHAlign   hAlign_ = BgImageHAlign::Center;
         BgImageVAlign   vAlign_ = BgImageVAlign::Middle;

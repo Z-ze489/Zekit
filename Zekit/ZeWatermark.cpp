@@ -24,6 +24,7 @@ namespace Kit {
 
     void Watermark::SetText(std::string text) {
         text_ = std::move(text);
+        notifyLayoutInputChanged();
         RequestWindowRedraw();
     }
 
@@ -32,6 +33,7 @@ namespace Kit {
         fontSize_ = px;
         textStyle_.font.pixelSize = px;
         markStyled();
+        notifyLayoutInputChanged();
         RequestWindowRedraw();
     }
 
@@ -93,12 +95,26 @@ namespace Kit {
 
     float Watermark::hintWidth() const {
         if (prefWidth() > 0.0f) return prefWidth();
-        return Panel::hintWidth();
+        const float panelHint = Panel::hintWidth();
+        float measured = 0.0f;
+        if (!text_.empty()) {
+            if (const Window* w = window()) {
+                measured = const_cast<Window*>(w)->MeasureText(text_, textStyle_.font).width;
+            }
+        }
+        return std::max({ panelHint, 96.0f, measured > 0.0f ? measured + 16.0f : 0.0f });
     }
 
     float Watermark::hintHeight() const {
         if (prefHeight() > 0.0f) return prefHeight();
-        return Panel::hintHeight();
+        const float panelHint = Panel::hintHeight();
+        float measured = 0.0f;
+        if (!text_.empty()) {
+            if (const Window* w = window()) {
+                measured = const_cast<Window*>(w)->MeasureText(text_, textStyle_.font).height;
+            }
+        }
+        return std::max({ panelHint, 32.0f, measured > 0.0f ? measured + 8.0f : 0.0f });
     }
 
     void Watermark::Paint(FrameCollector& fc) const {
