@@ -47,3 +47,10 @@ Desktop.ini
 #   inc/                 third-party headers, so downstream needs no SDK
 #   examples/            the Control Gallery
 #   assets/              screenshots used by the README
+
+# ---- local working notes (not distributed) ----
+.optimize/
+RESULTS.md
+HANDOFF.md
+OPTIMIZATION_PLAN.md
+OPTIMIZATION_DELIVERY*.md

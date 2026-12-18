@@ -48,7 +48,7 @@
 Kit     控件树 / 布局 / 主题 / 事件派发 / 焦点        ← 平台无关，一份代码
  │
  ├─ Plat  IWindow：窗口 / 消息泵 / 输入翻译 / IME / 剪贴板
- │        Win32、X11
+ │        Win32、X11、Wayland
  │
  └─ Rhi   IBackend：Init / DrawFrame / Resize / Shutdown
           OpenGL、Vulkan、D3D12、EGL
@@ -105,7 +105,14 @@ cmake --build --preset linux-release -j
 产物：`build/linux-release/libZekit.a`。
 
 Vulkan 走运行期 `dlopen`，没装 Vulkan 驱动的机器会自动回退 OpenGL，而不是起不来。
-目前只支持 X11（Wayland 未适配）。
+目前支持 X11 与 Wayland 两种显示后端。编译时检测到 `wayland-client` / `wayland-egl` /
+`wayland-cursor` / `xkbcommon` 以及 `wayland-protocols`、`wayland-scanner` 时自动编入
+Wayland 后端，缺任何一个就只编 X11。运行时按环境变量选择：设了 `WAYLAND_DISPLAY`
+走 Wayland，否则走 X11，`ZEKIT_WINDOW_BACKEND=x11|wayland` 可强制指定。
+
+Wayland 下通过 `wl_shm`（软件）或 EGL 绘制，窗口状态走 `xdg-shell`。协议本身没有服务端
+装饰，因此窗口使用库自带的 `TitleBar` 绘制标题栏；窗口定位请求在该协议下只是建议，
+最终位置由合成器决定。
 
 ### 在自己的工程里用
 
@@ -264,7 +271,7 @@ Zekit/
 | 平台 | 状态 | 说明 |
 |---|---|---|
 | Windows 10/11 x64 | **主力** | D3D12 / OpenGL 4.6 / Vulkan 1.0+ |
-| Linux x64 | **支持** | OpenGL（EGL）/ Vulkan；仅 X11 |
+| Linux x64 | **支持** | OpenGL（EGL）/ Vulkan；X11 与 Wayland |
 | macOS / iOS | 有源码，未实机验证 | Metal 后端已写，未编译过 |
 | Android | 有源码，仅在模拟器验证 | 二合一设备鼠标输入未解决 |
 | 鸿蒙 | 有源码 | 仅模拟器，未发布 |
