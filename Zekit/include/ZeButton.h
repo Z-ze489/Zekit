@@ -122,7 +122,7 @@ namespace Kit {
         bool OnMouseRelease(MouseEvent& e) override;
         /// @brief Space / Enter activates the focused button (standard button keyboard behavior)
         bool OnKeyPress(KeyEvent& e) override;
-        /// @brief Paints the 3px focus halo behind the box when focused
+        /// @brief Paints a 2px primary outer ring + 2px white inner ring when focused
         void Paint(FrameCollector& fc) const override;
 
         // @brief Natural width = content block width (icon + spacing + text per iconPos) + padding + border
@@ -132,11 +132,17 @@ namespace Kit {
 
         /// @brief Pure content-based width ignoring any explicit SetSize width (used by wrapping button rows)
         float naturalHintWidth() const;
+        /// @brief Pure content block width (icon + spacing + text) without padding or border
+        float naturalContentWidth() const;
 
         /// @brief Natural height = content block height + padding + border
         float hintHeight() const override;
 
     protected:
+        /// @brief Button state resolution: hover takes precedence over focus so a focused primary
+        /// button still shows its hover fill (focus is drawn separately as the ring in Paint()).
+        WidgetState currentState() const override;
+
         /// @brief Content painting: aligns "icon + spacing + text" as one whole within the content area
         /// @note The three box layers (shadow/outline/background) are handled by BoxWidget::Paint.
         void paintContent(FrameCollector& fc) const override;

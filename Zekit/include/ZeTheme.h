@@ -390,14 +390,29 @@ namespace Kit {
     struct ModalDialogStyle {
         TextStyle title;   // Title bar text (fontM + 600 semi-bold)
 
-        float   titleBarHeight{ 34.0f };   // Title bar height (pixels), slightly taller than the sub-window for prominence
+        float   titleBarHeight{ 50.0f };   // Title bar height (pixels): 12 top inset + 26 close box + 12 bottom inset
         float   radius{ 12.0f };           // Panel radius (pixels)
+
+        // Card layout tokens (shared by ModalDialog and the builtin FileDialog cards).
+        float   paddingTop{ 16.0f };       // Card top inset (title text / title row)
+        float   paddingBottom{ 16.0f };    // Card bottom inset
+        float   paddingLeft{ 20.0f };      // Card left inset
+        float   paddingRight{ 20.0f };     // Card right inset
+        float   titleGap{ 12.0f };         // Gap between the title bar and the body
+        float   buttonGap{ 20.0f };        // Gap between the body and the button row
+        float   closeSize{ 26.0f };        // Close hit box (square)
+        float   closeInset{ 12.0f };       // Close box distance from the card top/right edges
+        float   ghostHoverOverlay{ 0.06f }; // Ghost button hover: foreground overlay ratio
 
         Color4f titleBarBackground{ 0.0f, 0.0f, 0.0f, 0.0f };  // Title bar background
         Color4f background{ 0.0f, 0.0f, 0.0f, 0.0f };          // Content area background
         Color4f borderColor{ 0.0f, 0.0f, 0.0f, 0.0f };         // Outer frame
         Color4f closeColor{ 0.0f, 0.0f, 0.0f, 0.0f };          // Close button `x` color
-        Color4f closeHoverColor{ 0.0f, 0.0f, 0.0f, 0.0f };     // `x` / background on hover
+        Color4f closeHoverColor{ 0.0f, 0.0f, 0.0f, 0.0f };     // `x` color on hover
+        Color4f closeHoverBackground{ 0.0f, 0.0f, 0.0f, 0.0f }; // Close button hover fill (8% foreground)
+        Color4f ghostBackground{ 0.0f, 0.0f, 0.0f, 0.0f };     // Secondary (ghost) button fill
+        Color4f ghostBorder{ 0.0f, 0.0f, 0.0f, 0.0f };         // Secondary (ghost) button 1px border
+        Color4f ghostText{ 0.0f, 0.0f, 0.0f, 0.0f };           // Secondary (ghost) button foreground
         Color4f shadowColor{ 0.0f, 0.0f, 0.0f, 0.0f };         // Shadow
         float   shadowOffsetY{ 8.0f };                          // Shadow offset down (dialog floats more than tool windows)
         float   shadowSpread{ 3.0f };                           // Shadow spread
@@ -1683,14 +1698,23 @@ namespace Kit {
                 t.modalDialog.background = t.surface;
             }
             t.modalDialog.borderColor = t.border;
-            t.modalDialog.radius = t.radiusL;
+            t.modalDialog.radius = t.radiusM;
             t.modalDialog.shadowColor = t.shadow.withAlpha(0.28f);
             t.modalDialog.shadowOffsetY = 8.0f;
             t.modalDialog.shadowSpread = 3.0f;
 
             // The title bar is one step below the content (bg), same as subwindow.
             t.modalDialog.titleBarBackground = t.bg;
-            t.modalDialog.titleBarHeight = 34.0f;   // Slightly taller than subwindow (30): more prominent
+            t.modalDialog.titleBarHeight = 50.0f;   // 12 top + 26 close + 12 bottom (aligns close X at 12,12)
+            t.modalDialog.paddingTop = 16.0f;
+            t.modalDialog.paddingBottom = 16.0f;
+            t.modalDialog.paddingLeft = 20.0f;
+            t.modalDialog.paddingRight = 20.0f;
+            t.modalDialog.titleGap = 12.0f;
+            t.modalDialog.buttonGap = 20.0f;
+            t.modalDialog.closeSize = 26.0f;
+            t.modalDialog.closeInset = 12.0f;
+            t.modalDialog.ghostHoverOverlay = 0.06f;
 
             t.modalDialog.title.font.pixelSize = t.fontM;
             t.modalDialog.title.font.weight = 600;          // Title slightly heavier than body
@@ -1699,12 +1723,28 @@ namespace Kit {
             t.modalDialog.title.hAlign = TextHAlign::Left;
             t.modalDialog.title.vAlign = TextVAlign::Middle;
 
-            // Close button: muted at rest, danger on hover (same discipline as subwindow)
+            // Close button: muted at rest, foreground on hover with an 8% foreground fill (same as FileDialog).
             t.modalDialog.closeColor = t.muted;
-            t.modalDialog.closeHoverColor = t.danger;
+            t.modalDialog.closeHoverColor = t.text;
+            t.modalDialog.closeHoverBackground = t.text.withAlpha(0.08f);
 
-            // Scrim heavier than subwindow (0.32); when a dialog appears the world should quiet down.
-            t.modalDialog.scrimColor = Color4f{ 0.0f, 0.0f, 0.0f, 0.36f };
+            // Ghost (secondary) button tokens: light trough fill + 1px border + body foreground.
+            // Dark derives its border from the theme border/text tokens so no light-theme literal leaks in.
+            t.modalDialog.ghostBackground = t.bg;
+            t.modalDialog.ghostText = t.text;
+            if (Luminance(t.bg) >= 0.5f) {
+                t.modalDialog.ghostBorder = Color4f::FromHex(0xCBD5E1);
+            } else {
+                constexpr float kGhostMix = 0.18f;
+                t.modalDialog.ghostBorder = Color4f{
+                    t.border.r + (t.text.r - t.border.r) * kGhostMix,
+                    t.border.g + (t.text.g - t.border.g) * kGhostMix,
+                    t.border.b + (t.text.b - t.border.b) * kGhostMix,
+                    t.border.a + (t.text.a - t.border.a) * kGhostMix };
+            }
+
+            // Scrim: deep slate at 32% alpha, identical in light and dark.
+            t.modalDialog.scrimColor = Color4f{ 2.0f / 255.0f, 6.0f / 255.0f, 23.0f / 255.0f, 0.32f };
 
             // Theme derivation for new widgets: all values derive from tokens, no hard-coded colors.
             // Dark() only changes tokens, so these widgets follow automatically.

@@ -799,11 +799,23 @@ namespace Kit {
                 b.border.width[Border::Bottom] = 1.0f;
                 b.border.width[Border::Left] = 1.0f;
 
+                // Shared modalDialog ghost tokens (same set as ModalDialog secondary buttons).
+                const auto& md = t.modalDialog;
+                const Color4f baseBg = (md.ghostBackground.a > 0.0f) ? md.ghostBackground : t.bg;
+                const Color4f border = (md.ghostBorder.a > 0.0f) ? md.ghostBorder : t.border;
+                const Color4f text = (md.ghostText.a > 0.0f) ? md.ghostText : t.text;
+                const float hoverMix = (md.ghostHoverOverlay > 0.0f) ? md.ghostHoverOverlay : 0.06f;
+                const Color4f hoverBg = Color4f{
+                    baseBg.r + (text.r - baseBg.r) * hoverMix,
+                    baseBg.g + (text.g - baseBg.g) * hoverMix,
+                    baseBg.b + (text.b - baseBg.b) * hoverMix,
+                    baseBg.a + (text.a - baseBg.a) * hoverMix };
+                const Color4f pressedBg = Color4f{
+                    baseBg.r + (text.r - baseBg.r) * hoverMix * 2.0f,
+                    baseBg.g + (text.g - baseBg.g) * hoverMix * 2.0f,
+                    baseBg.b + (text.b - baseBg.b) * hoverMix * 2.0f,
+                    baseBg.a + (text.a - baseBg.a) * hoverMix * 2.0f };
                 const Color4f transparent{ 0.0f, 0.0f, 0.0f, 0.0f };
-                const Color4f hoverBg = t.text.withAlpha(0.08f);
-                const Color4f pressedBg = t.text.withAlpha(0.16f);
-                const Color4f border = t.border;
-                const Color4f text = t.text;
 
                 auto set = [&](WidgetState st, const Color4f& bg, const Color4f& bd,
                                const Color4f& fg) {
@@ -816,12 +828,12 @@ namespace Kit {
                     tc.text = fg;
                     tc.decoration = fg;
                 };
-                set(WidgetState::Normal, transparent, border, text);
+                set(WidgetState::Normal, baseBg, border, text);
                 set(WidgetState::Hover, hoverBg, border, text);
                 set(WidgetState::Pressed, pressedBg, border, text);
-                set(WidgetState::Focused, transparent, border, text);
-                set(WidgetState::Disabled, transparent, border, t.muted);
-                set(WidgetState::Loading, transparent, border, t.muted);
+                set(WidgetState::Focused, baseBg, border, text);
+                set(WidgetState::Disabled, baseBg, t.border, t.muted);
+                set(WidgetState::Loading, baseBg, t.border, t.muted);
             }
         };
 
@@ -835,8 +847,9 @@ namespace Kit {
             }
             void ApplyTheme(const Theme& t) override {
                 TextWidget::ApplyTheme(t);
-                iconNormal_ = t.muted;
-                iconHover_ = t.text;
+                const auto& md = t.modalDialog;
+                iconNormal_ = (md.closeColor.a > 0.0f) ? md.closeColor : t.muted;
+                iconHover_ = (md.closeHoverColor.a > 0.0f) ? md.closeHoverColor : t.text;
                 BoxStyle& b = box();
                 b.shadow.enabled = false;
                 b.outline.enabled = false;
@@ -848,7 +861,8 @@ namespace Kit {
                 b.customRadius = 6.0f;
 
                 const Color4f transparent{ 0.0f, 0.0f, 0.0f, 0.0f };
-                const Color4f hoverBg = t.text.withAlpha(0.08f);
+                Color4f hoverBg = (md.closeHoverBackground.a > 0.0f)
+                    ? md.closeHoverBackground : t.text.withAlpha(0.08f);
                 const Color4f pressedBg = t.text.withAlpha(0.16f);
                 auto set = [&](WidgetState st, const Color4f& bg) {
                     ColorSet& c = b.colors.get(st);
@@ -986,6 +1000,7 @@ namespace Kit {
             win_->SetMinimumSize(640, 420);
             win_->SetResizable(true);
             win_->SetBorderlessResizable(true);
+            win_->SetRoundedCorners(true);
             win_->SetSize(initW, initH);
             win_->CenterInHost();
 
@@ -1133,11 +1148,14 @@ namespace Kit {
 
                 auto& card = overlay_->AddWidget(Panel(FlexDirection::Column));
                 card.SetWidth(380.0f);
-                card.SetPadding(20.0f, 18.0f, 20.0f, 18.0f);
-                card.SetGap(12.0f, 12.0f);
-                card.SetBackground(th.surface);
-                card.SetBorder(1.0f, th.border);
-                card.SetRadius(10.0f);
+                card.SetPadding(th.modalDialog.paddingLeft, th.modalDialog.paddingTop,
+                    th.modalDialog.paddingRight, th.modalDialog.paddingBottom);
+                card.SetGap(th.modalDialog.titleGap, th.modalDialog.titleGap);
+                card.SetBackground(th.modalDialog.background.a > 0.0f
+                    ? th.modalDialog.background : th.surface);
+                card.SetBorder(1.0f, th.modalDialog.borderColor.a > 0.0f
+                    ? th.modalDialog.borderColor : th.border);
+                card.SetRadius(th.modalDialog.radius);
 
                 auto& title = card.AddWidget(Label("文件已存在"));
                 title.SetHeight(24.0f);

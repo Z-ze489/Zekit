@@ -5,6 +5,8 @@
 
 #pragma once
 #include "Zekit.h"            // Window (real window) / Panel (content root); no cycle: Zekit.h does not know this header
+#include "ZeButton.h"         // Action buttons are routed into the modal button row
+#include "ZeHBoxLayout.h"     // Button row layout (natural width + wrap)
 #include "ZeSelfAction.h"
 #include "ZeTheme.h"
 
@@ -12,6 +14,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <type_traits>
 #include <utility>
 
 namespace Kit {
@@ -38,12 +41,14 @@ namespace Kit {
             Window* win  = nullptr;        // The dialog window itself (owned by host, not owned here)
             Panel*  content = nullptr;     // Content root (child of win, stretches to fill)
             Widget* chrome = nullptr;      // Self-drawn card + title bar (first top-level child of win)
+            HBoxLayout* buttonRow = nullptr; // Internal right-aligned action button row (created on first Button)
 
             std::string title;
 
             // ---- Appearance / behavior ----
             bool    scrimEnabled = true;                  // Whether the host scrim is painted
             Color4f scrimColor{ 0.0f, 0.0f, 0.0f, 0.0f }; // alpha 0 = follow theme
+            bool    closeOnScrim = false;                 // Clicking the scrim closes the dialog (off by default)
 
             bool    soundEnabled = true;
             SoundProfile soundProfile = SoundProfile::Warning;
@@ -87,6 +92,8 @@ namespace Kit {
             bool  sound        = true;          // Play a sound cue (on by default)
             SoundProfile soundProfile = SoundProfile::Warning;
             bool  resizable    = false;         // Allow resizing by dragging the border
+            std::string defaultButton;          // objectName of the primary/default button (optional)
+            bool  closeOnScrim = false;         // Clicking the scrim dismisses the dialog (off by default)
         };
 
         // ===================================================================
@@ -116,12 +123,28 @@ namespace Kit {
         // Content
 
         // Add content to the dialog (takes ownership; laid out in the inner Panel).
+        // Buttons (Button and subclasses) are routed into the internal right-aligned button row;
+        // every other widget goes into the body column, in call order.
         // Same shape as win.AddWidget(btn).
         template<class T>
         T& AddWidget(T&& w) {
-            T& ref = m_state->content->AddWidget(std::forward<T>(w));
-            onContentChanged();
-            return ref;
+            if constexpr (std::is_base_of_v<Button, std::decay_t<T>>) {
+                if (!m_state->buttonRow) {
+                    HBoxLayout row;
+                    row.SetObjectName("\xC2\xA7""ModalButtonRow");
+                    row.SetGap(8.0f, 8.0f);
+                    row.SetJustify(JustifyContent::End);
+                    row.SetAlign(AlignItems::Center);
+                    m_state->buttonRow = &m_state->content->AddWidget(std::move(row));
+                }
+                T& ref = m_state->buttonRow->AddWidget(std::forward<T>(w));
+                onContentChanged();
+                return ref;
+            } else {
+                T& ref = m_state->content->AddWidget(std::forward<T>(w));
+                onContentChanged();
+                return ref;
+            }
         }
 
         // Content root panel (padding and gap preset; SetPadding / SetGap still apply)
@@ -171,6 +194,10 @@ namespace Kit {
         void SetScrimEnabled(bool on);
         // Whether the scrim is currently painted
         bool scrimEnabled() const;
+        // Whether clicking the scrim closes the dialog (off by default: modal dismissal uses button/Esc)
+        void SetCloseOnScrim(bool on);
+        // Whether clicking the scrim currently closes the dialog
+        bool closeOnScrim() const;
 
         // Scrim color (alpha 0 = follow the theme's modalDialog.scrimColor)
         void SetScrimColor(const Color4f& c);

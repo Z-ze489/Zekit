@@ -5,6 +5,7 @@
 #include "ZeFrameCollector.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace Kit {
 
@@ -12,10 +13,12 @@ namespace Kit {
         style_.direction = FlexDirection::Row;
     }
 
-    void HBoxLayout::SetButtonRowWrap(float maxItemWidth, float rowGap) {
+    void HBoxLayout::SetButtonRowWrap(float maxItemWidth, float rowGap, float stackBelowWidth) {
         const float cap = (maxItemWidth > 0.0f) ? maxItemWidth : 180.0f;
         const float gap = (rowGap >= 0.0f) ? rowGap : 8.0f;
-        if (wrap_ && wrapMaxItemWidth_ == cap && wrapRowGap_ == gap) return;
+        const float stack = (stackBelowWidth > 0.0f) ? stackBelowWidth : 0.0f;
+        if (wrap_ && wrapMaxItemWidth_ == cap && wrapRowGap_ == gap &&
+            wrapStackBelowWidth_ == stack) return;
         if (!wrap_) {
             // minHeight on a single-row button bar is the row box height; keep it for wrapped rows
             // and clear it on the layout itself so heightDependsOnWidth measurement is not skipped.
@@ -25,6 +28,7 @@ namespace Kit {
         wrap_ = true;
         wrapMaxItemWidth_ = cap;
         wrapRowGap_ = gap;
+        wrapStackBelowWidth_ = stack;
         Invalidate();
     }
 
@@ -35,34 +39,63 @@ namespace Kit {
 
         const float innerW = std::max(availWidth - padding_.left - padding_.right, 0.0f);
         const float colGap = style_.columnGap;
+        const float maxW = std::max(72.0f, wrapMaxItemWidth_);
 
-        WrapRow cur;
-        for (Widget* c : items) {
-            if (!c) continue;
+        auto itemWidth = [&](Widget* c) -> float {
+            if (!c) return 0.0f;
             const Margin& m = c->margin();
             float iw = 0.0f;
             if (const auto* btn = dynamic_cast<const Button*>(c)) {
-                iw = btn->naturalHintWidth();
-                if (iw <= 0.0f) iw = effectiveWidth(c);
-                iw = std::min(std::max(iw, 0.0f), wrapMaxItemWidth_);
+                const float cw = btn->naturalContentWidth();
+                if (cw > 0.0f) {
+                    // Natural button width = text/content width + 2*16px padding, clamped to [72, max].
+                    iw = std::clamp(std::ceil(cw + 32.0f), 72.0f, maxW);
+                } else {
+                    iw = btn->naturalHintWidth();
+                    if (iw <= 0.0f) iw = effectiveWidth(c);
+                    iw = std::min(std::max(iw, 0.0f), maxW);
+                }
             } else {
                 iw = std::max(effectiveWidth(c), 0.0f);
             }
             if (innerW > 0.0f && iw > innerW) iw = innerW;
-            const float outerW = iw + m.left + m.right;
-            const float gap = cur.items.empty() ? 0.0f : colGap;
+            return iw + m.left + m.right;
+        };
 
-            if (!cur.items.empty() && cur.width + gap + outerW > innerW) {
-                rows.push_back(std::move(cur));
-                cur = WrapRow{};
-            }
-            cur.width += (cur.items.empty() ? 0.0f : colGap) + outerW;
+        auto appendRow = [&](WrapRow& cur, Widget* c, float outerW) {
+            if (!cur.items.empty())
+                cur.width += colGap;
+            cur.width += outerW;
             cur.maxContentH = std::max(cur.maxContentH,
-                effectiveHeight(c) + m.top + m.bottom);
+                effectiveHeight(c) + c->margin().top + c->margin().bottom);
             cur.items.push_back(c);
             cur.widths.push_back(outerW);
+        };
+
+        auto packRange = [&](std::size_t begin, std::size_t end) {
+            WrapRow cur;
+            for (std::size_t i = begin; i < end; ++i) {
+                Widget* c = items[i];
+                if (!c) continue;
+                const float outerW = itemWidth(c);
+                const float gap = cur.items.empty() ? 0.0f : colGap;
+                if (!cur.items.empty() && cur.width + gap + outerW > innerW) {
+                    rows.push_back(std::move(cur));
+                    cur = WrapRow{};
+                }
+                appendRow(cur, c, outerW);
+            }
+            if (!cur.items.empty()) rows.push_back(std::move(cur));
+        };
+
+        // Narrow cards (< stackBelowWidth) fold 2+ buttons into two balanced rows (right-aligned by caller).
+        if (wrapStackBelowWidth_ > 0.0f && innerW < wrapStackBelowWidth_ && items.size() >= 2) {
+            const std::size_t firstCount = items.size() - items.size() / 2;
+            packRange(0, firstCount);
+            packRange(firstCount, items.size());
+        } else {
+            packRange(0, items.size());
         }
-        if (!cur.items.empty()) rows.push_back(std::move(cur));
 
         for (WrapRow& r : rows)
             r.boxH = std::max(r.maxContentH, wrapRowMinH_);

@@ -13,8 +13,8 @@ namespace Kit {
         /// @brief Enables wrapping button-row mode (natural button widths, cap, 2+ rows when overflowing).
         /// @param maxItemWidth Per-button maximum natural width (default 180px)
         /// @param rowGap Gap between button edges of adjacent rows (default 8px)
-        /// @note Disabled by default; only used by ModalDialog button rows.
-        void SetButtonRowWrap(float maxItemWidth = 180.0f, float rowGap = 8.0f);
+        /// @param stackBelowWidth When > 0 and the row's inner width is below this threshold, 2+ buttons split into two rows
+        void SetButtonRowWrap(float maxItemWidth = 180.0f, float rowGap = 8.0f, float stackBelowWidth = 0.0f);
         bool buttonRowWrap() const { return wrap_; }
 
         void DoLayout() override;
@@ -38,6 +38,7 @@ namespace Kit {
         bool  wrap_ = false;
         float wrapMaxItemWidth_ = 180.0f;
         float wrapRowGap_ = 8.0f;
+        float wrapStackBelowWidth_ = 0.0f;
         float wrapRowMinH_ = 0.0f;
     };
 }
