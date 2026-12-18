@@ -2,6 +2,8 @@
 #include "pch.h"
 
 #include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <string>
 #include <utility>
@@ -10,9 +12,12 @@
 #include "include/ZeTreeView.h"
 #include "ZeDrawUtil.h"
 #include "include/ZeBoxWidget.h"
+#include "include/ZeIndicator.h"
+#include "include/ZeInputBox.h"
 #include "include/Zekit.h"
 
 #include "ZeFrameCollector.h"
+#include "ZeIndicatorPaint.h"
 #include "ZeRoundedRectShape.h"
 
 namespace Kit {
@@ -20,6 +25,13 @@ namespace Kit {
     namespace {
         constexpr float kRowPadX = 4.0f;
         constexpr float kTextPadR = 6.0f;
+        constexpr float kCheckSize = 16.0f;
+        constexpr float kCheckGap = 6.0f;
+
+        long long NowMs() {
+            return std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+        }
 
         class TreeRow : public BoxWidget {
         public:
@@ -73,13 +85,39 @@ namespace Kit {
                 markStyled();
                 RequestWindowRedraw();
             }
+            void SetCheckable(bool on) {
+                if (checkable_ == on) return;
+                checkable_ = on;
+                markStyled();
+                RequestWindowRedraw();
+            }
+            void SetCheckState(int state) {
+                if (checkState_ == state) return;
+                checkState_ = state;
+                markStyled();
+                RequestWindowRedraw();
+            }
+            void SetCheckColors(const Color4f& accent, const Color4f& mark) {
+                if (checkAccent_ == accent && checkMark_ == mark) return;
+                checkAccent_ = accent;
+                checkMark_ = mark;
+                markStyled();
+                RequestWindowRedraw();
+            }
+            void SetBackdropColor(const Color4f& c) {
+                if (backdrop_ == c) return;
+                backdrop_ = c;
+                markStyled();
+                RequestWindowRedraw();
+            }
 
             float hintWidth() const override {
                 if (prefWidth() > 0.0f) return prefWidth();
                 float w = 0.0f;
                 if (Window* win = window())
                     w = win->MeasureText(text_, font_).width;
-                return kRowPadX + static_cast<float>(depth_) * indentW_ + indicatorW_ + w + kTextPadR;
+                const float lead = checkable_ ? (kCheckSize + kCheckGap) : 0.0f;
+                return kRowPadX + static_cast<float>(depth_) * indentW_ + indicatorW_ + lead + w + kTextPadR;
             }
             float hintHeight() const override {
                 if (prefHeight() > 0.0f) return prefHeight();
@@ -115,8 +153,32 @@ namespace Kit {
                         fc.AddRect(cx - t * 0.5f, cy - s, t, s * 2.0f, indicatorColor_);
                 }
 
+                if (checkable_) {
+                    const float cx = baseX + indicatorW_;
+                    const float cy = y() + (h - kCheckSize) * 0.5f;
+                    const CheckState st = static_cast<CheckState>(checkState_);
+                    const bool filled = (st != CheckState::Unchecked);
+                    Color4f rowBg = backdrop_;
+                    const Color4f& tint = (selected_ && selColor_.a > 0.0f) ? selColor_
+                        : ((isHovered() && hoverColor_.a > 0.0f) ? hoverColor_ : Color4f{ 0, 0, 0, 0 });
+                    if (tint.a > 0.0f) {
+                        rowBg.r = tint.r * tint.a + rowBg.r * (1.0f - tint.a);
+                        rowBg.g = tint.g * tint.a + rowBg.g * (1.0f - tint.a);
+                        rowBg.b = tint.b * tint.a + rowBg.b * (1.0f - tint.a);
+                        rowBg.a = 1.0f;
+                    }
+                    const Color4f fill = filled ? checkAccent_ : rowBg;
+                    const Color4f border = filled ? Color4f{ 0.0f, 0.0f, 0.0f, 0.0f } : indicatorColor_;
+                    indicator::PaintContainer(fc, IndicatorShape::Square, cx, cy, kCheckSize,
+                        fill, border, 1.5f);
+                    if (st == CheckState::Checked)
+                        indicator::PaintCheckMark(fc, CheckMark::Tick, cx, cy, kCheckSize, checkMark_);
+                    else if (st == CheckState::Partial)
+                        indicator::PaintBar(fc, cx, cy, kCheckSize, checkMark_);
+                }
+
                 if (!text_.empty()) {
-                    const float tx = baseX + indicatorW_;
+                    const float tx = baseX + indicatorW_ + (checkable_ ? (kCheckSize + kCheckGap) : 0.0f);
                     const float avail = std::max(0.0f, (x() + w) - tx - kTextPadR);
                     TextMetrics tm = fc.MeasureText(text_, font_);
                     std::string shown = text_;
@@ -146,6 +208,38 @@ namespace Kit {
             Color4f indicatorColor_{ 0, 0, 0, 0 };
             Color4f textColor_{ 0, 0, 0, 1 };
             FontDesc font_;
+            bool  checkable_ = false;
+            int   checkState_ = 0;
+            Color4f checkAccent_{ 0.15f, 0.39f, 0.92f, 1.0f };
+            Color4f checkMark_{ 1.0f, 1.0f, 1.0f, 1.0f };
+            Color4f backdrop_{ 1.0f, 1.0f, 1.0f, 1.0f };
+        };
+
+        class RenameEditor : public InputBox {
+        public:
+            using InputBox::InputBox;
+
+            std::function<void()> onEscape;
+            std::function<void()> onBlur;
+
+            bool OnKeyPress(KeyEvent& e) override {
+                if (e.key == Key::Escape) {
+                    e.accept();
+                    if (onEscape) onEscape();
+                    return true;
+                }
+                // Block tree navigation / checkbox toggling while editing.
+                if (e.key == Key::UpArrow || e.key == Key::DownArrow || e.key == Key::Space) {
+                    e.accept();
+                    return true;
+                }
+                return InputBox::OnKeyPress(e);
+            }
+
+            void OnFocusOut() override {
+                InputBox::OnFocusOut();
+                if (onBlur) onBlur();
+            }
         };
 
         TreeRow* AsRow(Widget* w) { return static_cast<TreeRow*>(w); }
@@ -181,6 +275,9 @@ namespace Kit {
         row.SetIndicatorColor(indicatorColor_);
         row.SetRowTextStyle(itemTextStyle_.font,
             itemTextStyle_.colors.get(WidgetState::Normal).text);
+        row.SetCheckable(checkable_);
+        row.SetCheckColors(focusColor_, checkMarkColor_);
+        row.SetBackdropColor(background_);
         row.SetNodeState(true, false);
 
         Widget& placed = AddChild(std::move(row));
@@ -193,6 +290,11 @@ namespace Kit {
     }
 
     void TreeView::Clear() {
+        renaming_ = false;
+        renameNode_ = -1;
+        editor_ = nullptr;
+        editorRow_ = -1;
+        lastClickNode_ = -1;
         nodes_.clear();
         selected_ = -1;
         pressedRow_ = -1;
@@ -273,7 +375,10 @@ namespace Kit {
         visible_.clear();
         for (std::size_t i = 0; i < nodes_.size(); ++i) {
             const bool vis = nodeVisible(static_cast<int>(i));
-            AsRow(rows_[i])->SetNodeState(nodes_[i].expanded, static_cast<int>(i) == selected_);
+            TreeRow* row = AsRow(rows_[i]);
+            row->SetNodeState(nodes_[i].expanded, static_cast<int>(i) == selected_);
+            row->SetCheckable(checkable_);
+            row->SetCheckState(static_cast<int>(nodeCheckState(static_cast<int>(i))));
             rows_[i]->SetVisible(vis);
             if (vis) visible_.push_back(static_cast<int>(i));
         }
@@ -286,6 +391,8 @@ namespace Kit {
         TreeRow* row = AsRow(rows_[static_cast<std::size_t>(id)]);
         row->SetNodeInfo(id, n.depth, n.hasChildren);
         row->SetNodeState(n.expanded, id == selected_);
+        row->SetCheckable(checkable_);
+        row->SetCheckState(static_cast<int>(nodeCheckState(id)));
     }
 
     void TreeView::SetSelectedNode(int id) {
@@ -397,9 +504,258 @@ namespace Kit {
         return visible_[static_cast<std::size_t>(pos)];
     }
 
+    // -------------------------------------------------------------------
+    // Checkboxes
+    // -------------------------------------------------------------------
+
+    void TreeView::SetCheckable(bool on) {
+        if (checkable_ == on) return;
+        checkable_ = on;
+        for (std::size_t i = 0; i < rows_.size(); ++i) {
+            TreeRow* row = AsRow(rows_[i]);
+            row->SetCheckable(on);
+            row->SetCheckState(static_cast<int>(nodeCheckState(static_cast<int>(i))));
+        }
+        Invalidate();
+        requestRedraw();
+        RequestWindowRedraw();
+    }
+
+    void TreeView::setSubtreeChecked(int id, bool checked) {
+        if (id < 0 || id >= static_cast<int>(nodes_.size())) return;
+        nodes_[static_cast<std::size_t>(id)].checked = checked;
+        for (std::size_t i = 0; i < nodes_.size(); ++i)
+            if (nodes_[i].parent == id)
+                setSubtreeChecked(static_cast<int>(i), checked);
+    }
+
+    void TreeView::recomputeAncestors(int id) {
+        for (int p = parentOf(id); p >= 0; p = parentOf(p)) {
+            bool any = false;
+            bool allChecked = true;
+            for (std::size_t i = 0; i < nodes_.size(); ++i) {
+                if (nodes_[i].parent != p) continue;
+                any = true;
+                if (nodeCheckState(static_cast<int>(i)) != CheckState::Checked)
+                    allChecked = false;
+            }
+            nodes_[static_cast<std::size_t>(p)].checked = any && allChecked;
+        }
+    }
+
+    void TreeView::SetNodeChecked(int id, bool checked, bool cascade) {
+        if (id < 0 || id >= static_cast<int>(nodes_.size())) return;
+        if (cascade)
+            setSubtreeChecked(id, checked);
+        else
+            nodes_[static_cast<std::size_t>(id)].checked = checked;
+        recomputeAncestors(id);
+
+        for (std::size_t i = 0; i < rows_.size(); ++i) {
+            TreeRow* row = AsRow(rows_[i]);
+            row->SetCheckable(checkable_);
+            row->SetCheckState(static_cast<int>(nodeCheckState(static_cast<int>(i))));
+        }
+        requestRedraw();
+        RequestWindowRedraw();
+    }
+
+    CheckState TreeView::nodeCheckState(int id) const {
+        if (id < 0 || id >= static_cast<int>(nodes_.size())) return CheckState::Unchecked;
+        bool any = false, allChecked = true, allUnchecked = true;
+        for (std::size_t i = 0; i < nodes_.size(); ++i) {
+            if (nodes_[i].parent != id) continue;
+            any = true;
+            const CheckState cs = nodeCheckState(static_cast<int>(i));
+            if (cs != CheckState::Checked) allChecked = false;
+            if (cs != CheckState::Unchecked) allUnchecked = false;
+        }
+        if (!any) return nodes_[static_cast<std::size_t>(id)].checked
+            ? CheckState::Checked : CheckState::Unchecked;
+        if (allChecked) return CheckState::Checked;
+        if (allUnchecked) return CheckState::Unchecked;
+        return CheckState::Partial;
+    }
+
+    bool TreeView::isNodeChecked(int id) const {
+        return nodeCheckState(id) == CheckState::Checked;
+    }
+
+    bool TreeView::hitCheckbox(float px, float py, int id) const {
+        if (!checkable_) return false;
+        if (id < 0 || id >= static_cast<int>(rows_.size())) return false;
+        const Widget* r = rows_[static_cast<std::size_t>(id)];
+        if (!r->isVisible()) return false;
+        const float cx = r->x() + kRowPadX
+            + static_cast<float>(nodes_[static_cast<std::size_t>(id)].depth) * indentW_ + indicatorW_;
+        const float cy = r->y() + (r->height() - kCheckSize) * 0.5f;
+        return px >= cx && px < cx + kCheckSize && py >= cy && py < cy + kCheckSize;
+    }
+
+    void TreeView::notifyChecked(int id, int state) {
+        if (onChk_) onChk_(*this, id, state);
+        if (onChkSelf_) onChkSelf_(*this);
+    }
+
+    void TreeView::toggleCheckByUser(int id) {
+        if (!checkable_) return;
+        if (id < 0 || id >= static_cast<int>(nodes_.size())) return;
+        const bool next = nodeCheckState(id) != CheckState::Checked;
+        SetNodeChecked(id, next, true);
+        notifyChecked(id, static_cast<int>(nodeCheckState(id)));
+    }
+
+    // -------------------------------------------------------------------
+    // Inline rename
+    // -------------------------------------------------------------------
+
+    void TreeView::SetRenamable(bool on) {
+        if (on && readOnly_) return;
+        if (!on && renaming_) cancelRename();
+        renamable_ = on;
+    }
+
+    void TreeView::SetReadOnly(bool ro) {
+        if (readOnly_ == ro) return;
+        readOnly_ = ro;
+        if (ro) {
+            if (renaming_) cancelRename();
+            renamable_ = false;
+        }
+    }
+
+    void TreeView::destroyEditor() {
+        if (editor_) {
+            if (Widget* parent = editor_->parent())
+                parent->DestroyWidget(*editor_);
+            editor_ = nullptr;
+            editorRow_ = -1;
+        }
+    }
+
+    void TreeView::positionEditor() {
+        if (!editor_) return;
+        const int id = renameNode_;
+        if (id < 0 || id >= static_cast<int>(rows_.size())) return;
+        Widget* row = rows_[static_cast<std::size_t>(id)];
+        if (!row) return;
+        const float depth = static_cast<float>(nodes_[static_cast<std::size_t>(id)].depth);
+        const float textX = row->x() + kRowPadX + depth * indentW_ + indicatorW_
+            + (checkable_ ? (kCheckSize + kCheckGap) : 0.0f);
+        const float ex = textX - 9.0f;
+        const float ey = row->y() + 1.0f;
+        const float ew = std::max(80.0f, (row->x() + row->width()) - ex - 4.0f);
+        const float eh = std::max(20.0f, row->height() - 2.0f);
+        editor_->SetPosition(ex, ey);
+        editor_->SetSize(ew, eh);
+    }
+
+    void TreeView::BeginRename(int id) {
+        if (!renamable_ || readOnly_) return;
+        if (id < 0 || id >= static_cast<int>(nodes_.size())) return;
+
+        if (renaming_) cancelRename();
+        destroyEditor();
+
+        if (!nodeVisible(id)) {
+            for (int p = nodes_[static_cast<std::size_t>(id)].parent; p >= 0;
+                 p = nodes_[static_cast<std::size_t>(p)].parent)
+                nodes_[static_cast<std::size_t>(p)].expanded = true;
+            refreshVisibility();
+        }
+        Invalidate();
+        EnsureLayout();
+        ensureVisible(id);
+        Invalidate();
+        EnsureLayout();
+
+        TreeRow* row = AsRow(rows_[static_cast<std::size_t>(id)]);
+        RenameEditor ed("");
+        ed.SetText(nodes_[static_cast<std::size_t>(id)].text);
+        ed.SelectAll();
+        auto& placed = row->AddWidgetUnchecked(std::move(ed));
+        RenameEditor* edPtr = static_cast<RenameEditor*>(&placed);
+        edPtr->SetOnReturn(std::function<void(const std::string&)>(
+            [this](const std::string& s) { commitRename(s); }));
+        edPtr->onEscape = [this] { cancelRename(); };
+        edPtr->onBlur = [this] { onEditorBlur(); };
+        edPtr->SetContentPadding(8.0f, 2.0f, 8.0f, 2.0f);
+        edPtr->SetFontDesc(itemTextStyle_.font);
+
+        editor_ = edPtr;
+        editorRow_ = id;
+        renaming_ = true;
+        renameNode_ = id;
+        renameOriginal_ = nodes_[static_cast<std::size_t>(id)].text;
+
+        positionEditor();
+        if (Window* w = window()) w->setFocusedWidget(editor_);
+        requestRedraw();
+        RequestWindowRedraw();
+    }
+
+    void TreeView::commitRename(const std::string& text) {
+        if (!renaming_) return;
+        const int id = renameNode_;
+        const std::string old = renameOriginal_;
+        renaming_ = false;
+        renameNode_ = -1;
+        lastClickNode_ = -1;
+
+        const bool hadFocus = editor_ && editor_->hasFocus();
+        if (editor_) editor_->SetVisible(false);
+
+        const std::string finalText = text.empty() ? old : text;
+        if (id >= 0 && id < static_cast<int>(nodes_.size())) {
+            SetNodeText(id, finalText);
+            if (onRenamed_) onRenamed_(*this, id, finalText);
+        }
+        if (hadFocus) {
+            if (Window* w = window()) w->setFocusedWidget(this);
+        }
+    }
+
+    void TreeView::cancelRename() {
+        if (!renaming_) return;
+        renaming_ = false;
+        renameNode_ = -1;
+        lastClickNode_ = -1;
+        const bool hadFocus = editor_ && editor_->hasFocus();
+        if (editor_) editor_->SetVisible(false);
+        if (hadFocus) {
+            if (Window* w = window()) w->setFocusedWidget(this);
+        }
+        requestRedraw();
+        RequestWindowRedraw();
+    }
+
+    void TreeView::onEditorBlur() {
+        if (!renaming_) return;
+        const std::string text = editor_ ? editor_->Text() : renameOriginal_;
+        commitRename(text);
+    }
+
     bool TreeView::OnKeyPress(KeyEvent& e) {
         if (!isEnabled()) return false;
+        if (renaming_) return false;
         if (visible_.empty()) return false;
+
+        if (e.key == Key::F2) {
+            if (!renamable_ || readOnly_) return false;
+            if (selected_ < 0 || selected_ >= static_cast<int>(nodes_.size())
+                || !nodeVisible(selected_)) return false;
+            BeginRename(selected_);
+            e.accept();
+            return true;
+        }
+        if (e.key == Key::Space) {
+            if (!checkable_) return false;
+            if (selected_ < 0 || selected_ >= static_cast<int>(nodes_.size())
+                || !nodeVisible(selected_)) return false;
+            toggleCheckByUser(selected_);
+            e.accept();
+            return true;
+        }
 
         const int cur = (selected_ >= 0) ? selected_ : visible_.front();
         switch (e.key) {
@@ -444,6 +800,31 @@ namespace Kit {
         if (nodes_[static_cast<std::size_t>(id)].hasChildren
             && hitIndicator(e.x, e.y, id)) {
             toggleByUser(id);
+            e.accept();
+            return true;
+        }
+
+        if (checkable_ && hitCheckbox(e.x, e.y, id)) {
+            toggleCheckByUser(id);
+            e.accept();
+            return true;
+        }
+
+        const long long now = NowMs();
+        const bool dbl = renamable_ && !readOnly_
+            && lastClickNode_ == id
+            && (now - lastClickMs_) <= 400
+            && std::fabs(e.x - lastClickX_) <= 4.0f
+            && std::fabs(e.y - lastClickY_) <= 4.0f;
+        lastClickMs_ = now;
+        lastClickNode_ = id;
+        lastClickX_ = e.x;
+        lastClickY_ = e.y;
+
+        if (dbl) {
+            lastClickNode_ = -1;
+            if (id != selected_) selectByUser(id);
+            BeginRename(id);
             e.accept();
             return true;
         }
@@ -528,6 +909,7 @@ namespace Kit {
 
     void TreeView::SetBackground(const Color4f& c) {
         background_ = c;
+        for (Widget* r : rows_) AsRow(r)->SetBackdropColor(background_);
         markStyled();
         requestRedraw();
         RequestWindowRedraw();
@@ -563,6 +945,7 @@ namespace Kit {
         borderWidth_ = (t.tree.borderWidth > 0.0f) ? t.tree.borderWidth : 0.0f;
         radius_ = (t.tree.radius > 0.0f) ? t.tree.radius : 0.0f;
         focusColor_ = t.primary;
+        checkMarkColor_ = t.onPrimary;
 
         SetPadding(borderWidth_, borderWidth_);
 
@@ -574,6 +957,9 @@ namespace Kit {
             row->SetRowColors(rowHoverColor_, rowSelectedColor_);
             row->SetIndicatorColor(indicatorColor_);
             row->SetRowTextStyle(itemTextStyle_.font, textColor);
+            row->SetCheckColors(focusColor_, checkMarkColor_);
+            row->SetBackdropColor(background_);
+            row->SetCheckState(static_cast<int>(nodeCheckState(static_cast<int>(i))));
         }
         Invalidate();
     }

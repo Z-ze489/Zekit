@@ -20,7 +20,8 @@ namespace Kit {
     enum class CheckState {
         Unchecked,      /// < Unchecked (empty box)
         Checked,        /// < Checked (tick drawn inside the box)
-        Indeterminate   /// < Indeterminate (horizontal bar drawn inside the box; reachable only in tri-state mode)
+        Indeterminate,  /// < Indeterminate (horizontal bar drawn inside the box; reachable only in tri-state mode)
+        Partial = Indeterminate /// < TreeView tri-state alias for Indeterminate (some children checked, some not)
     };
 
     /// @brief Checkbox: square indicator + label text
