@@ -1800,6 +1800,7 @@ void Demo::BuildTextPage(Kit::Panel& page) {
             "第三行：滚动条按需出现。"));
         ta.SetVisibleLines(5);
         ta.SetSize(0.0f, 120.0f);
+        // 编辑支持撤销/重做：Ctrl+Z 撤销，Ctrl+Y 或 Ctrl+Shift+Z 重做。
         ta.SetOnTextChanged([op](Kit::Widget& self, const std::string& s) {
             std::size_t lines = 1;
             for (char ch : s) if (ch == '\n') ++lines;
