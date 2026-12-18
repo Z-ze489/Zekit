@@ -8,6 +8,7 @@
 #include "include/ZeModalDialog.h"
 #include "include/ZeButton.h"
 #include "include/ZeHBoxLayout.h"
+#include "include/ZeTextEditBase.h"
 #include "include/Zekit.h"
 
 #include "ZeFrameCollector.h"
@@ -35,6 +36,121 @@ namespace Kit {
             return static_cast<bool>(b.onClick_) || static_cast<bool>(b.selfOnClick_);
         }
     };
+
+    namespace {
+        // 控件是否仍挂载在某窗口的控件树中（避免恢复焦点时解引用已销毁指针）。
+        bool WidgetAliveInWindow(Window& win, Widget* target) {
+            if (!target) return false;
+            bool alive = false;
+            win.VisitTree([&](Widget& w, int) {
+                if (&w == target) alive = true;
+            });
+            return alive;
+        }
+
+        bool ContainsCI(const std::string& s, const char* needle) {
+            if (!needle || !*needle) return false;
+            std::string hay = s;
+            for (char& c : hay)
+                if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+            std::string nd = needle;
+            for (char& c : nd)
+                if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+            return hay.find(nd) != std::string::npos;
+        }
+
+        // “primary/default”按钮标记：显式样式标签名或 objectName 含 primary/default（大小写不敏感）。
+        bool LooksPrimaryButton(const Button& b) {
+            if (b.hasStyleTag()) {
+                const std::string tn = b.styleTag().name();
+                if (ContainsCI(tn, "primary") || ContainsCI(tn, "default")) return true;
+            }
+            const std::string& on = b.ObjectName();
+            if (ContainsCI(on, "primary") || ContainsCI(on, "default")) return true;
+            return false;
+        }
+
+        // 在内容子树内按“有效可见”（自身及所有祖先都可见）前序遍历可聚焦控件。
+        void VisitVisibleFocusables(Widget& root,
+            const std::function<void(Widget&)>& fn) {
+            for (Widget* c : root.children()) {
+                if (!c || !c->isVisible()) continue;
+                fn(*c);
+                VisitVisibleFocusables(*c, fn);
+            }
+        }
+
+        // 优先 defaultButtonName；其次 primary 标记按钮；否则第一个可聚焦按钮/输入框；
+        // 再否则第一个可聚焦控件；都没有返回 nullptr（由调用方把内容根作为可聚焦兜底）。
+        Widget* FindInitialFocus(Panel& content, const detail::ModalState& st) {
+            if (!st.defaultButtonName.empty()) {
+                if (Button* b = content.FindWidgetDeep<Button>(st.defaultButtonName)) {
+                    if (b->isVisible() && b->isFocusTarget()) return b;
+                }
+            }
+
+            Button* firstBtn = nullptr;
+            Button* primaryBtn = nullptr;
+            Widget* firstControl = nullptr;   // 按钮或输入框 (TextEditBase)
+            Widget* firstAny = nullptr;
+            VisitVisibleFocusables(content, [&](Widget& w) {
+                if (!w.isFocusTarget()) return;
+                if (!firstAny) firstAny = &w;
+                if (auto* b = dynamic_cast<Button*>(&w)) {
+                    if (!firstBtn) firstBtn = b;
+                    if (!primaryBtn && LooksPrimaryButton(*b)) primaryBtn = b;
+                }
+                if (!firstControl &&
+                    (dynamic_cast<Button*>(&w) || dynamic_cast<TextEditBase*>(&w))) {
+                    firstControl = &w;
+                }
+            });
+            if (primaryBtn) return primaryBtn;
+            if (firstControl) return firstControl;
+            if (firstBtn) return firstBtn;
+            return firstAny;
+        }
+
+        // 无 default 名时，Enter 可触发的 primary 默认动作按钮。
+        Button* FindPrimaryActionButton(Panel& content, const detail::ModalState& st) {
+            if (!st.defaultButtonName.empty()) {
+                if (Button* b = content.FindWidgetDeep<Button>(st.defaultButtonName)) {
+                    if (b->isVisible() && b->isFocusTarget()) return b;
+                }
+            }
+            Button* primaryBtn = nullptr;
+            VisitVisibleFocusables(content, [&](Widget& w) {
+                if (!primaryBtn && w.isFocusTarget()) {
+                    if (auto* b = dynamic_cast<Button*>(&w)) {
+                        if (LooksPrimaryButton(*b)) primaryBtn = b;
+                    }
+                }
+            });
+            return primaryBtn;
+        }
+
+        // 当前焦点链上是否有文本编辑控件：Enter 应走字段语义（InputBox 提交等），不误触默认按钮。
+        bool FocusInTextEditor(Window& win) {
+            for (Widget* w = win.focusedWidget(); w; w = w->parent()) {
+                if (dynamic_cast<TextEditBase*>(w)) return true;
+            }
+            return false;
+        }
+
+        // 让对话框获得其初始焦点（无可用控件时退到内容容器自身）。
+        void FocusDialogInitial(Window& dialog, const std::shared_ptr<detail::ModalState>& st) {
+            if (!st || !st->content) return;
+            if (dialog.IsClosed()) return;
+            Widget* target = FindInitialFocus(*st->content, *st);
+            if (target) {
+                st->content->SetFocusable(false);
+                if (dialog.focusedWidget() != target) dialog.setFocusedWidget(target);
+            } else {
+                st->content->SetFocusable(true);
+                if (dialog.focusedWidget() != st->content) dialog.setFocusedWidget(st->content);
+            }
+        }
+    }
 
     namespace {
         // 按“用户关闭请求”路径关闭对话框：先问对话框窗口上的 OnCloseRequest 钩子
@@ -252,11 +368,18 @@ namespace Kit {
                 : owner_(owner), state_(state) {}
 
             bool onKey(Window& win, KeyEvent& e) override {
-                if (e.type != EventType::KeyPress) return false;
                 if (!owner_ || !owner_->isActive()) return false;
 
                 std::shared_ptr<detail::ModalState> s = state_.lock();
                 if (!s || !s->active) return false;
+
+                // 嵌套模态：只有最顶层对话框响应键盘；下层对话框即便收到注入事件也吞掉。
+                if (!owner_->isTopDialog(&win)) {
+                    e.accept();
+                    return true;
+                }
+
+                if (e.type != EventType::KeyPress) return false;
 
                 switch (e.key) {
                 case Key::Escape: {
@@ -279,21 +402,41 @@ namespace Kit {
                 }
 
                 case Key::Enter: {
-                    if (s->defaultButtonName.empty()) return false;
-                    e.accept();
-                    Button* btn = s->content
-                        ? s->content->FindWidgetDeep<Button>(s->defaultButtonName)
-                        : nullptr;
-                    if (btn) {
-                        // 找到默认按钮：触发按钮本身（而不是直接跳过它调用 onAccepted）。
-                        btn->Activate();
-                    } else {
-                        // 找不到：保持现有 onAccepted 行为。
-                        if (s->onAccepted && s->content) s->onAccepted(*s->content);
-                        s->forceClose = true;
-                        win.Close();
+                    // 文本编辑控件内 Enter 保持字段语义（InputBox 提交 / TextArea 换行等），
+                    // 不误触默认按钮。
+                    if (FocusInTextEditor(win)) return false;
+
+                    if (!s->defaultButtonName.empty()) {
+                        e.accept();
+                        Button* btn = s->content
+                            ? s->content->FindWidgetDeep<Button>(s->defaultButtonName)
+                            : nullptr;
+                        if (btn) {
+                            // 找到默认按钮：触发按钮本身（而不是直接跳过它调用 onAccepted）。
+                            btn->Activate();
+                        } else {
+                            // 找不到：保持现有 onAccepted 行为。
+                            if (s->onAccepted && s->content) s->onAccepted(*s->content);
+                            s->forceClose = true;
+                            win.Close();
+                        }
+                        return true;
                     }
-                    return true;
+
+                    // 未显式设置 defaultButtonName：焦点在按钮上时让按钮自身处理 Enter；
+                    // 否则若有 primary 标记按钮则触发它。
+                    Widget* focused = win.focusedWidget();
+                    if (focused && dynamic_cast<Button*>(focused)) return false;
+                    if (s->content) {
+                        if (Button* primary = FindPrimaryActionButton(*s->content, *s)) {
+                            if (primary->isEnabled()) {
+                                e.accept();
+                                primary->Activate();
+                                return true;
+                            }
+                        }
+                    }
+                    return false;
                 }
 
                 default:
@@ -306,9 +449,26 @@ namespace Kit {
             std::weak_ptr<detail::ModalState> state_;
         };
 
+        // 宿主的模态键盘门禁：模态期间背景窗口的按键（含注入的 Tab）一律吞掉，
+        // 防止背景焦点链被重新激活。
+        class HostBlockFilter : public EventFilter {
+        public:
+            explicit HostBlockFilter(ModalSessionWidget* owner) : owner_(owner) {}
+            bool onKey(Window&, KeyEvent& e) override {
+                if (owner_ && owner_->isActive()) {
+                    e.accept();
+                    return true;
+                }
+                return false;
+            }
+        private:
+            ModalSessionWidget* owner_ = nullptr;
+        };
+
         ModalSessionWidget() { SetVisible(false); }
 
         // 压入一层模态会话：宿主保持禁用/按钮禁用，宿主关闭钩子由会话统一拦截。
+        // 焦点：第一层保存宿主焦点并清空宿主焦点；嵌套层挂起当前顶层对话框焦点。
         void push(Window& host, Window& dialog, std::shared_ptr<detail::ModalState> state) {
             const bool first = stack_.empty();
             host_ = &host;
@@ -328,6 +488,22 @@ namespace Kit {
                     }
                     return savedHostAsk_ ? savedHostAsk_(w) : true;
                 };
+                // 保存打开前的背景焦点并清除，模态期间背景不装焦点（不画光标/焦点环）。
+                hostPrevFocus_ = host.focusedWidget();
+                host.setFocusedWidget(nullptr);
+
+                if (!hostFilter_) {
+                    hostFilter_ = std::make_unique<HostBlockFilter>(this);
+                    hostFilterId_ = host.InstallEventFilter(*hostFilter_);
+                }
+            } else {
+                // 嵌套模态：挂起当前顶层对话框的焦点，关闭顶层后归还。
+                Layer& top = stack_.back();
+                if (top.dialog && !top.dialog->IsClosed()) {
+                    top.suspendedFocus = top.dialog->focusedWidget();
+                    top.hasSuspendedFocus = top.suspendedFocus != nullptr;
+                    top.dialog->setFocusedWidget(nullptr);
+                }
             }
 
             if (state) {
@@ -369,11 +545,16 @@ namespace Kit {
                 return false;
             }
 
+            const bool wasTop = (idx + 1 == stack_.size());
             std::shared_ptr<detail::ModalState> removed = stack_[idx].state;
+            Window* removedDialog = stack_[idx].dialog;
             std::unique_ptr<KeyFilter> filter = std::move(stack_[idx].filter);
             stack_.erase(stack_.begin() + static_cast<std::ptrdiff_t>(idx));
             if (removed) removed->active = false;
             filter.reset();
+
+            // 被关闭的对话框不保留焦点状态。
+            if (removedDialog) removedDialog->setFocusedWidget(nullptr);
 
             const bool hostUsable = host_ != nullptr && !host_->IsClosed();
             if (stack_.empty()) {
@@ -386,18 +567,58 @@ namespace Kit {
                     host_->SetMaximizeButtonEnabled(savedMax_);
                     host_->SetCloseButtonEnabled(savedClose_);
                     host_->SetEnabled(true);
+                    // 焦点归还给打开前的背景控件（若仍存活）。
+                    Widget* restore = hostPrevFocus_;
+                    if (restore && WidgetAliveInWindow(*host_, restore))
+                        host_->setFocusedWidget(restore);
+                    else
+                        host_->setFocusedWidget(nullptr);
+                    // 同时把 OS 键盘焦点还给宿主窗口（否则关闭模态后键落在桌面）。
+                    host_->Activate();
                 }
+                if (hostFilter_) {
+                    if (hostUsable && hostFilterId_ != 0)
+                        host_->RemoveEventFilter(hostFilterId_);
+                    hostFilter_.reset();
+                    hostFilterId_ = 0;
+                }
+                hostPrevFocus_ = nullptr;
                 savedHostAsk_ = nullptr;
                 sessionAsk_ = nullptr;
                 host_ = nullptr;
-            } else if (hostUsable) {
-                // 仍有外层模态：宿主保持禁用，并恢复当前栈顶的关闭拦截钩子。
-                host_->SetOnCloseRequest(sessionAsk_);
+            } else {
+                if (hostUsable) {
+                    // 仍有外层模态：宿主保持禁用，并恢复当前栈顶的关闭拦截钩子。
+                    host_->SetOnCloseRequest(sessionAsk_);
+                }
+                if (wasTop) {
+                    // 焦点回到新的顶层对话框（恢复被挂起的焦点控件，失效则回退到初始焦点）。
+                    Layer& nt = stack_.back();
+                    Window* nd = nt.dialog;
+                    if (nd && !nd->IsClosed() && nt.state && nt.state->content) {
+                        Widget* restore = nt.suspendedFocus;
+                        bool alive = nt.hasSuspendedFocus && restore
+                            && WidgetAliveInWindow(*nd, restore);
+                        nt.suspendedFocus = nullptr;
+                        nt.hasSuspendedFocus = false;
+                        if (alive) {
+                            if (nd->focusedWidget() != restore)
+                                nd->setFocusedWidget(restore);
+                        } else {
+                            FocusDialogInitial(*nd, nt.state);
+                        }
+                        // 关闭顶层后把 OS 键盘焦点还给新的顶层对话框。
+                        nd->Activate();
+                    }
+                }
             }
             return true;
         }
 
         bool isActive() const { return active_; }
+        bool isTopDialog(const Window* w) const {
+            return active_ && !stack_.empty() && stack_.back().dialog == w;
+        }
 
         bool paintsOnTop() const override { return active_; }
         bool HitTest(float x, float y) const override {
@@ -440,6 +661,8 @@ namespace Kit {
             Window* dialog = nullptr;
             std::shared_ptr<detail::ModalState> state;
             std::unique_ptr<KeyFilter> filter;
+            Widget* suspendedFocus = nullptr;   // 被上层模态遮挡前该对话框的焦点控件
+            bool hasSuspendedFocus = false;
         };
 
         Window* host_ = nullptr;
@@ -448,6 +671,9 @@ namespace Kit {
         std::function<bool(Window&)> savedHostAsk_;
         std::function<bool(Window&)> sessionAsk_;
         bool savedMin_ = true, savedMax_ = true, savedClose_ = true;
+        Widget* hostPrevFocus_ = nullptr;
+        std::unique_ptr<HostBlockFilter> hostFilter_;
+        Window::FilterId hostFilterId_ = 0;
     };
 
     namespace {
@@ -577,6 +803,13 @@ namespace Kit {
 
         host.SetEnabled(false);
 
+        // 打开即移焦：对话框内部容器先成为焦点兜底；内容加入后由 onContentChanged 落到
+        // defaultButton / primary / 第一个可聚焦控件。
+        c.SetFocusable(true);
+        win.setFocusedWidget(&c);
+        // 让对话框窗口取得 OS 键盘焦点（嵌套时新对话框位于最顶层）。
+        win.Activate();
+
         EmitSound(dlg.m_state);
 
         return dlg;
@@ -697,6 +930,16 @@ namespace Kit {
         if (!m_state) return;
         m_state->defaultButtonName = std::move(name);
         onContentChanged();
+        // 显式设置默认按钮时把初始焦点优先落到它（若存在且可聚焦）。
+        if (m_state->win && m_state->content && !m_state->win->IsClosed()
+            && !m_state->defaultButtonName.empty()) {
+            if (Button* def = m_state->content->FindWidgetDeep<Button>(m_state->defaultButtonName)) {
+                if (def->isVisible() && def->isFocusTarget()
+                    && m_state->win->focusedWidget() != def) {
+                    m_state->win->setFocusedWidget(def);
+                }
+            }
+        }
     }
 
     void ModalDialog::SetCancelButtonName(std::string name) {
@@ -733,18 +976,28 @@ namespace Kit {
 
         FitModalContent(*m_state);
 
-        // 初始焦点：已设置默认按钮则落到默认按钮；否则在没有焦点时落到第一个可聚焦控件（如自定义内容里的 InputBox）。
+        // 初始焦点：优先 defaultButton / primary 按钮，其次第一个可聚焦按钮或输入框，
+        // 都没有时内容容器自身可聚焦（不把容器加入正常 Tab 链）。
         Widget* current = win.focusedWidget();
-        Widget* target = nullptr;
-        if (!m_state->defaultButtonName.empty())
-            target = content.FindWidgetDeep<Button>(m_state->defaultButtonName);
-        if (!target && !current) {
-            content.VisitTree([&](Widget& w, int) {
-                if (!target && &w != &content && w.isVisible() && w.isFocusTarget())
-                    target = &w;
-            });
+        Widget* initial = FindInitialFocus(content, *m_state);
+        if (initial)
+            content.SetFocusable(false);
+        else
+            content.SetFocusable(true);
+
+        Button* defBtn = nullptr;
+        if (!m_state->defaultButtonName.empty()) {
+            if (Button* b = content.FindWidgetDeep<Button>(m_state->defaultButtonName)) {
+                if (b->isVisible() && b->isFocusTarget()) defBtn = b;
+            }
         }
-        if (target && target != current) win.setFocusedWidget(target);
+        if (defBtn) {
+            if (current != defBtn) win.setFocusedWidget(defBtn);
+        } else if (!initial) {
+            if (current != &content) win.setFocusedWidget(&content);
+        } else if (!current || current == &content) {
+            if (current != initial) win.setFocusedWidget(initial);
+        }
     }
 
 }

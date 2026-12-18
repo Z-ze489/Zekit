@@ -371,6 +371,11 @@ namespace Plat {
 		virtual void Hide() = 0;
 		virtual void Destroy() = 0;
 
+		// Requests OS-level keyboard focus / raises this window to the foreground.
+		// Used by modal dialogs (open: focus dialog; close: give focus back to host).
+		// Default is a no-op on platforms without a concept of active-window focus.
+		virtual void Activate() { (void)0; }
+
 		// Pumps one pending native message, translates it, and calls the host.
 		// Returns true = got one (the host may need to pump again); false = queue empty.
 		// This is the message pump's ONLY entry; Kit's exec() loop calls nothing else.

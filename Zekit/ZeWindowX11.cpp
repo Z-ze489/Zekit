@@ -2749,6 +2749,14 @@ namespace Plat {
 		XFlush(m_impl->m_dpy);
 	}
 
+	void X11Window::Activate() {
+		if (!m_impl->Alive()) return;
+		if (!m_impl->m_mapped) XMapWindow(m_impl->m_dpy, m_impl->m_win);
+		XRaiseWindow(m_impl->m_dpy, m_impl->m_win);
+		m_impl->SendActiveWindow();
+		XFlush(m_impl->m_dpy);
+	}
+
 	void X11Window::SetBackdropColor(unsigned int rgb) {
 		if (!m_impl->Alive()) return;
 
