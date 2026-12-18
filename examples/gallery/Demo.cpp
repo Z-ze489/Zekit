@@ -2114,6 +2114,7 @@ void Demo::BuildContainerPage(Kit::Panel& page) {
             { "TableView",    "ZeTableView.h",    "291", Tr("Read-only", "只读") },
             });
         tb.SetRowHeight(30.0f);
+        tb.SetSortingEnabled(true);   // click column headers to sort (Asc -> Desc -> None)
         tb.SetSelectedRow(1);
         tb.SetOnRowSelected([op](Kit::Widget& self, int row) {
             const auto& cells = Kit::As<Kit::TableView>(self).rowAt(static_cast<std::size_t>(row));
