@@ -783,6 +783,9 @@ namespace Kit {
         // 禁用时的整体不透明度倍率：绘制期把背景/描边/文字/图片统一乘上该 alpha。
         // 0.45 为默认占位表达；需更强/更弱的禁用感时直接改此 token（会经 ApplyTheme 生效）。
         float disabledOpacity = 0.45f;
+        // 容器/数据/浮层控件（16 个）禁用时的整体不透明度倍率；与自带禁用配色的控件（disabledOpacity）分离，
+        // 避免二次变淡且不改变既有控件基线。
+        float disabledContentOpacity = 0.55f;
 
         Color4f primary = Color4f::FromHex(0x2563EB);
         Color4f primaryHover = Color4f::FromHex(0x1D4ED8);

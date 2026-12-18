@@ -159,6 +159,7 @@ namespace Kit {
 
         // @brief Paints the base class background first, then the header (background + column titles + vertical lines)
         void Paint(FrameCollector& fc) const override;
+        bool fadesWhenDisabled() const override { return true; }
 
         /// @brief Re-injects column widths / row height / colors / text styles from the theme's table section
         void ApplyTheme(const Theme& t) override;

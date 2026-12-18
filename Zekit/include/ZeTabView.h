@@ -152,6 +152,7 @@ namespace Kit {
 
         // @brief Paints the base class background first, then the tab bar (background / separator line / each tab / indicator)
         void Paint(FrameCollector& fc) const override;
+        bool fadesWhenDisabled() const override { return true; }
 
         /// @brief Re-injects tab styles from the theme tab section
         void ApplyTheme(const Theme& t) override;

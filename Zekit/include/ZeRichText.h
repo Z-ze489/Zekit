@@ -172,6 +172,7 @@ namespace Kit {
 
         // Paints the Panel background plus the text run by run.
         void Paint(FrameCollector& fc) const override;
+        bool fadesWhenDisabled() const override { return true; }
 
         // Mouse move: extends the selection while dragging, else link hover.
         bool OnMouseMove(MouseEvent& e) override;

@@ -171,6 +171,7 @@ namespace Kit {
 
         /// @brief Paints the background (base class) + the splitter bar
         void Paint(FrameCollector& fc) const override;
+        bool fadesWhenDisabled() const override { return true; }
 
         /// @brief Takes the two splitter colors + corner radius from the theme;
         /// the base class is not called since Panel does not receive the theme.

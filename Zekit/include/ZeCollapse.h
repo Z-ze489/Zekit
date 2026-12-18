@@ -159,6 +159,7 @@ namespace Kit {
 
         /// @brief Paints the frame + each header bar (content is painted recursively by the window)
         void Paint(FrameCollector& fc) const override;
+        bool fadesWhenDisabled() const override { return true; }
 
         /// @brief Left button press: consumed only when it lands on a header bar
         bool OnMousePress(MouseEvent& e) override;

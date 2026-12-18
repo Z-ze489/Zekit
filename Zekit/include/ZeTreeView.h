@@ -180,6 +180,7 @@ namespace Kit {
 
         // @brief Paints the outer frame (background + border), then lets the base class paint the scrollbars
         void Paint(FrameCollector& fc) const override;
+        bool fadesWhenDisabled() const override { return true; }
 
         /// @brief Re-injects row height / indentation / colors / text style from the theme `tree` section
         void ApplyTheme(const Theme& t) override;

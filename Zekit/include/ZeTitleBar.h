@@ -160,6 +160,7 @@ namespace Kit {
         void DoLayout() override;
         float hintHeight() const override;
         void Paint(FrameCollector& fc) const override;
+        bool fadesWhenDisabled() const override { return true; }
 
     protected:
         /// @brief Empty-area press starts a window drag (or a custom press handler); button children consume their own press

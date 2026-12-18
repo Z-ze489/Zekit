@@ -149,6 +149,7 @@ namespace Kit {
 
         // @brief Paints the list skeleton first (background + border), then lets the base class paint the scrollbar
         void Paint(FrameCollector& fc) const override;
+        bool fadesWhenDisabled() const override { return true; }
 
         /// @brief Re-injects skeleton / row height / row backgrounds / text style from the theme `list` section
         void ApplyTheme(const Theme& t) override;

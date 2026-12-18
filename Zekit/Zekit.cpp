@@ -1849,7 +1849,11 @@ namespace Kit {
             m_recorder.SetImageStore(&m_imageStore);
             m_recorder.SetTheme(&m_theme);
 
-            std::vector<Widget*> overlayRoots;
+            struct OverlayRoot {
+                Widget* w;
+                bool ancestorFade;
+            };
+            std::vector<OverlayRoot> overlayRoots;
 
             PaintEnv env;
             env.theme = &m_theme;
@@ -1871,7 +1875,18 @@ namespace Kit {
                 for (Widget* c : w->children()) self(self, c);
             };
 
-            auto paintTree = [&](auto&& self, Widget* w, bool overlayPass) -> void {
+            auto appendFragmentWithFade = [](FrameCollector& target,
+                const FrameCollector::Fragment& frag, float mul) {
+                if (mul < 1.0f) {
+                    target.PushOpacity(mul);
+                    target.AppendFragment(frag);
+                    target.PopOpacity();
+                } else {
+                    target.AppendFragment(frag);
+                }
+            };
+
+            auto paintTree = [&](auto&& self, Widget* w, bool overlayPass, bool ancestorFade) -> void {
                 if (!w) return;
 
                 if (w->hasNativeSurface()) {
@@ -1889,6 +1904,10 @@ namespace Kit {
                 const bool animating = w->wantsAnimationFrame();
                 if (animating) ++animatingNodes;
 
+                // 统一 disabled 淡出：仅 opt-in 控件触发，容器禁用时向子树传播且不变更子控件状态。
+                const bool fadeActive = ancestorFade || (!w->isEnabled() && w->fadesWhenDisabled());
+                const float fadeMul = fadeActive ? m_theme.disabledContentOpacity : 1.0f;
+
                 if (!w->children().empty()) {
                     if (auto* lb = dynamic_cast<LayoutBase*>(w))
                         lb->EnsureLayout();
@@ -1896,7 +1915,7 @@ namespace Kit {
 
                 const bool onTop = w->paintsOnTop();
                 if (!overlayPass && onTop) {
-                    overlayRoots.push_back(w);
+                    overlayRoots.push_back({ w, fadeActive });
                     return;
                 }
 
@@ -1934,7 +1953,7 @@ namespace Kit {
                     if (pf && !PaintCacheAccess::IsDirty(*w)
                         && pf->Reusable(env, animating, wx, wy, ww, wh,
                                         hasClip, clx, cly, clw, clh)) {
-                        fc.AppendFragment(pf->frag);
+                        appendFragmentWithFade(fc, pf->frag, fadeMul);
                         ++reusedNodes;
                         if (TracePaint() && paintedNodes < 400)
                             std::cerr << "[paint] REUSE  " << typeid(*w).name()
@@ -1944,7 +1963,13 @@ namespace Kit {
                     else if (!cacheable) {
                         touched = true;   // DIRECT：控件被直接绘制
                         if (pf) pf->Invalidate();
-                        w->Paint(fc);
+                        if (fadeMul < 1.0f) {
+                            fc.PushOpacity(fadeMul);
+                            w->Paint(fc);
+                            fc.PopOpacity();
+                        } else {
+                            w->Paint(fc);
+                        }
                         if (TracePaint() && paintedNodes < 400)
                             std::cerr << "[paint] DIRECT " << typeid(*w).name()
                             << " " << wx << "," << wy << " " << ww << "x" << wh
@@ -1979,7 +2004,7 @@ namespace Kit {
                         out.valid = clipClean;
                         PaintCacheAccess::ClearDirty(*w);
                         ++recordedNodes;
-                        fc.AppendFragment(out.frag);
+                        appendFragmentWithFade(fc, out.frag, fadeMul);
                         if (TracePaint() && paintedNodes < 400)
                             std::cerr << "[paint] RECORD " << typeid(*w).name()
                             << " " << wx << "," << wy << " " << ww << "x" << wh
@@ -1995,16 +2020,16 @@ namespace Kit {
                 for (std::size_t i = 0; i < kidCount; ++i) {
                     const std::vector<Widget*>& kids = w->children();
                     if (i >= kids.size()) break;
-                    self(self, kids[i], overlayPass);
+                    self(self, kids[i], overlayPass, fadeActive);
                 }
                 if (clip) fc.PopClip();
             };
 
             for (Widget* w : m_widgets)
-                paintTree(paintTree, w, false);
-            const std::vector<Widget*> overlayRootsCopy = overlayRoots;
-            for (Widget* w : overlayRootsCopy)
-                paintTree(paintTree, w, true);
+                paintTree(paintTree, w, false, false);
+            const std::vector<OverlayRoot> overlayRootsCopy = overlayRoots;
+            for (const OverlayRoot& r : overlayRootsCopy)
+                paintTree(paintTree, r.w, true, r.ancestorFade);
 
             // 记录本帧是否有控件在动画中，供下一帧早退判定（早退分支不修改该标志）。
             m_lastFrameAnimated = (animatingNodes > 0);

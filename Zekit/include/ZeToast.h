@@ -158,6 +158,7 @@ namespace Kit {
 
         // Fully overrides the base paint template: draws nothing when there are no messages.
         void Paint(FrameCollector& fc) const override;
+        bool fadesWhenDisabled() const override { return true; }
         // Draw the whole stack; each strip is background, accent bar, icon circle, text, close glyph.
         void paintContent(FrameCollector& fc) const override;
         // Draw the stack; with local = true the origin is the stack's top-left (native carrier).
