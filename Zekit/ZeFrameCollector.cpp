@@ -155,6 +155,25 @@ namespace Kit {
         AppendQuadClipped(a, b, d, e, 0, false);
     }
 
+    void FrameCollector::AddRectUnclipped(float x, float y, float w, float h,
+        const Color4f& c, float radius) {
+        if (w <= 0.f || h <= 0.f) return;
+
+        const float ccx = x + w * 0.5f, ccy = y + h * 0.5f;
+        const float hw = w * 0.5f, hh = h * 0.5f;
+        float rad = (radius > 0.0f) ? radius : 0.0f;
+        const float maxR = (hw < hh) ? hw : hh;
+        if (rad > maxR) rad = maxR;
+
+        const float pad = kSdfPadAA;
+        const Color4f sc = OpacityScaled(c);
+        const UIVertex a{ x - pad,         y - pad,         sc.r, sc.g, sc.b, sc.a, 0, 0, ccx, ccy, hw, hh, rad };
+        const UIVertex b{ x - pad,         y + h + pad,     sc.r, sc.g, sc.b, sc.a, 0, 0, ccx, ccy, hw, hh, rad };
+        const UIVertex d{ x + w + pad,     y + h + pad,     sc.r, sc.g, sc.b, sc.a, 0, 0, ccx, ccy, hw, hh, rad };
+        const UIVertex e{ x + w + pad,     y - pad,         sc.r, sc.g, sc.b, sc.a, 0, 0, ccx, ccy, hw, hh, rad };
+        AppendQuad(a, b, d, e, 0, false);
+    }
+
     bool FrameCollector::AddDashedRect(float x, float y, float w, float h, float radius,
         float width, float dashLen, float gapLen, const Color4f& color) {
         if (w <= 0.0f || h <= 0.0f || width <= 0.0f) return false;

@@ -66,6 +66,9 @@ namespace Kit {
 
         void AddRect(float x, float y, float w, float h, const Color4f& c, float radius = 0.0f);
 
+        // Same as AddRect but ignores the active clip (focus rings that peek 2px outside a layout box).
+        void AddRectUnclipped(float x, float y, float w, float h, const Color4f& c, float radius = 0.0f);
+
         // Stroke a dashed or dotted line along a rounded-rect path, inset by width/2 so the stroke fills the outer band.
         // Returns true when appended; false on degenerate params (w/h/width <= 0, dashLen/gapLen <= 0), appending nothing.
         // @return false appends nothing.

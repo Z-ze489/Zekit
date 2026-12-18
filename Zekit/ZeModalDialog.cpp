@@ -2,8 +2,10 @@
 #include "pch.h"
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "include/ZeModalDialog.h"
 #include "include/ZeButton.h"
@@ -166,17 +168,110 @@ namespace Kit {
             return true;
         }
 
-        // 按内容自然高度自适应模态窗：3+ 按钮行启用自然宽度/折行；高度增高或收缩，最小 120px。
+        // 收集内容子树内全部 Button（含按钮行内按钮）。
+        void CollectContentButtons(Widget& root, std::vector<Button*>& out) {
+            for (Widget* c : root.children()) {
+                if (!c) continue;
+                if (auto* b = dynamic_cast<Button*>(c)) out.push_back(b);
+                CollectContentButtons(*c, out);
+            }
+        }
+
+        // 模态按钮层级：默认按钮（defaultButtonName / 首个 primary 标记；否则首个按钮）保持 primary 实心，
+        // 其余按钮改 ghost（主题浅底 + 1px 边框 + 正文色，hover 叠加 6% 前景）。
+        void ConfigureModalButtons(detail::ModalState& st, Panel& content, const Theme& th) {
+            std::vector<Button*> buttons;
+            CollectContentButtons(content, buttons);
+            if (buttons.empty()) return;
+
+            Button* primary = nullptr;
+            if (!st.defaultButtonName.empty()) {
+                for (Button* b : buttons) {
+                    if (b->ObjectName() == st.defaultButtonName) { primary = b; break; }
+                }
+            }
+            if (!primary) {
+                for (Button* b : buttons) {
+                    if (LooksPrimaryButton(*b)) { primary = b; break; }
+                }
+            }
+            if (!primary) primary = buttons.front();
+
+            const auto& md = th.modalDialog;
+            const Color4f ghostBg = (md.ghostBackground.a > 0.0f) ? md.ghostBackground : th.bg;
+            const Color4f ghostBd = (md.ghostBorder.a > 0.0f) ? md.ghostBorder : th.border;
+            const Color4f ghostFg = (md.ghostText.a > 0.0f) ? md.ghostText : th.text;
+            const float hoverMix = (md.ghostHoverOverlay > 0.0f) ? md.ghostHoverOverlay : 0.06f;
+            const Color4f hoverBg = drawutil::LerpColor(ghostBg, ghostFg, hoverMix);
+            const Color4f pressBg = drawutil::LerpColor(ghostBg, ghostFg, hoverMix * 2.0f);
+
+            for (Button* b : buttons) {
+                b->ApplyTheme(th);
+                BoxStyle& box = b->box();
+                // 内容区左右各 15px + 1px 边框 = 外沿到文字 16px；宽度公式 text + 32 不会截断。
+                box.padding.left = 15.0f;
+                box.padding.right = 15.0f;
+                for (int i = 0; i < 4; ++i) box.border.width[i] = 1.0f;
+                box.shadow.enabled = false;
+                box.outline.enabled = false;
+
+                if (b != primary) {
+                    auto setState = [&](WidgetState s, const Color4f& bg,
+                                        const Color4f& bd, const Color4f& fg) {
+                        ColorSet& c = box.colors.get(s);
+                        c.background = bg;
+                        c.border = bd;
+                        c.text = fg;
+                        c.decoration = fg;
+                        ColorSet& tc = b->textStyle().colors.get(s);
+                        tc.text = fg;
+                        tc.decoration = fg;
+                    };
+                    setState(WidgetState::Normal, ghostBg, ghostBd, ghostFg);
+                    setState(WidgetState::Hover, hoverBg, ghostBd, ghostFg);
+                    setState(WidgetState::Pressed, pressBg, ghostBd, ghostFg);
+                    setState(WidgetState::Focused, ghostBg, ghostBd, ghostFg);
+                    setState(WidgetState::Disabled, ghostBg, th.border, th.muted);
+                    setState(WidgetState::Loading, ghostBg, th.border, th.muted);
+                }
+                b->RequestWindowRedraw();
+            }
+        }
+
+        // 按内容自然高度自适应模态窗；所有纯按钮行统一自然宽/右对齐/折行（窄卡片折两行）。
         void FitModalContent(detail::ModalState& st) {
             if (!st.win || !st.content) return;
             Window& win = *st.win;
             if (win.IsClosed()) return;
             Panel& content = *st.content;
 
-            content.Invalidate();
+            const Theme& th = win.theme();
+            const auto& md = th.modalDialog;
+            const float btnGap = (md.buttonGap > 0.0f) ? md.buttonGap : 20.0f;
+            const float bodyGap = 12.0f;
+            const float rowExtraTop = std::max(0.0f, btnGap - bodyGap);
 
-            // 3 个及以上按钮的模态按钮行：优先按钮自然宽度（上限 180px），
-            // 总宽超出内容区时折成两行（右对齐、行内 10px、行间 8px）。
+            ConfigureModalButtons(st, content, th);
+
+            // 找出内容内的纯按钮行，并判断按钮行之外是否还有正文内容（决定正文→按钮行间距）。
+            bool hasBody = false;
+            for (Widget* child : content.children()) {
+                if (!child || !child->isVisible()) continue;
+                bool isButtonRow = false;
+                if (auto* row = dynamic_cast<HBoxLayout*>(child)) {
+                    int buttons = 0;
+                    bool onlyButtons = true;
+                    for (Widget* c : row->children()) {
+                        if (!c || !c->isVisible()) continue;
+                        if (dynamic_cast<Button*>(c)) ++buttons;
+                        else { onlyButtons = false; break; }
+                    }
+                    isButtonRow = onlyButtons && buttons >= 1;
+                }
+                if (!isButtonRow) hasBody = true;
+            }
+
+            content.Invalidate();
             for (Widget* child : content.children()) {
                 auto* row = dynamic_cast<HBoxLayout*>(child);
                 if (!row || !row->isVisible()) continue;
@@ -187,9 +282,12 @@ namespace Kit {
                     if (dynamic_cast<Button*>(c)) ++buttons;
                     else { onlyButtons = false; break; }
                 }
-                if (onlyButtons && buttons >= 3) {
-                    row->SetButtonRowWrap(180.0f, 8.0f);
+                if (onlyButtons && buttons >= 1) {
+                    row->SetGap(8.0f, 8.0f);
                     row->SetJustify(JustifyContent::End);
+                    row->SetAlign(AlignItems::Center);
+                    row->SetButtonRowWrap(160.0f, 8.0f, 360.0f);
+                    row->SetMargin(0.0f, hasBody ? rowExtraTop : 0.0f, 0.0f, 0.0f);
                     row->Invalidate();
                 }
             }
@@ -229,7 +327,7 @@ namespace Kit {
         float titleHeight() const {
             const Window* w = window();
             const float h = w ? w->theme().modalDialog.titleBarHeight : 0.0f;
-            return h > 0.0f ? h : 34.0f;
+            return h > 0.0f ? h : 50.0f;
         }
 
         bool HitTest(float px, float py) const override {
@@ -261,10 +359,13 @@ namespace Kit {
             if (th > rr)
                 drawutil::PaintRoundedRect(fc, ox, oy + rr, w, th - rr, 0.0f, tbg);
 
-            const float titlePadL = 14.0f;
-            const float closeW = 44.0f;
+            const float titlePadL = (s.paddingLeft > 0.0f) ? s.paddingLeft : 20.0f;
+            const float titlePadT = (s.paddingTop > 0.0f) ? s.paddingTop : 16.0f;
+            const float closeSize = (s.closeSize > 0.0f) ? s.closeSize : 26.0f;
+            const float closeInset = (s.closeInset >= 0.0f) ? s.closeInset : 12.0f;
             const float titleGap = 8.0f;
-            const float avail = std::max(0.0f, w - titlePadL - closeW - titleGap);
+            const float avail = std::max(0.0f,
+                w - titlePadL - closeSize - closeInset - titleGap);
             if (avail > 0.0f && !st->title.empty()) {
                 const TextStyle& ts = s.title;
                 const std::string shown =
@@ -273,19 +374,30 @@ namespace Kit {
                     const TextMetrics tm = fc.MeasureText(shown, ts.font);
                     Color4f tc = ts.colors.get(WidgetState::Normal).text;
                     const float tx = ox + titlePadL;
-                    const float ty = oy + (th - tm.height) * 0.5f;
+                    // 标题文字块顶部距卡片顶 16px（与 token 一致）；标题栏 50px 内垂直居中感一致。
+                    float ty = oy + titlePadT;
+                    if (ty + tm.height > oy + th)
+                        ty = oy + std::max(0.0f, (th - tm.height) * 0.5f);
                     fc.AddText(shown, ts.font, tx, ty + tm.ascent, tc);
                 }
             }
 
             if (st->closable) {
+                const float bx = ox + w - closeInset - closeSize;
+                const float by = oy + closeInset;
+                if (hoverClose_) {
+                    Color4f hb = s.closeHoverBackground;
+                    if (hb.a <= 0.0f) hb = theme.text.withAlpha(0.08f);
+                    drawutil::PaintRoundedRect(fc, bx, by, closeSize, closeSize, 6.0f, hb);
+                }
                 Color4f cc = hoverClose_ ? s.closeHoverColor : s.closeColor;
-                if (cc.a <= 0.0f) cc = theme.muted;
-                const float cx = ox + w - closeW * 0.5f;
-                const float cy = oy + th * 0.5f;
-                const float d = 4.5f, thick = 1.6f;
-                drawutil::PaintThickSegment(fc, cx - d, cy - d, cx + d, cy + d, thick, cc);
-                drawutil::PaintThickSegment(fc, cx - d, cy + d, cx + d, cy - d, thick, cc);
+                if (cc.a <= 0.0f) cc = hoverClose_ ? theme.text : theme.muted;
+                const float cx = bx + closeSize * 0.5f;
+                const float cy = by + closeSize * 0.5f;
+                const float half = 6.0f;   // 12px diagonal strokes, 26x26 hit box at 12,12
+                const float thick = 1.6f;
+                drawutil::PaintThickSegment(fc, cx - half, cy - half, cx + half, cy + half, thick, cc);
+                drawutil::PaintThickSegment(fc, cx - half, cy + half, cx + half, cy - half, thick, cc);
             }
         }
 
@@ -331,11 +443,17 @@ namespace Kit {
 
     private:
         bool inClose(float px, float py) const {
-            const float th = titleHeight();
-            const float closeW = 44.0f;
-            const float cx = x() + width() - closeW;
-            return px >= cx && px < x() + width()
-                && py >= y() && py < y() + th;
+            float closeSize = 26.0f;
+            float closeInset = 12.0f;
+            if (const Window* w = window()) {
+                const auto& s = w->theme().modalDialog;
+                if (s.closeSize > 0.0f) closeSize = s.closeSize;
+                if (s.closeInset >= 0.0f) closeInset = s.closeInset;
+            }
+            const float bx = x() + width() - closeInset - closeSize;
+            const float by = y() + closeInset;
+            return px >= bx && px < bx + closeSize
+                && py >= by && py < by + closeSize;
         }
 
         std::weak_ptr<detail::ModalState> state_;
@@ -356,7 +474,7 @@ namespace Kit {
         }
 
     private:
-        float titleH_ = 34.0f;
+        float titleH_ = 50.0f;
     };
 
     class ModalSessionWidget : public Widget {
@@ -631,6 +749,21 @@ namespace Kit {
             return false;
         }
 
+        // 遮罩点击：默认吞掉（不关闭，也不透传给宿主）；仅当顶层对话框 SetCloseOnScrim(true) 时走关闭请求。
+        bool OnMousePress(MouseEvent& e) override {
+            if (!active_) return false;
+            if (e.button == MouseButton::Left && !stack_.empty()) {
+                Layer& top = stack_.back();
+                if (top.state && top.state->closeOnScrim && top.dialog &&
+                    !top.dialog->IsClosed()) {
+                    RequestDialogClose(*top.dialog, top.state);
+                }
+            }
+            return true;
+        }
+
+        bool OnMouseRelease(MouseEvent&) override { return active_; }
+
         void Paint(FrameCollector& fc) const override {
             if (!active_) return;
 
@@ -726,6 +859,8 @@ namespace Kit {
         st.scrimEnabled = opt.scrim;
         st.soundEnabled = opt.sound;
         st.soundProfile = opt.soundProfile;
+        st.defaultButtonName = opt.defaultButton;
+        st.closeOnScrim = opt.closeOnScrim;
 
         const int w = static_cast<int>(std::max(opt.width, 120.0f));
         const int h = static_cast<int>(std::max(opt.height, 60.0f));
@@ -741,11 +876,17 @@ namespace Kit {
         win.SetTitle(opt.title);
         win.SetResizable(opt.resizable);
         if (opt.resizable) win.SetBorderlessResizable(true);
+        // Cut the native window corners to the card radius so the scrim shows through outside the rounded card.
+        win.SetRoundedCorners(true);
 
-        const float titleH = [&] {
-            const float v = host.theme().modalDialog.titleBarHeight;
-            return v > 0.0f ? v : 34.0f;
-        }();
+        const auto& md = win.theme().modalDialog;
+        const float titleH = (md.titleBarHeight > 0.0f) ? md.titleBarHeight : 50.0f;
+        const float padTop = (md.paddingTop > 0.0f) ? md.paddingTop : 16.0f;
+        const float padBottom = (md.paddingBottom > 0.0f) ? md.paddingBottom : 16.0f;
+        const float padLeft = (md.paddingLeft > 0.0f) ? md.paddingLeft : 20.0f;
+        const float padRight = (md.paddingRight > 0.0f) ? md.paddingRight : 20.0f;
+        const float titleGap = (md.titleGap >= 0.0f) ? md.titleGap : 12.0f;
+        (void)padTop;   // title text top inset lives in ModalChrome; the content starts below the title bar.
 
         ModalChrome chrome(std::weak_ptr<detail::ModalState>(dlg.m_state));
         chrome.SetObjectName("\xC2\xA7ModalChrome");
@@ -754,8 +895,8 @@ namespace Kit {
         st.chrome = &chromeRef;
 
         ModalContentPanel content(titleH);
-        content.SetPadding(16.0f, titleH + 14.0f, 16.0f, 14.0f);
-        content.SetGap(10.0f, 10.0f);
+        content.SetPadding(padLeft, titleH + titleGap, padRight, padBottom);
+        content.SetGap(12.0f, 12.0f);
         Panel& c = win.AddWidget(std::move(content));
         st.content = &c;
 
@@ -904,6 +1045,15 @@ namespace Kit {
 
     bool ModalDialog::scrimEnabled() const {
         return m_state ? m_state->scrimEnabled : false;
+    }
+
+    void ModalDialog::SetCloseOnScrim(bool on) {
+        if (!m_state) return;
+        m_state->closeOnScrim = on;
+    }
+
+    bool ModalDialog::closeOnScrim() const {
+        return m_state ? m_state->closeOnScrim : false;
     }
 
     void ModalDialog::SetSoundEnabled(bool on) { if (m_state) m_state->soundEnabled = on; }

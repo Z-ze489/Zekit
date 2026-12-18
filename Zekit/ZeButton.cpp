@@ -52,16 +52,35 @@ namespace Kit {
     }
 
     void Button::Paint(FrameCollector& fc) const {
-        // 焦点环：按钮本身是实心主色，Focused 态仅 1px 边框变化（深色主题下几乎不可见），
-        // 这里在盒子外侧画 3px primary 晕圈（与 Checkbox / Switch 同款），再交给基类画本体。
-        if (isEnabled() && hasFocus()) {
-            const Theme& th = fc.GetTheme();
-            const float r = BoxWidget::resolveRadius(box_, th);
-            drawutil::PaintRoundedRect(fc, x() - 3.0f, y() - 3.0f,
-                width() + 6.0f, height() + 6.0f, r + 3.0f,
-                th.primary.withAlpha(0.35f));
+        // 焦点环：外侧 2px primary 实线 + 实心深色底上再叠 2px 白色内描边。
+        // 白色内描边只在白/前景对比 >= 3:1 时绘制（primary 实心按钮），浅色 ghost 按钮保持 primary 外环即可。
+        // Pressed suppresses the ring so held-down visuals stay identical to the pre-focus-ring baseline.
+        const bool focused = isEnabled() && hasFocus() && !isPressed();
+        const Theme& th = fc.GetTheme();
+        const float r = BoxWidget::resolveRadius(box_, th);
+        if (focused) {
+            fc.AddRectUnclipped(x() - 2.0f, y() - 2.0f,
+                width() + 4.0f, height() + 4.0f, th.primary, r + 2.0f);
         }
         BoxWidget::Paint(fc);
+        if (focused) {
+            const ColorSet cs = resolvedColors(currentState());
+            if (Themes::WcagContrast(Color4f::White(), cs.background) >= 3.0f) {
+                // 单段虚线沿圆角矩形描边：宽度 2px，完全落在按钮外侧 2px 环之内。
+                fc.AddDashedRect(x(), y(), width(), height(), r, 2.0f,
+                    1.0e6f, 1.0f, Color4f::White());
+            }
+        }
+    }
+
+    WidgetState Button::currentState() const {
+        if (!isEnabled()) return WidgetState::Disabled;
+        if (pressed_)  return WidgetState::Pressed;
+        // Hover outranks Focused for buttons: Focused colors match Normal primary fill, so a
+        // focused (e.g. modal default) button would otherwise lose its hover darkening.
+        if (hovered_)  return WidgetState::Hover;
+        if (hasFocus()) return WidgetState::Focused;
+        return WidgetState::Normal;
     }
 
     void Button::Activate() {
@@ -151,6 +170,12 @@ namespace Kit {
 
         return bw + box_.padding.left + box_.padding.right
                   + box_.border.width[1] + box_.border.width[3];
+    }
+
+    float Button::naturalContentWidth() const {
+        float bw = 0.0f, bh = 0.0f;
+        if (!contentBlockSize(bw, bh)) return 0.0f;
+        return bw;
     }
 
     float Button::hintWidth() const {
