@@ -145,14 +145,18 @@ namespace Kit {
         return true;
     }
 
-    float Button::hintWidth() const {
-        if (prefWidth() > 0.0f) return prefWidth();
-
+    float Button::naturalHintWidth() const {
         float bw = 0.0f, bh = 0.0f;
-        if (!contentBlockSize(bw, bh)) return Widget::hintWidth();
+        if (!contentBlockSize(bw, bh)) return 0.0f;
 
         return bw + box_.padding.left + box_.padding.right
                   + box_.border.width[1] + box_.border.width[3];
+    }
+
+    float Button::hintWidth() const {
+        if (prefWidth() > 0.0f) return prefWidth();
+        const float natural = naturalHintWidth();
+        return (natural > 0.0f) ? natural : Widget::hintWidth();
     }
 
     float Button::hintHeight() const {

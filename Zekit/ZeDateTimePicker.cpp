@@ -871,6 +871,7 @@ namespace Kit {
     }
 
     void DateTimePicker::OnMouseLeave() {
+        TextWidget::OnMouseLeave();
         onPopupLeave();
     }
 

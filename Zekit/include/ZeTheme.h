@@ -4,6 +4,7 @@
 // Theme takes no part in rendering, layout, or events; it shares the Window's lifetime, not a global singleton.
 
 #pragma once
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -874,6 +875,15 @@ namespace Kit {
             return 0.299f * c.r + 0.587f * c.g + 0.114f * c.b;
         }
 
+        // Reduce saturation by blending toward its own luminance gray (amount 0..1).
+        inline Color4f Desaturate(const Color4f& c, float amount) {
+            const float k = std::clamp(amount, 0.0f, 1.0f);
+            const float l = 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
+            return Color4f(c.r + (l - c.r) * k,
+                           c.g + (l - c.g) * k,
+                           c.b + (l - c.b) * k, c.a);
+        }
+
         // Adjust `fg` until it reads clearly on `surface`, keeping its hue.
         // Pass if |luminance(fg) - luminance(surface)| >= minDelta;
         // otherwise blend toward white (dark bg) or black (light bg) in 1/16 steps.
@@ -1103,16 +1113,22 @@ namespace Kit {
 
             // ---- Input ----
             // Box: surface background + border;
-            // border turns primary on focus. Text: text token normally, grayed out when disabled.
+            // hover border blends 25% toward primary (content geometry unchanged);
+            // disabled background is desaturated and border recedes; text turns muted.
             // Alignment: always left + vertically centered.
+            const Color4f inputHoverBorder = t.border.mix(t.primary, 0.25f);
+            const Color4f inputDisabledBg =
+                Desaturate(t.bg, 0.60f).mix(t.border, 0.18f);
+            const Color4f inputDisabledBorder =
+                Desaturate(t.border, 0.55f).mix(inputDisabledBg, 0.25f);
             t.input.box.colors.get(WidgetState::Normal).background = t.surface;
             t.input.box.colors.get(WidgetState::Normal).border = t.border;
             t.input.box.colors.get(WidgetState::Hover).background = t.surface;
-            t.input.box.colors.get(WidgetState::Hover).border = t.border;
+            t.input.box.colors.get(WidgetState::Hover).border = inputHoverBorder;
             t.input.box.colors.get(WidgetState::Focused).background = t.surface;
             t.input.box.colors.get(WidgetState::Focused).border = t.primary;
-            t.input.box.colors.get(WidgetState::Disabled).background = t.bg;
-            t.input.box.colors.get(WidgetState::Disabled).border = t.border;
+            t.input.box.colors.get(WidgetState::Disabled).background = inputDisabledBg;
+            t.input.box.colors.get(WidgetState::Disabled).border = inputDisabledBorder;
             t.input.box.border.width[Border::Top] =
                 t.input.box.border.width[Border::Right] =
                 t.input.box.border.width[Border::Bottom] =
@@ -1248,11 +1264,11 @@ namespace Kit {
             t.combo.box.colors.get(WidgetState::Normal).background = t.surface;
             t.combo.box.colors.get(WidgetState::Normal).border = t.border;
             t.combo.box.colors.get(WidgetState::Hover).background = t.surface;
-            t.combo.box.colors.get(WidgetState::Hover).border = t.muted;
+            t.combo.box.colors.get(WidgetState::Hover).border = inputHoverBorder;
             t.combo.box.colors.get(WidgetState::Focused).background = t.surface;
             t.combo.box.colors.get(WidgetState::Focused).border = t.primary;
-            t.combo.box.colors.get(WidgetState::Disabled).background = t.bg;
-            t.combo.box.colors.get(WidgetState::Disabled).border = t.border;
+            t.combo.box.colors.get(WidgetState::Disabled).background = inputDisabledBg;
+            t.combo.box.colors.get(WidgetState::Disabled).border = inputDisabledBorder;
             t.combo.box.border.width[Border::Top] =
                 t.combo.box.border.width[Border::Right] =
                 t.combo.box.border.width[Border::Bottom] =

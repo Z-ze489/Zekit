@@ -659,7 +659,8 @@ namespace Kit {
         if (text_.empty() && !showingComposition) {
             if (placeholder_.empty()) return;
             ColorSet pcs = resolvedTextColors(currentState());
-            pcs.text = placeholderColorSet_ ? placeholderColor_ : theme.muted;
+            pcs.text = !isEnabled() ? theme.muted
+                : (placeholderColorSet_ ? placeholderColor_ : theme.muted);
             const TextMetrics tm = fc.MeasureText(placeholder_, font);
             const float px = layout_.areaX
                 + drawutil::LineAlignX(textStyle_.hAlign, layout_.areaW, tm.width) - scrollX_;
@@ -754,7 +755,7 @@ namespace Kit {
         paintLines(fc, offX, offY);
         paintComposition(fc, offX, offY);
 
-        if (hasFocus()) {
+        if (isEnabled() && hasFocus()) {
             updateImeCaretRect();
             if (!imeComposing_) paintCaret(fc, offX, offY);
         }
