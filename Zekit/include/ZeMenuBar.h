@@ -150,6 +150,7 @@ namespace Kit {
 
         /// @brief Paint: bar background + bottom divider line + each menu title (hover / open highlight)
         void Paint(FrameCollector& fc) const override;
+        bool fadesWhenDisabled() const override { return true; }
 
         // ---- Interaction ----
         bool OnMousePress(MouseEvent& e) override;

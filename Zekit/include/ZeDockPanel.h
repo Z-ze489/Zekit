@@ -250,6 +250,7 @@ namespace Kit {
 
         // Container skeleton + splitters + multi-pane tab strips (drop indicator is the overlay child)
         void Paint(FrameCollector& fc) const override;
+        bool fadesWhenDisabled() const override { return true; }
 
         // Injects from the theme's dockPanel section (forwarded to every pane)
         void ApplyTheme(const Theme& t) override;

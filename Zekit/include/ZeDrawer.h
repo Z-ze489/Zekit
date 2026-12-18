@@ -142,6 +142,7 @@ namespace Kit {
 
         /// @brief Scrim -> panel skeleton -> title bar + close button (content is painted recursively by the window)
         void Paint(FrameCollector& fc) const override;
+        bool fadesWhenDisabled() const override { return true; }
 
         /// @brief Records a press when on the close button; consumes when inside the panel (no pass-through)
         bool OnMousePress(MouseEvent& e) override;

@@ -366,6 +366,7 @@ namespace Kit {
         /// Closed: paints nothing, bypassing BoxWidget::Paint's geometry gate and shadow/border/background layers.
         /// Open: calls paintContent() directly; the panel paints its own shadow/border/background/rows on the overlay rect.
         void Paint(FrameCollector& fc) const override;
+        bool fadesWhenDisabled() const override { return true; }
 
         /// @brief Paints scrim + panel + rows; only called while open.
         /// Native carrier mode: only the scrim is painted here (panel painted by the proxy inside OverlayWindow);

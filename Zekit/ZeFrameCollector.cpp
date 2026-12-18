@@ -745,7 +745,7 @@ namespace Kit {
 
     void FrameCollector::Clear() {
         verts_.clear(); idx_.clear(); batches_.clear();
-        opacityStack_.clear();
+        opacityDepth_ = 0;
         clipStack_.clear();
         hasClip_ = false;
         currentClip_ = { 0, 0, 0, 0 };
@@ -775,7 +775,21 @@ namespace Kit {
         const uint32_t vbase = static_cast<uint32_t>(verts_.size());
         const uint32_t ibase = static_cast<uint32_t>(idx_.size());
 
-        verts_.insert(verts_.end(), f.verts.begin(), f.verts.end());
+        const float op = CurrentOpacity();
+        if (op >= 1.0f) {
+            verts_.insert(verts_.end(), f.verts.begin(), f.verts.end());
+        } else {
+            // Cached fragments store unscaled colors; apply the active whole-widget opacity on append
+            // so toggling a disabled ancestor never needs to re-record descendant fragments.
+            const std::size_t vn = f.verts.size();
+            verts_.resize(vbase + vn);
+            UIVertex* dst = verts_.data() + vbase;
+            for (std::size_t i = 0; i < vn; ++i) {
+                UIVertex v = f.verts[i];
+                v.a *= op;
+                dst[i] = v;
+            }
+        }
 
         const std::size_t n = f.idx.size();
         idx_.resize(ibase + n);

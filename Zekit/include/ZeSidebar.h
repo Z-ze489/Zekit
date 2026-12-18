@@ -120,6 +120,7 @@ namespace Kit {
         // -------------------------------------------------------------------
         // @brief Skeleton (background color + inner line) -> header -> items -> footer
         void Paint(FrameCollector& fc) const override;
+        bool fadesWhenDisabled() const override { return true; }
 
     protected:
         // Base class hooks

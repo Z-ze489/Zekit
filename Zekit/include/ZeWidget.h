@@ -516,6 +516,11 @@ namespace Kit {
         // Whether enabled
         bool isEnabled() const { return !disabled_; }
 
+        // Whether disabling this widget fades its painted content (and descendants) uniformly.
+        // Opt-in so widgets that already carry their own disabled palette opt out (no double fade).
+        // Containers that opt in propagate the fade to children without changing their enabled state.
+        virtual bool fadesWhenDisabled() const { return false; }
+
         // Keyboard focus (desktop only): this side only declares eligibility and state; Window arbitrates focus.
         // SetFocusable(true) makes the widget a Tab-chain candidate; Window calls setFocused() and OnFocusIn/OnFocusOut.
         // Use WidgetState::Focused for focused colors and BoxStyle::Outline for the focus ring.

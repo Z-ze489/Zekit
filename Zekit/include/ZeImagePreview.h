@@ -253,6 +253,7 @@ namespace Kit {
 
         /// @brief Fully takes over the base class paint template: paints nothing when closed (same as MenuModal)
         void Paint(FrameCollector& fc) const override;
+        bool fadesWhenDisabled() const override { return true; }
         /// @brief Paints mask + image + top/bottom info bars + close button + paging arrows
         void paintContent(FrameCollector& fc) const override;
 

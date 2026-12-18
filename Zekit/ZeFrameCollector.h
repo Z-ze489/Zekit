@@ -203,14 +203,22 @@ namespace Kit {
         // 契约：作用域内所有颜色发射入口（AddRect/AddDashedRect/AddGeometry/AddShape/
         // AddTriangles/AddText/AddImage*）都会把颜色 alpha 乘以当前倍率，保证背景、描边、
         // 文字、图片在同一 disabled 表达下一致变淡；不影响几何位置与布局。Push/Pop 必须成对。
+        static constexpr int kMaxOpacityDepth = 32;
+
         void PushOpacity(float mul) {
-            const float cur = opacityStack_.empty() ? 1.0f : opacityStack_.back();
+            const float cur = opacityDepth_ > 0 ? opacityStack_[opacityDepth_ - 1] : 1.0f;
             if (mul < 0.0f) mul = 0.0f;
             if (mul > 1.0f) mul = 1.0f;
-            opacityStack_.push_back(cur * mul);
+            if (opacityDepth_ < kMaxOpacityDepth)
+                opacityStack_[opacityDepth_++] = cur * mul;
         }
-        void PopOpacity() { if (!opacityStack_.empty()) opacityStack_.pop_back(); }
-        float CurrentOpacity() const { return opacityStack_.empty() ? 1.0f : opacityStack_.back(); }
+        void PopOpacity() { if (opacityDepth_ > 0) --opacityDepth_; }
+        float CurrentOpacity() const {
+            return opacityDepth_ > 0 ? opacityStack_[opacityDepth_ - 1] : 1.0f;
+        }
+        // Task-facing aliases: same multiplication contract, fixed-capacity (no per-frame heap allocation).
+        void PushAlpha(float mul) { PushOpacity(mul); }
+        void PopAlpha() { PopOpacity(); }
 
         // RAII 守卫：mul >= 1 时不入栈（normal 状态零开销、像素零变化）；析构自动出栈。
         class OpacityGuard {
@@ -256,8 +264,9 @@ namespace Kit {
             return out;
         }
 
-        // ---- 整体透明度栈 ----
-        std::vector<float> opacityStack_;
+        // ---- 整体透明度栈（固定容量，绘制期零堆分配） ----
+        float opacityStack_[kMaxOpacityDepth] = {};
+        int   opacityDepth_ = 0;
 
         // ---- Clip stack ----
         // 每层存储“压栈后的生效矩形”（已与下层求交），PopClip 直接取新栈顶，O(1)。
