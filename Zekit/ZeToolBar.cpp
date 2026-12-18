@@ -20,6 +20,69 @@ namespace Kit {
         constexpr float kFallbackPadding = 6.0f;
         constexpr float kSeparatorMargin = 4.0f;
         constexpr float kSpacerBase = 8.0f;
+        constexpr float kWrapRowGap = 8.0f;
+
+        // Overflow trigger: secondary (ghost) button with a self-drawn 3-dot ellipsis icon.
+        // The text stays "»" for identity in existing probes/finders; paintContent draws the dots
+        // directly (the default glyph did not render visibly in the bundled font).
+        class ToolBarMoreButton : public Button {
+        public:
+            ToolBarMoreButton() : Button("\xC2\xBB") {
+                ApplyTheme(Themes::Light());
+            }
+
+            void ApplyTheme(const Theme& t) override {
+                TextWidget::ApplyTheme(t);
+                glyph_ = t.text;
+
+                BoxStyle& b = box();
+                b.shadow.enabled = false;
+                b.outline.enabled = false;
+                b.border.width[Border::Top] =
+                    b.border.width[Border::Right] =
+                    b.border.width[Border::Bottom] =
+                    b.border.width[Border::Left] = 1.0f;
+
+                const Color4f transparent{ 0.0f, 0.0f, 0.0f, 0.0f };
+                const Color4f hoverBg = t.text.withAlpha(0.08f);
+                const Color4f pressedBg = t.text.withAlpha(0.16f);
+                const Color4f border = t.border;
+                const Color4f fg = t.text;
+
+                auto set = [&](WidgetState st, const Color4f& bg, const Color4f& bd,
+                               const Color4f& text) {
+                    ColorSet& c = b.colors.get(st);
+                    c.background = bg;
+                    c.border = bd;
+                    c.text = text;
+                    c.decoration = text;
+                    ColorSet& tc = textStyle().colors.get(st);
+                    tc.text = text;
+                    tc.decoration = text;
+                };
+                set(WidgetState::Normal, transparent, border, fg);
+                set(WidgetState::Hover, hoverBg, border, fg);
+                set(WidgetState::Pressed, pressedBg, border, fg);
+                set(WidgetState::Focused, transparent, border, fg);
+                set(WidgetState::Disabled, transparent, border, t.muted);
+                set(WidgetState::Loading, transparent, border, t.muted);
+            }
+
+        protected:
+            void paintContent(FrameCollector& fc) const override {
+                const float cx = x() + width() * 0.5f;
+                const float cy = y() + height() * 0.5f;
+                const float r = 1.6f;
+                const float step = 5.0f;
+                const Color4f c = isEnabled() ? glyph_ : glyph_.withAlpha(0.45f);
+                drawutil::PaintCircle(fc, cx - step, cy, r, c);
+                drawutil::PaintCircle(fc, cx,        cy, r, c);
+                drawutil::PaintCircle(fc, cx + step, cy, r, c);
+            }
+
+        private:
+            Color4f glyph_{ 0.1f, 0.1f, 0.1f, 1.0f };
+        };
     }
 
     void ToolBar::Strip::SetThickness(float thickness) {
@@ -68,8 +131,9 @@ namespace Kit {
         ApplyTheme(Themes::Light());
 
         SetDefaultSize(0.0f, kFallbackHeight);
+        SetGap(kWrapRowGap, 0.0f);   // Wrap rows keep an 8px vertical gap
 
-        Button more("\xC2\xBB");   // UTF-8 "»"
+        ToolBarMoreButton more;   // UTF-8 "»" text for identity, 3-dot glyph drawn in paintContent
         more.SetObjectName("__zekit_toolbar_more");
         more.SetDefaultSize(30.0f, 32.0f);
         more.SetSize(30.0f, 32.0f);
@@ -123,6 +187,7 @@ namespace Kit {
         for (Strip* s : separators_) {
             if (s) s->ApplyTheme(t);
         }
+        if (moreButton_) moreButton_->ApplyTheme(t);
 
         Invalidate();
     }

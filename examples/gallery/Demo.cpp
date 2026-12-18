@@ -80,6 +80,7 @@
 #include <ZeToast.h>
 #include <ZeToastNotifier.h>
 #include <ZeModalDialog.h>
+#include <ZeFileDialog.h>
 #include <ZeDrawer.h>
 #include <ZePlotView.h>
 #include <ZeRenderBackend.h>   // Rhi::Api / ApiName / DeviceInfo
@@ -1103,6 +1104,11 @@ void Demo::BuildMenuBar() {
     bar.SetMenuItems(bar.AddMenu(Tr("Help", "帮助")), HelpMenuItems());
 
     // ---- Right zone ----
+    // Keyboard menus: F10 or Alt focuses the bar, Left/Right switch titles,
+    // Down/Enter opens, Esc backs out.
+    Kit::Label& keyHint = bar.AddRight(RoleLabel(Tr("F10 \u00B7 menu", "F10 \u00B7 菜单"), Ink::Muted, 11));
+    Loc(keyHint, "F10 \u00B7 menu", "F10 \u00B7 菜单");
+
     Kit::Icon& gear = bar.AddRight(ToneIcon(Kit::IconGlyph::Info, 26.0f, 14.0f,
         IconTone::Muted, [](Kit::Widget& self) {
             PopToast(self, Tr("Zekit 1.0.0 \u00B7 every widget here is display-only",
@@ -1116,6 +1122,9 @@ void Demo::BuildToolBar() {
     Kit::ToolBar& tb = AddChild(Kit::ToolBar());
     tb.SetPadding(12.0f, 8.0f);
     tb.SetGap(0.0f, 6.0f);
+    // Overflow policy: when the window gets too narrow for every child,
+    // the extra items fold into the ellipsis menu at the right edge.
+    tb.SetOverflow(Kit::ToolBar::Overflow::More);
 
     // Toolbar icons are decorative: clicking says so instead of doing nothing.
     const auto icon = [&tb](Kit::IconGlyph g, const char* tipEn, const char* tipZh) -> Kit::Icon& {
@@ -2199,6 +2208,28 @@ void Demo::BuildContainerPage(Kit::Panel& page) {
             });
         Cap(c, "Pages, arrows and ellipsis collapse", "页码 + 箭头 + 超长折叠");
     }
+
+    // ---- TabView closable tabs (minimal example) ----
+    Kit::HBoxLayout& r4 = Row(content, 14.0f);
+    {
+        Kit::Card& c = NewCard(r4, "Tab View \u00B7 Closable", "标签页 · 可关闭",
+            "ZeTabView.h \u00B7 SetClosable / RemoveTab");
+        Kit::Label& out = Readout(c);
+        Kit::Label* op = &out;
+
+        Kit::TabView& tabs = c.AddChild(Kit::TabView());
+        tabs.SetMinHeight(110.0f);
+        tabs.SetClosable(true);       // show the per-tab close button
+        tabs.SetAllowEmpty(true);     // allow closing the last tab too
+        tabs.AddTab(Tr("One", "一"));
+        tabs.AddTab(Tr("Two", "二"));
+        tabs.AddTab(Tr("Three", "三"));
+        tabs.SetOnTabClose([op](Kit::Widget& self, int index) {
+            Report(self, *op, std::string(Tr("closed tab ", "关闭页签 ")) + std::to_string(index + 1));
+            });
+        Cap(c, "Close buttons on tabs; RemoveTab(index) removes in code",
+            "页签带关闭按钮 · 也可用 RemoveTab(index) 代码移除");
+    }
 }
 
 // ===========================================================================
@@ -2264,6 +2295,21 @@ void Demo::BuildOverlayPage(Kit::Panel& page) {
                 foot.SetMinHeight(34.0f);
                 Btn(foot, "Cancel", "取消", BtnTone::Normal, 80.0f);
                 Btn(foot, "OK", "确定", BtnTone::Primary, 80.0f);
+            });
+        Kit::Button& fileBtn = Btn(a, "File…", "文件…", BtnTone::Normal, 68.0f);
+        fileBtn.SetTooltip(Tr(
+            "Falls back to the built-in dialog when zenity/kdialog is missing (ZEKIT_FILE_DIALOG)",
+            "无 zenity/kdialog 时自动回退到内建对话框（ZEKIT_FILE_DIALOG）"));
+        fileBtn.SetOnClick([](Kit::Widget& self) {
+            Kit::Window* w = self.window();
+            if (!w) return;
+            Kit::FileDialog dlg;
+            dlg.SetTitle(Tr("Open file", "打开文件"))
+               .AddFilter(Tr("Text", "文本"), "*.txt;*.md")
+               .AddFilter(Tr("Images", "图片"), "*.png;*.jpg");
+            if (dlg.ShowOpen(*w))
+                PopToast(self, std::string(Tr("Picked: ", "已选择：")) + dlg.file(),
+                    Kit::ToastLevel::Success);
             });
         Cap(c, "A real Win32 window, used like any other widget",
             "真的是一扇 Win32 窗口，像控件一样调用");

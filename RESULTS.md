@@ -4,6 +4,52 @@
 环境：Linux x64 / Ubuntu 22.04 / GCC 11 / Xvfb 1600x1200 + Mesa 软件渲染（Vulkan 无驱动，自动回落 OpenGL）
 构建：`cmake --preset linux-release` → `libZekit.a`，探针 Release；另有一份 `-fsanitize=address` 构建用于抓静默越界。
 
+## 后续优化进展（2026-12-18）
+
+> 环境同下（Linux x64 / Xvfb `:99` / Mesa 软件 GL；`DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1`）。
+> 探针与回归脚本在仓库外 `../_verify/widgets/` 与 `../_verify/probe/`（`frame_probe`、`size_probe`、`modal_probe3`、`popup_probe`、`textclip_probe4`、`toast_probe2`、`timer_probe2`、`icon_probe` 在 `../_verify/probe/`）；下表每行都可按"复验"列复跑核对。
+
+### 已修复
+
+| 项 | 实测结果 / 依据 | 复验 |
+|---|---|---|
+| 静止帧 | 300 Label 全量重绘路径 9.2 ms/帧 → **0.003 ms/帧**（早退：不遍历树、不上传、不交换缓冲） | `./frame_probe flat 20 -` |
+| 4096 层 O(1) 失效 | `PopClip` O(深度)→O(1)；`RequestRedraw()` 整树标脏 O(n)→O(1)（2 万控件 0.23 ms/次 → 2000 次共 0.039 ms）；4096 层静止帧 0.005 ms | `ZEKIT_DEPTH=4096 ./frame_probe deep 4 -` |
+| 2 万 Label 静止帧 | 首次构建 122.7 ms → **55.7 ms**（`EnsureContrast` 按颜色位模式缓存）；静止帧 **0.004 ms/帧** | `./frame_probe build 2 -` |
+| 模态尺寸校验 | 延迟 5 帧且 ≥100 ms 后读回客户区：`size_probe 1024 768` 10/10 无误报；`SetSize(200000,120000)` 仅告警一次并报实际 `3392x54464` | `./size_probe 1024 768`；`./modal_probe3 clamp` |
+| Button disabled 对比度 | light disabled 文字对比度 1.86 → **2.608**（≥2.5；前景 `#505D70`），dark 2.955 不变；normal 逐像素 diff=0 | `python3 disabled_check.py shots/disabled_final` |
+| Sparkles 图标 | 40px 墨迹 bbox 20×25/89px → **23×27/221px**（高 ≥26px）；其余 25 个 glyph bbox 变化 0.0px | `python3 icon_accept.py --probe <build icon_accept_probe>` |
+| 通知文字缺失与定时器饥饿 | 通知文字完整（单条 300x46、三条 300x154、长文本 340x134 折 5 行）；定时器残差 0 ms（原全拖到 6363 ms）；CPU 142–152% → 6.3%；NotifierToast 重绘 8767 → 23 次 | `./toast_probe2 TopRight 1 normal 800 8000`；`./timer_probe2` |
+| 文本溢出统一省略 | Button/Checkbox/RadioButton/Breadcrumb/Switch/Label 统一"保留头部 + `…`"；w=90 无半字/无越界，w=260 全图 diff=0 | `./textclip_probe4 all 260` |
+| 下拉翻转 | 下方空间不足时向上翻转、不压字段不越界（`combo-bottom 300 100` 卡片 bottom=field.top，显示 5 行）；滚轮/键盘高亮保持可见 | `./popup_probe combo-bottom 300 100` |
+| 日历弹层缺字 | 异步字形上传后 `PostWake()` 唤醒 X11 事件循环；日期/按钮/时间文字完整，跟随 locale（`en_US` / `zh_CN`） | `./popup_probe date` |
+| 标题居中/双击最大化/工作区对齐 | 居中标题中心误差 0 px；双击标题空白区最大化（520x340→1920x1080）并可还原；有 20px 任务栏时最大化对齐 `_NET_WORKAREA` 为 1920x1060 | `./window_probe2 1 0`；`./window_probe3` |
+| TableView 暗色/列宽拖拽 | dark 内部纯白 76172 px → 0（bg `#151E2E`）；表头对比 3.40/17.06；表头列宽拖拽 100→140、180→140 | `./interact_probe table dark`；`python3 datafix_metrics.py` |
+| 编辑区内边距/行号列 | InputBox/TextArea 文字左距 2→8 px；CodeEditor 2→40 px；行号列 dark 对比 3.07/7.30；默认 padding `L8 T6 R8 B6` | `./edit_probe config` |
+| 焦点链与焦点环 | 17 个混合表单控件 Tab 可达、顺序/Shift+Tab/循环一致；焦点环 **34/34** `visible=1`；弹层 Esc/Tab 关闭并归还焦点 | `./focus_probe light --no-shots` |
+| ModalDialog 自绘卡片与按钮折行 | 无边框自绘卡片/标题/关闭；12 场景 `overflow=0 titleOverlap=0`；4 长按钮折两行（180×32，间距 10/8，右对齐）；short 高度 220→132、fourButtons 220→172；dark 遮罩/卡片对比 1.05→1.39 | `./modal_probe <scene> <theme> <shots>` |
+| 菜单键盘与子菜单 | F10/Alt 进入键盘模式；←/→/↑/↓/Esc/Enter 全通；多级子菜单右开/越界左翻/离开延迟 180 ms；20 项溢出可滚 `clipped=0`；30 项滚到 298.0 末项可见 | `./menu_probe bar light <shots>`；`./menu_probe modal light <shots>` |
+| ImagePreview 空白关闭 | 点图片外/顶栏关闭，点图片本身不关闭；Esc 关闭；索引位置长/短文件名一致 | `./image_probe <shots>` |
+| Toast 间距 | 关闭按钮与文字净距 short 162 / medium 12→**26** / long 20 px，均 ≥12 px | `./toast_gap_probe <shots>` |
+| 控件 detach 后布局回调 UAF | `RemoveWidget/ClearChildren/releaseChild/Window::RemoveWidget` 同步摘除子树布局回调；ASan `chaos` 及 seed 2/3/7 各 1500 轮 **0 报告** | ASan `./chaos` |
+| 内建文件对话框 | 无 zenity/kdialog 自动回退内建（`ZEKIT_FILE_DIALOG=auto|builtin|native`）；Open/Save/多选/文件夹/隐藏文件/覆盖确认/长名省略全过；模态期间宿主定时器照常；760x520 可 resize | `./fd_probe shots/fd` |
+| TabView 溢出滚动与关闭 | 溢出时两侧 24px 滚动按钮 + 滚轮/Shift 滚轮/键盘保可见（offset 0→428，末项可见 64px）；长标题省略+tooltip；关闭按钮 16×16、删除后右邻/左邻激活、可空态、末页策略 keep；正常态 diff=0 | `./tab_probe shots/container` |
+| ToolBar 溢出策略 | `Clip/Wrap/More`；Wrap 10/10 可达、行间距 8 px、barH 76→84、行高 32 不变；More 4 可见 + 6 菜单项，菜单点击等同原按钮、够宽自动隐藏；More 按钮次级样式 + 3 点图标（≈13 px，`glyphInk=36`） | `./toolbar_probe shots/nav2` |
+| Splitter 双击/键盘 | 双击恢复初始比例（0.3333 / 自定义 0.3000）；方向键 8 px、Shift 32 px、Home/End 到边界，最小 32 px 钳制；焦点高亮 diff 1250 | `./splitter_probe shots/container` |
+| Sidebar 动画 | 折叠 160 ms ease-out（宽度序列 166,135,111,91,48,48），动画中不绘内容；内容区回收 +152 px；`SetAnimation(false)` 1 帧到位；展开精确恢复 | `./sidebar_probe shots/container` |
+
+### 仍是已知限制
+
+| 项 | 现状 / 说明 | 核对 |
+|---|---|---|
+| Divider disabled 变淡 | 属设计（1px 低对比装饰线；`disabledOpacity=0.45` 只让 disabled 变淡，normal 不受影响） | `report_batch1.md`；`disabled_check.py` |
+| Markdown 无独立控件 | 仅提供 `Kit::Markdown` 渲染器（输出 HTML 片段，`ZeMarkdown.h`），没有 Markdown 显示控件 | `grep -n "class Markdown" Zekit/include/ZeMarkdown.h` |
+| CanvasView 需自定义 renderer | 通过 `CanvasView::SetRenderer(std::shared_ptr<ICanvasRenderer>)` 接入；未安装 renderer 时默认不绘制 | `grep -n "SetRenderer" Zekit/include/ZeCanvasView.h` |
+| TreeView 无复选框/内联编辑接口 | 探针 `TREE_CHECKBOX api=0`、`TREE_EDIT api=0`；现有能力为展开/折叠/选择/键盘 | `./tree_probe shots/container` |
+| X11 HiDPI 只提供 `GetScaleFactor()` | 库只返回缩放系数；字体与尺寸的跨 DPI 换算仍需应用自行处理 | `grep -n "GetScaleFactor" Zekit/include/Zekit.h` |
+| 无窗口截图 API | 库不提供截图接口；测试/探测统一用外部 `import -window`（ImageMagick） | `grep -Rn "Screenshot" Zekit/include` |
+| Wayland 下文件对话框 | 无原生文件对话框能力且 `ZEKIT_FILE_DIALOG != native` 时走 `BuiltinFileDialog::Show` 内建回退；显式 `native` 保留平台诊断 | `Zekit/Zekit.cpp` `Window::ShowFileDialog` |
+
 ## 结论
 
 **24 条边界用例，只有 1 条把它干崩：多线程改控件树，5/5 段错误。**
