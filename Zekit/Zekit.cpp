@@ -2913,6 +2913,23 @@ namespace Kit {
                 if (w == &widget) { setFocusedWidget(nullptr); break; }
             }
         }
+        // 顶层控件脱离窗口时，把整棵子树的待触发布局回调从本窗口队列摘除，
+        // 避免控件随后被销毁后队列留下悬垂指针（A 从父容器 detach 的路径由
+        // Widget::RemoveWidget/ClearChildren/releaseChild 同步处理）。
+        {
+            std::vector<Widget*> stack;
+            stack.push_back(&widget);
+            while (!stack.empty()) {
+                Widget* w = stack.back();
+                stack.pop_back();
+                if (!w) continue;
+                if (auto* lb = dynamic_cast<LayoutBase*>(w))
+                    removeLayoutChanged(*lb);
+                for (Widget* c : w->children()) {
+                    if (c) stack.push_back(c);
+                }
+            }
+        }
         auto& v = m_impl->m_widgets;
         v.erase(std::remove(v.begin(), v.end(), &widget), v.end());
         if (widget.owner_ == this) widget.setOwner(nullptr);
