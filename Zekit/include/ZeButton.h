@@ -130,6 +130,9 @@ namespace Kit {
         // icon size comes from ImageStore or SetIconSize, 0 if unavailable.
         float hintWidth() const override;
 
+        /// @brief Pure content-based width ignoring any explicit SetSize width (used by wrapping button rows)
+        float naturalHintWidth() const;
+
         /// @brief Natural height = content block height + padding + border
         float hintHeight() const override;
 

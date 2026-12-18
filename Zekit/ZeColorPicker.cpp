@@ -463,7 +463,9 @@ namespace Kit {
         if (cw <= 0.0f || ch <= 0.0f) return;
 
         const Theme& theme = fc.GetTheme();
-        const Color4f edge = (styleTheme_.borderColor.a > 0.0f) ? styleTheme_.borderColor : theme.border;
+        const Color4f stateBorder = styleTheme_.box.colors.get(currentState()).border;
+        const Color4f edge = (stateBorder.a > 0.0f) ? stateBorder
+            : ((styleTheme_.borderColor.a > 0.0f) ? styleTheme_.borderColor : theme.border);
 
         const float swatchW = std::min(ch, cw * 0.5f);
         if (swatchW > 2.0f) {
@@ -802,6 +804,7 @@ namespace Kit {
     }
 
     void ColorPicker::OnMouseLeave() {
+        TextWidget::OnMouseLeave();
         onPopupLeave();
     }
 

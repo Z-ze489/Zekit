@@ -407,7 +407,7 @@ namespace Kit {
             const std::string_view seg = body.substr(tk.begin, len);
 
             ColorSet tcs = cs;
-            tcs.text = tokenColor_[static_cast<int>(tk.kind)];
+            tcs.text = isEnabled() ? tokenColor_[static_cast<int>(tk.kind)] : cs.text;
 
             const TextMetrics segTm = fc.MeasureText(seg, textStyle_.font);
             paintTextAt(fc, seg, x, ly, segTm, tcs);
@@ -441,7 +441,8 @@ namespace Kit {
         const EditLayout& L = layout();
         if (!L.valid || L.lines.empty()) return;
 
-        const Color4f numColor = th.code.lineNumber;
+        const Color4f numColor = isEnabled()
+            ? th.code.lineNumber : resolvedTextColors(WidgetState::Disabled).text;
         const FontDesc& font = textStyle_.font;
         const float numRight = gutterRight - 6.0f;
         const float baseY = L.areaY - scrollY();

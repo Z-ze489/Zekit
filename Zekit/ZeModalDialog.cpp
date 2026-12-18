@@ -7,6 +7,7 @@
 
 #include "include/ZeModalDialog.h"
 #include "include/ZeButton.h"
+#include "include/ZeHBoxLayout.h"
 #include "include/Zekit.h"
 
 #include "ZeFrameCollector.h"
@@ -47,6 +48,56 @@ namespace Kit {
             s->forceClose = true;
             dialog.Close();
             return true;
+        }
+
+        // 按内容自然高度自适应模态窗：3+ 按钮行启用自然宽度/折行；高度增高或收缩，最小 120px。
+        void FitModalContent(detail::ModalState& st) {
+            if (!st.win || !st.content) return;
+            Window& win = *st.win;
+            if (win.IsClosed()) return;
+            Panel& content = *st.content;
+
+            content.Invalidate();
+
+            // 3 个及以上按钮的模态按钮行：优先按钮自然宽度（上限 180px），
+            // 总宽超出内容区时折成两行（右对齐、行内 10px、行间 8px）。
+            for (Widget* child : content.children()) {
+                auto* row = dynamic_cast<HBoxLayout*>(child);
+                if (!row || !row->isVisible()) continue;
+                int buttons = 0;
+                bool onlyButtons = true;
+                for (Widget* c : row->children()) {
+                    if (!c || !c->isVisible()) continue;
+                    if (dynamic_cast<Button*>(c)) ++buttons;
+                    else { onlyButtons = false; break; }
+                }
+                if (onlyButtons && buttons >= 3) {
+                    row->SetButtonRowWrap(180.0f, 8.0f);
+                    row->SetJustify(JustifyContent::End);
+                    row->Invalidate();
+                }
+            }
+
+            int cw = 0, ch = 0;
+            win.GetClientSize(cw, ch);
+            if (cw <= 0) cw = static_cast<int>(win.width());
+            if (ch <= 0) ch = static_cast<int>(win.height());
+
+            if (cw > 0) {
+                const float needH = content.hintHeightFor(static_cast<float>(cw));
+                int targetH = std::max(120, static_cast<int>(std::ceil(needH)));
+                if (st.host && !st.host->IsClosed()) {
+                    int hw = 0, hh = 0;
+                    st.host->GetClientSize(hw, hh);
+                    if (hh > 80) targetH = std::min(targetH, hh - 20);
+                }
+                if (targetH != ch && targetH != st.fittedHeight) {
+                    st.fittedHeight = targetH;
+                    win.SetSize(cw, targetH);
+                } else if (targetH == ch) {
+                    st.fittedHeight = targetH;
+                }
+            }
         }
     }
 
@@ -482,6 +533,16 @@ namespace Kit {
         Panel& c = win.AddWidget(std::move(content));
         st.content = &c;
 
+        // 内容子控件尺寸/布局变化后重新按自然高度适配（例如 AddWidget 后再 SetSize）。
+        std::weak_ptr<detail::ModalState> wfit = dlg.m_state;
+        c.SetOnLayoutChanged([wfit]() {
+            std::shared_ptr<detail::ModalState> s = wfit.lock();
+            if (!s || s->fitting || !s->win || s->win->IsClosed()) return;
+            s->fitting = true;
+            FitModalContent(*s);
+            s->fitting = false;
+        });
+
         win.CenterInHost();
 
         ModalSessionWidget* sess = ensureSession(host);
@@ -670,23 +731,7 @@ namespace Kit {
         if (win.IsClosed()) return;
         Panel& content = *m_state->content;
 
-        content.Invalidate();
-        int cw = 0, ch = 0;
-        win.GetClientSize(cw, ch);
-        if (cw <= 0) cw = static_cast<int>(win.width());
-        if (ch <= 0) ch = static_cast<int>(win.height());
-
-        // 内容自然高度（含标题栏与内边距）超出当前窗口时自动增高，避免长正文把按钮挤出窗口。
-        if (cw > 0) {
-            const float needH = content.hintHeightFor(static_cast<float>(cw));
-            int targetH = std::max(ch, static_cast<int>(std::ceil(needH)));
-            if (m_state->host && !m_state->host->IsClosed()) {
-                int hw = 0, hh = 0;
-                m_state->host->GetClientSize(hw, hh);
-                if (hh > 80) targetH = std::min(targetH, hh - 20);
-            }
-            if (targetH > ch) win.SetSize(cw, targetH);
-        }
+        FitModalContent(*m_state);
 
         // 初始焦点：已设置默认按钮则落到默认按钮；否则在没有焦点时落到第一个可聚焦控件（如自定义内容里的 InputBox）。
         Widget* current = win.focusedWidget();

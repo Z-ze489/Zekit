@@ -52,6 +52,22 @@ namespace Kit {
                     ecb->Close();
             }
 
+            // 指针移到内嵌编辑框时，外层面框的 hover 边框也需要重绘（父子是独立绘制缓存）。
+            void OnMouseEnter() override {
+                InputBox::OnMouseEnter();
+                if (Widget* p = parent()) {
+                    p->InvalidatePaint();
+                    p->RequestWindowRedraw();
+                }
+            }
+            void OnMouseLeave() override {
+                InputBox::OnMouseLeave();
+                if (Widget* p = parent()) {
+                    p->InvalidatePaint();
+                    p->RequestWindowRedraw();
+                }
+            }
+
             void ApplyTheme(const Theme& t) override {
                 InputBox::ApplyTheme(t);
                 MakeTransparent();
@@ -76,15 +92,6 @@ namespace Kit {
 
     namespace {
         constexpr float kMinArrowStrip = 14.0f;
-
-        void ForceAllTextColors(MultiStateColors& c, const Color4f& col) {
-            const int n = static_cast<int>(WidgetState::Count);
-            for (int i = 0; i < n; ++i) {
-                ColorSet& cs = c.get(static_cast<WidgetState>(i));
-                cs.text = col;
-                cs.decoration = col;
-            }
-        }
     }
 
     EditableComboBox::EditableComboBox(std::string placeholder)
@@ -150,9 +157,15 @@ namespace Kit {
         }
     }
 
+    void EditableComboBox::SetEnabled(bool enabled) {
+        ComboBox::SetEnabled(enabled);
+        if (editor_) editor_->SetEnabled(enabled);
+    }
+
     WidgetState EditableComboBox::currentState() const {
         if (!isEnabled()) return WidgetState::Disabled;
         if (hasFocus() || (editor_ && editor_->hasFocus())) return WidgetState::Focused;
+        if (editor_ && editor_->isHovered()) return WidgetState::Hover;
         return ComboBox::currentState();
     }
 
@@ -200,7 +213,6 @@ namespace Kit {
         }
 
         es.colors = textStyle_.colors;
-        ForceAllTextColors(es.colors, textStyle_.colors.get(WidgetState::Normal).text);
 
         es.hAlign = TextHAlign::Left;
         es.vAlign = TextVAlign::Middle;

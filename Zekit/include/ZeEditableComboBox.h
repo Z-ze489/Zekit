@@ -20,6 +20,9 @@ namespace Kit {
         /// @param placeholder placeholder hint when empty (fed to both the face and the edit box)
         explicit EditableComboBox(std::string placeholder = std::string());
 
+        /// @brief Enable/disable together with the embedded face editor (keeps text/caret muted when disabled)
+        void SetEnabled(bool enabled) override;
+
         // Value (free text)
 
         /// @brief Sets the text on the face (programmatic path: does not fire callbacks)

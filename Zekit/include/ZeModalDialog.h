@@ -57,6 +57,10 @@ namespace Kit {
             // Set by Accept() so the close-request hook lets the programmatic path through
             bool forceClose = false;
 
+            // Content-fit height state (internal): last applied content-fit height + reentrancy guard
+            int  fittedHeight = 0;
+            bool fitting = false;
+
             // ---- 会话生命周期（内部状态）----
             bool active = false;   // 是否仍在模态会话栈中（KeyFilter 门禁；dismiss 后置 false）
             bool closed = false;   // onClosed 是否已派发（保证派生清理与回调幂等）
