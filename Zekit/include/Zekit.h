@@ -1209,3 +1209,7 @@ namespace Kit {
 
 	} // namespace Screen
 }
+
+// Application entry helpers (ZEKIT_GUI_APP / ZEKIT_CONSOLE_APP / Kit::RunApp).
+// Included last: ZeApp.h includes this header when used standalone.
+#include "ZeApp.h"

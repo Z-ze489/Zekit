@@ -38,30 +38,50 @@ if(MSVC AND ZEKIT_STATIC_CRT)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
+# Optional companion console-subsystem build (default OFF). Windows GUI builds
+# have no stdout; the console target is there for debugging logs in a terminal.
+option(ZEKIT_CONSOLE "Also build ZekitGalleryConsole (console subsystem) for debugging" OFF)
+
+function(zekit_gallery_output_dir target)
+    # Always land in <build>/bin/<target>[.exe], never in a per-config
+    # subdirectory and never inside the source tree. Multi-config generators
+    # (Visual Studio) otherwise append Release/ or Debug/, and the "where is my
+    # exe" question gets a different answer depending on which generator you used.
+    set_target_properties(${target} PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    foreach(_cfg DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
+        set_target_properties(${target} PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY_${_cfg} "${CMAKE_BINARY_DIR}/bin")
+    endforeach()
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /utf-8)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wno-unused-parameter)
+    endif()
+endfunction()
+
 add_executable(ZekitGallery
     main.cpp
     Demo.cpp)
 
 target_link_libraries(ZekitGallery PRIVATE zekit)
-
-# Always land in <build>/bin/ZekitGallery[.exe], never in a per-config
-# subdirectory and never inside the source tree. Multi-config generators
-# (Visual Studio) otherwise append Release/ or Debug/, and the "where is my
-# exe" question gets a different answer depending on which generator you used.
-set_target_properties(ZekitGallery PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
-foreach(_cfg DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
-    set_target_properties(ZekitGallery PROPERTIES
-        RUNTIME_OUTPUT_DIRECTORY_${_cfg} "${CMAKE_BINARY_DIR}/bin")
-endforeach()
-
-if(MSVC)
-    target_compile_options(ZekitGallery PRIVATE /utf-8)
-else()
-    target_compile_options(ZekitGallery PRIVATE -Wall -Wextra -Wno-unused-parameter)
+if(WIN32)
+    # GUI subsystem: wWinMain from ZEKIT_GUI_APP, no console window at startup.
+    set_target_properties(ZekitGallery PROPERTIES WIN32_EXECUTABLE TRUE)
 endif()
+zekit_gallery_output_dir(ZekitGallery)
 
 message(STATUS "ZekitGallery -> ${CMAKE_BINARY_DIR}/bin/ZekitGallery${CMAKE_EXECUTABLE_SUFFIX}")
+
+if(ZEKIT_CONSOLE)
+    add_executable(ZekitGalleryConsole
+        main.cpp
+        Demo.cpp)
+    target_link_libraries(ZekitGalleryConsole PRIVATE zekit)
+    target_compile_definitions(ZekitGalleryConsole PRIVATE ZEKIT_GALLERY_CONSOLE=1)
+    zekit_gallery_output_dir(ZekitGalleryConsole)
+    message(STATUS "ZekitGalleryConsole -> ${CMAKE_BINARY_DIR}/bin/ZekitGalleryConsole${CMAKE_EXECUTABLE_SUFFIX}")
+endif()
 
 # For a single-file exe that starts on a machine without the VC++ runtime, build
 # the library and this program with the static CRT:
