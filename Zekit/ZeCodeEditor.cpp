@@ -2,9 +2,12 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <map>
 #include <vector>
 
 #include "include/ZeCodeEditor.h"
+#include "include/ZeIcon.h"
 #include "include/Zekit.h"
 #include "ZeFrameCollector.h"
 #include "ZeDrawUtil.h"
@@ -86,6 +89,152 @@ namespace Kit {
         Color4f findErrorColor(const Theme& th) {
             if (Themes::Luminance(th.bg) < 0.5f) return th.danger;
             return Color4f::FromHex(0xEF4444);
+        }
+
+        // ---- Code folding detection helpers ----
+
+        struct FoldLineSpan {
+            std::size_t begin = 0;
+            std::size_t end = 0;
+        };
+
+        using FoldMap = std::map<int, int>;   // head line -> tail line (inclusive)
+
+        std::vector<FoldLineSpan> splitLogicalLines(const std::string& text) {
+            std::vector<FoldLineSpan> out;
+            std::size_t start = 0;
+            for (;;) {
+                const std::size_t nl = text.find('\n', start);
+                FoldLineSpan s;
+                s.begin = start;
+                s.end = (nl == std::string::npos) ? text.size() : nl;
+                out.push_back(s);
+                if (nl == std::string::npos) break;
+                start = nl + 1;
+            }
+            return out;
+        }
+
+        bool isBlankView(std::string_view s) {
+            for (char c : s) {
+                if (c != ' ' && c != '\t' && c != '\r') return false;
+            }
+            return true;
+        }
+
+        int lineIndentColumns(std::string_view s) {
+            int col = 0;
+            for (char c : s) {
+                if (c == ' ') ++col;
+                else if (c == '\t') col = ((col / 4) + 1) * 4;
+                else break;
+            }
+            return col;
+        }
+
+        bool bracketsMatch(char open, char close) {
+            return (open == '{' && close == '}') ||
+                   (open == '[' && close == ']') ||
+                   (open == '(' && close == ')');
+        }
+
+        // Detects foldable blocks:
+        //  1) matching bracket pairs spanning multiple lines (the line of the opening bracket
+        //     through the line of the matching closing bracket);
+        //  2) indentation blocks (head + more-indented following lines, at least 2 lines).
+        // Brackets take priority: a line with a bracket range is not given an indentation range,
+        // and indentation ranges are suppressed inside bracket blocks. This makes indentation a
+        // fallback for bracket-less sources while keeping brace languages precise.
+        FoldMap detectFoldRanges(const std::string& text) {
+            const std::vector<FoldLineSpan> lines = splitLogicalLines(text);
+            FoldMap braceByHead;
+
+            struct OpenBracket { char ch; int line; };
+            std::vector<OpenBracket> stack;
+            bool blockComment = false;
+
+            for (int li = 0; li < static_cast<int>(lines.size()); ++li) {
+                const std::string_view view(text.data() + lines[li].begin,
+                    lines[li].end - lines[li].begin);
+                const std::size_t n = view.size();
+                char quote = 0;
+                for (std::size_t i = 0; i < n;) {
+                    const char c = view[i];
+                    if (blockComment) {
+                        if (c == '*' && i + 1 < n && view[i + 1] == '/') {
+                            blockComment = false;
+                            i += 2;
+                        } else {
+                            ++i;
+                        }
+                        continue;
+                    }
+                    if (quote) {
+                        if (c == '\\') { i += (i + 1 < n) ? 2 : 1; continue; }
+                        if (c == quote) quote = 0;
+                        ++i;
+                        continue;
+                    }
+                    if (c == '/' && i + 1 < n && view[i + 1] == '/') break;
+                    if (c == '/' && i + 1 < n && view[i + 1] == '*') {
+                        blockComment = true;
+                        i += 2;
+                        continue;
+                    }
+                    if (c == '"' || c == '\'') { quote = c; ++i; continue; }
+                    if (c == '{' || c == '[' || c == '(') {
+                        stack.push_back({ c, li });
+                    } else if (c == '}' || c == ']' || c == ')') {
+                        if (!stack.empty() && bracketsMatch(stack.back().ch, c)) {
+                            const OpenBracket o = stack.back();
+                            stack.pop_back();
+                            if (li > o.line) {
+                                auto it = braceByHead.find(o.line);
+                                if (it == braceByHead.end() || li > it->second)
+                                    braceByHead[o.line] = li;
+                            }
+                        }
+                    }
+                    ++i;
+                }
+            }
+
+            FoldMap indentByHead;
+            const int lineCount = static_cast<int>(lines.size());
+            for (int i = 0; i + 1 < lineCount; ++i) {
+                const std::string_view cur(text.data() + lines[i].begin,
+                    lines[i].end - lines[i].begin);
+                const std::string_view next(text.data() + lines[i + 1].begin,
+                    lines[i + 1].end - lines[i + 1].begin);
+                if (isBlankView(cur) || isBlankView(next)) continue;
+                const int base = lineIndentColumns(cur);
+                if (lineIndentColumns(next) <= base) continue;
+                int tail = i + 1;
+                for (int j = i + 2; j < lineCount; ++j) {
+                    const std::string_view v(text.data() + lines[j].begin,
+                        lines[j].end - lines[j].begin);
+                    if (isBlankView(v)) continue;
+                    if (lineIndentColumns(v) > base) tail = j;
+                    else break;
+                }
+                indentByHead[i] = tail;
+            }
+
+            FoldMap result = braceByHead;
+            for (const auto& kv : indentByHead) {
+                if (braceByHead.count(kv.first)) continue;   // bracket priority on the same head
+                bool insideBrace = false;
+                for (const auto& br : braceByHead) {
+                    if (kv.first > br.first && kv.first <= br.second) {
+                        insideBrace = true;
+                        break;
+                    }
+                    if (br.first > kv.first) break;
+                }
+                if (insideBrace) continue;
+                result[kv.first] = kv.second;
+            }
+            return result;
         }
     }
 
@@ -236,14 +385,253 @@ namespace Kit {
     }
 
     float CodeEditor::leadingContentInset() const {
-        if (!showLineNumbers_) return 0.0f;
+        float inset = (foldable_ && foldColumn_) ? 14.0f : 0.0f;
+        if (!showLineNumbers_) return inset;
         int lines = 1;
         for (char c : text_) if (c == '\n') ++lines;
         int digits = 1;
         for (int n = lines; n >= 10; n /= 10) ++digits;
         if (digits < 2) digits = 2;
         const float digitW = std::max(6.0f, static_cast<float>(textStyle_.font.pixelSize) * 0.62f);
-        return std::ceil(static_cast<float>(digits) * digitW) + 14.0f;
+        return inset + std::ceil(static_cast<float>(digits) * digitW) + 14.0f;
+    }
+
+    // ---- Code folding -------------------------------------------------------------
+
+    void CodeEditor::SetFoldable(bool on) {
+        const bool changedState = (foldable_ != on) || (foldColumn_ != on);
+        foldable_ = on;
+        foldColumn_ = on;   // the fold column follows SetFoldable by default
+        if (!on) {
+            folded_.clear();
+            foldHoverLine_ = -1;
+        }
+        if (changedState) {
+            markLayoutDirty();
+            notifyLayoutInputChanged();
+        }
+        RequestWindowRedraw();
+    }
+
+    void CodeEditor::SetFoldColumn(bool on) {
+        if (foldColumn_ == on) return;
+        foldColumn_ = on;
+        foldHoverLine_ = -1;
+        markLayoutDirty();
+        notifyLayoutInputChanged();
+        RequestWindowRedraw();
+    }
+
+    std::vector<int> CodeEditor::foldableLines() const {
+        std::vector<int> out;
+        if (!foldable_) return out;
+        const FoldMap ranges = detectFoldRanges(text_);
+        out.reserve(ranges.size());
+        for (const auto& kv : ranges) out.push_back(kv.first);
+        return out;
+    }
+
+    std::pair<int, int> CodeEditor::foldRangeAt(int line) const {
+        if (foldable_) {
+            const FoldMap ranges = detectFoldRanges(text_);
+            auto it = ranges.find(line);
+            if (it != ranges.end()) return { it->first, it->second };
+        }
+        return { line, line };
+    }
+
+    bool CodeEditor::isFolded(int headLine) const {
+        return folded_.find(headLine) != folded_.end();
+    }
+
+    void CodeEditor::SetFold(int headLine, bool folded) {
+        if (!foldable_) return;
+        if (!folded) {
+            auto it = folded_.find(headLine);
+            if (it == folded_.end()) return;
+            folded_.erase(it);
+            markLayoutDirty();
+            RequestWindowRedraw();
+            return;
+        }
+        const FoldMap ranges = detectFoldRanges(text_);
+        auto rit = ranges.find(headLine);
+        if (rit == ranges.end()) return;
+        const int tail = rit->second;
+        auto existing = folded_.find(headLine);
+        if (existing != folded_.end() && existing->second == tail) return;
+        folded_[headLine] = tail;
+        // A caret or selection inside the collapsed block would end up on hidden lines:
+        // move the caret to the end of the head line and collapse the selection.
+        const int caretLn = logicalLineOfByte(caretByte());
+        const int anchorLn = logicalLineOfByte(selectionAnchorByte());
+        if ((caretLn > headLine && caretLn <= tail) ||
+            (anchorLn > headLine && anchorLn <= tail)) {
+            setCaret(lineEndByte(headLine), false);
+        }
+        markLayoutDirty();
+        RequestWindowRedraw();
+    }
+
+    std::vector<int> CodeEditor::visibleLineNumbers() const {
+        std::vector<int> out;
+        const int total = static_cast<int>(splitLogicalLines(text_).size());
+        if (!foldable_) {
+            out.reserve(static_cast<std::size_t>(std::max(0, total)));
+            for (int i = 0; i < total; ++i) out.push_back(i + 1);
+            return out;
+        }
+        const std::vector<int> vis = visibleLogicalLines(folded_);
+        out.reserve(vis.size());
+        for (int ln : vis) out.push_back(ln + 1);
+        return out;
+    }
+
+    int CodeEditor::caretLine() const {
+        return logicalLineOfByte(caretByte());
+    }
+
+    int CodeEditor::logicalLineOfByte(std::size_t byte) const {
+        const std::size_t limit = std::min(byte, text_.size());
+        int line = 0;
+        for (std::size_t i = 0; i < limit; ++i) {
+            if (text_[i] == '\n') ++line;
+        }
+        return line;
+    }
+
+    std::size_t CodeEditor::lineStartByte(int line) const {
+        if (line <= 0) return 0;
+        std::size_t pos = 0;
+        int cur = 0;
+        while (cur < line) {
+            const std::size_t nl = text_.find('\n', pos);
+            if (nl == std::string::npos) return text_.size();
+            pos = nl + 1;
+            ++cur;
+        }
+        return std::min(pos, text_.size());
+    }
+
+    std::size_t CodeEditor::lineEndByte(int line) const {
+        const std::size_t start = lineStartByte(line);
+        const std::size_t nl = text_.find('\n', start);
+        return (nl == std::string::npos) ? text_.size() : nl;
+    }
+
+    bool CodeEditor::isLineHidden(int line, const std::map<int, int>& folded) const {
+        for (const auto& kv : folded) {
+            if (kv.first > line) break;
+            if (line > kv.first && line <= kv.second) return true;
+        }
+        return false;
+    }
+
+    std::vector<int> CodeEditor::visibleLogicalLines(const std::map<int, int>& folded) const {
+        std::vector<int> out;
+        const int total = static_cast<int>(splitLogicalLines(text_).size());
+        for (int i = 0; i < total; ++i) {
+            if (!isLineHidden(i, folded)) out.push_back(i);
+        }
+        return out;
+    }
+
+    int CodeEditor::foldHeadAtPoint(float ax, float ay) const {
+        if (!foldable_ || !foldColumn_) return -1;
+        const EditLayout& L = layout();
+        if (!L.valid || L.lines.empty() || L.lineHeight <= 0.0f) return -1;
+        const float bl = box_.border.width[Border::Left];
+        const float bt = box_.border.width[Border::Top];
+        const float bb = box_.border.width[Border::Bottom];
+        const float gutterX = x() + bl;
+        if (ax < gutterX || ax >= gutterX + 14.0f) return -1;
+        if (ay < y() + bt || ay >= y() + height() - bb) return -1;
+        const float localY = ay - L.areaY + scrollY();
+        const std::vector<int> vis = visibleLogicalLines(folded_);
+        const FoldMap ranges = detectFoldRanges(text_);
+        std::size_t visIdx = 0;
+        for (std::size_t i = 0; i < L.lines.size(); ++i) {
+            const EditLine& ln = L.lines[i];
+            const bool newLogical = (i == 0) || L.lines[i - 1].hard;
+            if (!newLogical) continue;
+            const int logical = (visIdx < vis.size()) ? vis[visIdx] : -1;
+            ++visIdx;
+            if (logical < 0) continue;
+            if (localY >= ln.top && localY < ln.top + L.lineHeight) {
+                auto it = ranges.find(logical);
+                if (it != ranges.end() && it->second > it->first) return logical;
+                return -1;
+            }
+        }
+        return -1;
+    }
+
+    void CodeEditor::clampCaretVisible() {
+        if (!foldable_ || folded_.empty()) return;
+        const int cl = logicalLineOfByte(caretByte());
+        if (!isLineHidden(cl)) return;
+        int bestHead = -1;
+        for (const auto& kv : folded_) {
+            if (kv.first > cl) break;
+            if (cl > kv.first && cl <= kv.second) { bestHead = kv.first; break; }
+        }
+        if (bestHead < 0) return;
+        setCaret(lineEndByte(bestHead), HasSelection());
+    }
+
+    void CodeEditor::revealCaretLine(int line) {
+        if (!foldable_ || folded_.empty()) return;
+        bool changedFold = false;
+        for (;;) {
+            if (!isLineHidden(line)) break;
+            int bestHead = -1;
+            for (const auto& kv : folded_) {
+                if (kv.first > line) break;
+                if (line > kv.first && line <= kv.second) { bestHead = kv.first; break; }
+            }
+            if (bestHead < 0) break;
+            folded_.erase(bestHead);
+            changedFold = true;
+        }
+        if (changedFold) {
+            markLayoutDirty();
+            RequestWindowRedraw();
+        }
+    }
+
+    void CodeEditor::onTextMutated() {
+        if (!foldable_) {
+            folded_.clear();
+            return;
+        }
+        if (!folded_.empty()) {
+            const FoldMap ranges = detectFoldRanges(text_);
+            for (auto it = folded_.begin(); it != folded_.end();) {
+                auto rit = ranges.find(it->first);
+                if (rit == ranges.end() || rit->second != it->second)
+                    it = folded_.erase(it);
+                else
+                    ++it;
+            }
+            markLayoutDirty();
+        }
+        clampCaretVisible();
+    }
+
+    void CodeEditor::paintLineOverlay(FrameCollector& fc, const EditLine& ln,
+        std::string_view body, float lx, float ly,
+        const TextMetrics& tm, const ColorSet& cs) const {
+        (void)body;
+        if (!foldable_ || folded_.empty()) return;
+        const int line = logicalLineOfByte(ln.begin);
+        if (folded_.find(line) == folded_.end()) return;
+        if (ln.end != lineEndByte(line)) return;   // only on the last wrapped segment
+        const Theme& th = fc.GetTheme();
+        const std::string_view dots = "\xE2\x8B\xAF";   // U+22EF
+        const TextMetrics dtm = fc.MeasureText(dots, textStyle_.font);
+        ColorSet dcs = cs;
+        dcs.text = th.muted;
+        paintTextAt(fc, dots, lx + tm.width + 6.0f, ly, dtm, dcs);
     }
 
     void CodeEditor::ApplyTheme(const Theme& t) {
@@ -285,13 +673,16 @@ namespace Kit {
         const std::size_t n = all.size();
 
         std::size_t paraBegin = 0;
+        int lineIdx = 0;
         for (;;) {
             const std::size_t nl = all.find('\n', paraBegin);
             const bool hard = (nl != std::string_view::npos);
             const std::size_t paraEnd = hard ? nl : n;
-            wrapParagraph(measure, all, paraBegin, paraEnd, hard, avail, out);
+            if (!(foldable_ && isLineHidden(lineIdx)))
+                wrapParagraph(measure, all, paraBegin, paraEnd, hard, avail, out);
             if (!hard) break;
             paraBegin = paraEnd + 1;
+            ++lineIdx;
             if (paraBegin > n) break;
         }
     }
@@ -392,6 +783,15 @@ namespace Kit {
             h ^= static_cast<std::size_t>(c);
             h *= 1099511628211ull;
         }
+        if (foldable_) {
+            h ^= 0x9E3779B97F4A7C15ull;
+            for (const auto& kv : folded_) {
+                h ^= static_cast<std::size_t>(kv.first) * 1099511628211ull;
+                h *= 1099511628211ull;
+                h ^= static_cast<std::size_t>(kv.second) * 1099511628211ull;
+                h *= 1099511628211ull;
+            }
+        }
         return h ^ text_.size();
     }
 
@@ -458,7 +858,8 @@ namespace Kit {
 
     void CodeEditor::paintContent(FrameCollector& fc) const {
         TextEditBase::paintContent(fc);
-        if (showLineNumbers_) {
+        const bool showFoldCol = foldable_ && foldColumn_;
+        if (showLineNumbers_ || showFoldCol) {
             const float inset = leadingContentInset();
             if (inset > 0.0f) {
                 float cx = 0.0f, cy = 0.0f, cw = 0.0f, ch = 0.0f;
@@ -483,19 +884,42 @@ namespace Kit {
                         const FontDesc& font = textStyle_.font;
                         const float numRight = gutterRight - 6.0f;
                         const float baseY = L.areaY - scrollY();
+                        const std::vector<int> vis = visibleLogicalLines(folded_);
+                        FoldMap foldRanges;
+                        if (showFoldCol) foldRanges = detectFoldRanges(text_);
 
                         fc.PushClip(gutterX, gutterY, gutterW, gutterH);
-                        int lineNo = 1;
+                        std::size_t visIdx = 0;
                         for (std::size_t i = 0; i < L.lines.size(); ++i) {
                             const EditLine& ln = L.lines[i];
                             const bool newLogical = (i == 0) || L.lines[i - 1].hard;
-                            if (i > 0 && L.lines[i - 1].hard) ++lineNo;
                             if (!newLogical) continue;
+                            const int lineIdx = (visIdx < vis.size())
+                                ? vis[visIdx] : static_cast<int>(visIdx);
+                            ++visIdx;
                             const float ly = baseY + ln.top;
                             if (ly + L.lineHeight < L.areaY || ly > L.areaY + L.areaH) continue;
-                            const std::string num = std::to_string(lineNo);
-                            const TextMetrics tm = fc.MeasureText(num, font);
-                            fc.AddText(num, font, numRight - tm.width, ly + tm.ascent, numColor);
+                            if (showLineNumbers_) {
+                                const std::string num = std::to_string(lineIdx + 1);
+                                const TextMetrics tm = fc.MeasureText(num, font);
+                                fc.AddText(num, font, numRight - tm.width, ly + tm.ascent, numColor);
+                            }
+                            if (showFoldCol) {
+                                auto rit = foldRanges.find(lineIdx);
+                                if (rit != foldRanges.end() && rit->second > rit->first) {
+                                    const bool collapsed = folded_.find(lineIdx) != folded_.end();
+                                    const Color4f baseCol = isEnabled()
+                                        ? th.icon.color
+                                        : resolvedTextColors(WidgetState::Disabled).text;
+                                    const Color4f arrowCol = (foldHoverLine_ == lineIdx)
+                                        ? baseCol.darken(0.38f) : baseCol;
+                                    const float stroke = std::max(1.0f, th.icon.stroke);
+                                    DrawIconGlyph(fc,
+                                        collapsed ? IconGlyph::ChevronRight : IconGlyph::ChevronDown,
+                                        gutterX + 7.0f, ly + L.lineHeight * 0.5f,
+                                        10.0f, stroke, arrowCol);
+                                }
+                            }
                         }
                         fc.PopClip();
                     }
@@ -651,6 +1075,7 @@ namespace Kit {
         SetMatchHighlights(findMatches_, findCurrent_);
         if (selectCurrent) {
             const MatchRange& m = findMatches_[static_cast<std::size_t>(findCurrent_)];
+            if (foldable_) revealCaretLine(logicalLineOfByte(m.begin));
             SelectRange(m.begin, m.end);
         }
         RequestWindowRedraw();
@@ -662,6 +1087,7 @@ namespace Kit {
         findCurrent_ = (findCurrent_ < 0) ? 0 : (findCurrent_ + 1) % n;
         SetMatchHighlights(findMatches_, findCurrent_);
         const MatchRange& m = findMatches_[static_cast<std::size_t>(findCurrent_)];
+        if (foldable_) revealCaretLine(logicalLineOfByte(m.begin));
         SelectRange(m.begin, m.end);
         RequestWindowRedraw();
     }
@@ -672,6 +1098,7 @@ namespace Kit {
         findCurrent_ = (findCurrent_ <= 0) ? (n - 1) : (findCurrent_ - 1);
         SetMatchHighlights(findMatches_, findCurrent_);
         const MatchRange& m = findMatches_[static_cast<std::size_t>(findCurrent_)];
+        if (foldable_) revealCaretLine(logicalLineOfByte(m.begin));
         SelectRange(m.begin, m.end);
         RequestWindowRedraw();
     }
@@ -852,37 +1279,72 @@ namespace Kit {
                 CloseFindBar();
                 return true;
             }
-            if (!findFieldFocused_) {
-                return TextEditBase::OnKeyPress(e);
-            }
-            if (ctrl && e.key == Key::F) return true;
-            if (e.key == Key::Enter) {
-                if (shift) FindPrev(); else FindNext();
-                return true;
-            }
-            if (e.key == Key::Backspace) { eraseFindFieldChar(true); return true; }
-            if (e.key == Key::Delete)    { eraseFindFieldChar(false); return true; }
-            if (e.key == Key::LeftArrow) { moveFindFieldCursor(-1); return true; }
-            if (e.key == Key::RightArrow){ moveFindFieldCursor(+1); return true; }
-            if (e.key == Key::Home) { findFieldCursor_ = 0; RequestWindowRedraw(); return true; }
-            if (e.key == Key::End)  { findFieldCursor_ = findQuery_.size(); RequestWindowRedraw(); return true; }
-            if (ctrl && e.key == Key::V) {
-                if (Window* win = window()) {
-                    std::string clip = win->GetClipboardText();
-                    std::string clean;
-                    for (char ch : clip) {
-                        const unsigned char uc = static_cast<unsigned char>(ch);
-                        clean.push_back((uc < 0x20 || uc == 0x7F) ? ' ' : ch);
-                    }
-                    if (!clean.empty()) insertFindText(clean);
+            if (findFieldFocused_) {
+                if (ctrl && e.key == Key::F) return true;
+                if (e.key == Key::Enter) {
+                    if (shift) FindPrev(); else FindNext();
+                    return true;
                 }
+                if (e.key == Key::Backspace) { eraseFindFieldChar(true); return true; }
+                if (e.key == Key::Delete)    { eraseFindFieldChar(false); return true; }
+                if (e.key == Key::LeftArrow) { moveFindFieldCursor(-1); return true; }
+                if (e.key == Key::RightArrow){ moveFindFieldCursor(+1); return true; }
+                if (e.key == Key::Home) { findFieldCursor_ = 0; RequestWindowRedraw(); return true; }
+                if (e.key == Key::End)  { findFieldCursor_ = findQuery_.size(); RequestWindowRedraw(); return true; }
+                if (ctrl && e.key == Key::V) {
+                    if (Window* win = window()) {
+                        std::string clip = win->GetClipboardText();
+                        std::string clean;
+                        for (char ch : clip) {
+                            const unsigned char uc = static_cast<unsigned char>(ch);
+                            clean.push_back((uc < 0x20 || uc == 0x7F) ? ' ' : ch);
+                        }
+                        if (!clean.empty()) insertFindText(clean);
+                    }
+                    return true;
+                }
+                // While the find field owns input, swallow every other key so the document is untouched.
+                e.accept();
                 return true;
             }
-            // While the find field owns input, swallow every other key so the document is untouched.
-            e.accept();
+        }
+
+        // Folding-aware navigation: vertical moves already skip hidden lines because the layout
+        // only contains visible lines; Left/Right cross logical line boundaries over hidden blocks.
+        if (foldable_ && !folded_.empty() && !ctrl &&
+            (e.key == Key::LeftArrow || e.key == Key::RightArrow)) {
+            const std::size_t cur = caretByte();
+            const int line = logicalLineOfByte(cur);
+            if (e.key == Key::RightArrow) {
+                if (cur == lineEndByte(line)) {
+                    const int total = static_cast<int>(splitLogicalLines(text_).size());
+                    int next = line + 1;
+                    while (next < total && isLineHidden(next)) ++next;
+                    if (next < total) setCaret(lineStartByte(next), shift);
+                    return true;
+                }
+            } else if (cur == lineStartByte(line) && line > 0) {
+                int prev = line - 1;
+                while (prev >= 0 && isLineHidden(prev)) --prev;
+                if (prev >= 0) {
+                    setCaret(lineEndByte(prev), shift);
+                    return true;
+                }
+            }
+        }
+        if (foldable_ && !folded_.empty() &&
+            (e.key == Key::PageUp || e.key == Key::PageDown)) {
+            const EditLayout& L = layout();
+            int rows = 1;
+            if (L.valid && L.lineHeight > 0.0f && L.areaH > 0.0f)
+                rows = std::max(1, static_cast<int>(std::floor(L.areaH / L.lineHeight)));
+            beginVerticalMove((e.key == Key::PageUp) ? -rows : rows, shift);
             return true;
         }
-        return TextEditBase::OnKeyPress(e);
+
+        const bool handled = TextEditBase::OnKeyPress(e);
+        if (handled && foldable_ && !folded_.empty()) clampCaretVisible();
+        return handled;
     }
 
     bool CodeEditor::OnCharInput(KeyEvent& e) {
@@ -941,10 +1403,22 @@ namespace Kit {
                 RequestWindowRedraw();
             }
         }
+        if (foldable_ && foldColumn_ && e.button == MouseButton::Left) {
+            const int head = foldHeadAtPoint(e.x, e.y);
+            if (head >= 0) {
+                ToggleFold(head);
+                return true;
+            }
+        }
         return TextEditBase::OnMousePress(e);
     }
 
     bool CodeEditor::OnMouseMove(MouseEvent& e) {
+        const int foldHover = isEnabled() ? foldHeadAtPoint(e.x, e.y) : -1;
+        if (foldHover != foldHoverLine_) {
+            foldHoverLine_ = foldHover;
+            RequestWindowRedraw();
+        }
         if (findOpen_) {
             float bx, by, bw, bh, fx, fy, fw, fh, caseX, prevX, nextX, closeX, btnY, btnS, countX, countW;
             computeFindBarLayout(bx, by, bw, bh, fx, fy, fw, fh,
@@ -974,6 +1448,14 @@ namespace Kit {
             return true;
         }
         return TextEditBase::OnMouseRelease(e);
+    }
+
+    void CodeEditor::OnMouseLeave() {
+        TextEditBase::OnMouseLeave();
+        if (foldHoverLine_ != -1) {
+            foldHoverLine_ = -1;
+            RequestWindowRedraw();
+        }
     }
 
 }

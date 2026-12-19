@@ -336,6 +336,19 @@ namespace Kit {
         void OnFocusIn() override;
         void OnFocusOut() override;
 
+        // Called after any document mutation (typing / paste / erase / undo / SetText) before the
+        // change callbacks fire. Derived widgets use it to keep auxiliary per-line state (e.g. folding)
+        // consistent with the new text.
+        virtual void onTextMutated() {}
+
+        // Painted immediately after a line's text; derived widgets use it for line-end decorations
+        // (e.g. a collapsed-block ellipsis). Default draws nothing.
+        virtual void paintLineOverlay(FrameCollector& fc, const EditLine& ln,
+            std::string_view body, float lx, float ly,
+            const TextMetrics& tm, const ColorSet& cs) const {
+            (void)fc; (void)ln; (void)body; (void)lx; (void)ly; (void)tm; (void)cs;
+        }
+
         // Editable widgets should pop the on-screen keyboard on focus (mobile); no-op on desktop
         bool WantsSoftKeyboard() const override { return true; }
 
