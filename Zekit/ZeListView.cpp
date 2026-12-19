@@ -2,12 +2,15 @@
 #include "pch.h"
 
 #include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "include/ZeListView.h"
+#include "include/ZeIcon.h"
 #include "ZeDrawUtil.h"
 #include "include/ZeTextWidget.h"
 #include "include/Zekit.h"
@@ -19,6 +22,13 @@ namespace Kit {
 
     namespace {
         constexpr float kRowPadX = 8.0f;
+        constexpr float kIconSize = 16.0f;
+        constexpr float kIconGap = 6.0f;
+
+        long long NowMs() {
+            return std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+        }
 
         class ListViewRow : public TextWidget {
         public:
@@ -61,11 +71,21 @@ namespace Kit {
                 RequestWindowRedraw();
             }
 
+            void SetRowIcon(IconGlyph g, const Color4f& color, float stroke) {
+                if (icon_ == g && iconColor_ == color && iconStroke_ == stroke) return;
+                icon_ = g;
+                iconColor_ = color;
+                iconStroke_ = stroke;
+                markStyled();
+                RequestWindowRedraw();
+            }
+
             float hintWidth() const override {
                 if (prefWidth() > 0.0f) return prefWidth();
                 float w = 0.0f;
                 if (Window* win = window())
                     w = win->MeasureText(Text(), textStyle_.font).width;
+                if (icon_ != IconGlyph::None) w += kIconSize + kIconGap;
                 return w + kRowPadX * 2.0f;
             }
 
@@ -93,13 +113,21 @@ namespace Kit {
                 if (bg.a > 0.0f)
                     drawutil::PaintRoundedRect(fc, x(), y(), w, h, 0.0f, bg);
 
-                if (overflow_ != TextOverflow::Ellipsis && padLeft_ <= 0.0f && padRight_ <= 0.0f) {
+                const bool hasIcon = (icon_ != IconGlyph::None);
+                if (hasIcon) {
+                    DrawIconGlyph(fc, icon_, x() + padLeft_ + kIconSize * 0.5f, y() + h * 0.5f,
+                        kIconSize * 0.86f, iconStroke_, iconColor_);
+                }
+
+                if (!hasIcon && overflow_ != TextOverflow::Ellipsis
+                    && padLeft_ <= 0.0f && padRight_ <= 0.0f) {
                     TextWidget::paintContent(fc);
                     return;
                 }
                 if (Text().empty()) return;
 
-                const float cw = w - padLeft_ - padRight_;
+                const float lead = hasIcon ? (kIconSize + kIconGap) : 0.0f;
+                const float cw = w - padLeft_ - padRight_ - lead;
                 if (cw <= 0.0f) return;
 
                 const FontDesc& font = textStyle_.font;
@@ -114,13 +142,13 @@ namespace Kit {
                     }
                     else {
                         // Hard clip to the row's text rect so padding stays ink-free.
-                        fc.PushClip(x() + padLeft_, y(), cw, h);
+                        fc.PushClip(x() + padLeft_ + lead, y(), cw, h);
                         clipPushed = true;
                     }
                     tm = fc.MeasureText(shown, font);
                 }
                 if (tm.width > 0.0f) {
-                    const float tx = x() + padLeft_
+                    const float tx = x() + padLeft_ + lead
                         + TextWidget::alignOffsetX(textStyle_.hAlign, cw - tm.width);
                     const float ty = y() + TextWidget::alignOffsetY(textStyle_.vAlign, h - tm.height);
                     const ColorSet cs = resolvedTextColors(currentState());
@@ -137,6 +165,9 @@ namespace Kit {
             float   padRight_ = 0.0f;
             Color4f hoverColor_{ 0, 0, 0, 0 };
             Color4f selColor_{ 0, 0, 0, 0 };
+            IconGlyph icon_ = IconGlyph::None;
+            Color4f iconColor_{ 0.0f, 0.0f, 0.0f, 1.0f };
+            float iconStroke_ = 1.6f;
         };
     }
 
@@ -149,18 +180,27 @@ namespace Kit {
 
     void ListView::SetItems(std::vector<std::string> items) {
         items_ = std::move(items);
+        itemIcons_.assign(items_.size(), IconGlyph::None);
+        itemIconColors_.assign(items_.size(), Color4f{});
+        itemIconColorSet_.assign(items_.size(), false);
         rebuildRows();
         RequestWindowRedraw();
     }
 
     int ListView::AddItem(std::string text) {
         items_.push_back(std::move(text));
+        itemIcons_.push_back(IconGlyph::None);
+        itemIconColors_.push_back(Color4f{});
+        itemIconColorSet_.push_back(false);
         rebuildRows();
         return static_cast<int>(items_.size()) - 1;
     }
 
     void ListView::Clear() {
         items_.clear();
+        itemIcons_.clear();
+        itemIconColors_.clear();
+        itemIconColorSet_.clear();
         selected_ = -1;
         rebuildRows();
     }
@@ -170,13 +210,63 @@ namespace Kit {
         return index < items_.size() ? items_[index] : kEmpty;
     }
 
+    void ListView::SetItemIcon(std::size_t index, IconGlyph g) {
+        if (index >= items_.size()) return;
+        if (itemIcons_.size() != items_.size()) {
+            itemIcons_.resize(items_.size(), IconGlyph::None);
+            itemIconColors_.resize(items_.size(), Color4f{});
+            itemIconColorSet_.resize(items_.size(), false);
+        }
+        if (itemIcons_[index] == g) return;
+        itemIcons_[index] = g;
+        applyRowIcon(index);
+        RequestWindowRedraw();
+    }
+
+    IconGlyph ListView::itemIcon(std::size_t index) const {
+        return index < itemIcons_.size() ? itemIcons_[index] : IconGlyph::None;
+    }
+
+    void ListView::SetItemIconColor(std::size_t index, Color4f c) {
+        if (index >= items_.size()) return;
+        if (itemIcons_.size() != items_.size()) {
+            itemIcons_.resize(items_.size(), IconGlyph::None);
+            itemIconColors_.resize(items_.size(), Color4f{});
+            itemIconColorSet_.resize(items_.size(), false);
+        }
+        itemIconColors_[index] = c;
+        itemIconColorSet_[index] = true;
+        applyRowIcon(index);
+        RequestWindowRedraw();
+    }
+
+    void ListView::ClearItemIconColor(std::size_t index) {
+        if (index >= items_.size()) return;
+        if (itemIconColorSet_.size() != items_.size()) return;
+        itemIconColorSet_[index] = false;
+        applyRowIcon(index);
+        RequestWindowRedraw();
+    }
+
+    void ListView::applyRowIcon(std::size_t index) {
+        if (index >= rows_.size() || index >= itemIcons_.size()) return;
+        const Color4f color = (index < itemIconColorSet_.size() && itemIconColorSet_[index])
+            ? itemIconColors_[index] : iconColor_;
+        static_cast<ListViewRow*>(rows_[index])->SetRowIcon(itemIcons_[index], color, iconStroke_);
+    }
+
     void ListView::rebuildRows() {
         ClearChildren();
         rows_.clear();
         pressedRow_ = -1;
+        lastClickRow_ = -1;
 
-        for (const std::string& s : items_) {
-            ListViewRow row(s);
+        if (itemIcons_.size() != items_.size()) itemIcons_.resize(items_.size(), IconGlyph::None);
+        if (itemIconColors_.size() != items_.size()) itemIconColors_.resize(items_.size(), Color4f{});
+        if (itemIconColorSet_.size() != items_.size()) itemIconColorSet_.resize(items_.size(), false);
+
+        for (std::size_t i = 0; i < items_.size(); ++i) {
+            ListViewRow row(items_[i]);
             row.SetRowHeight(itemHeight_);
             row.SetRowColors(itemHoverColor_, itemSelectedColor_);
             row.SetFontDesc(itemTextStyle_.font);
@@ -184,6 +274,8 @@ namespace Kit {
             row.SetTextAlign(itemTextStyle_.hAlign, itemTextStyle_.vAlign);
             row.SetOverflow(itemOverflow_);
             row.SetContentPaddingX(itemPadLeft_, itemPadRight_);
+            const Color4f ic = itemIconColorSet_[i] ? itemIconColors_[i] : iconColor_;
+            row.SetRowIcon(itemIcons_[i], ic, iconStroke_);
             Widget& placed = AddChild(std::move(row));
             rows_.push_back(&placed);
         }
@@ -232,6 +324,11 @@ namespace Kit {
     void ListView::notifySelection(int index) {
         if (onSel_) onSel_(*this, index);
         if (onSelSelf_) onSelSelf_(*this);
+    }
+
+    void ListView::notifyActivated(int index) {
+        if (onAct_) onAct_(*this, index);
+        if (onActSelf_) onActSelf_(*this);
     }
 
     void ListView::SetItemHeight(float h) {
@@ -303,16 +400,19 @@ namespace Kit {
         itemSelectedColor_ = t.list.itemSelectedColor;
         focusColor_ = t.primary;
         itemTextStyle_ = t.list.item;
+        iconColor_ = t.icon.color;
+        iconStroke_ = (t.icon.stroke > 0.0f) ? t.icon.stroke : 1.6f;
 
         SetPadding(borderWidth_, borderWidth_);
 
-        for (Widget* r : rows_) {
-            auto* row = static_cast<ListViewRow*>(r);
+        for (std::size_t i = 0; i < rows_.size(); ++i) {
+            auto* row = static_cast<ListViewRow*>(rows_[i]);
             row->SetRowHeight(itemHeight_);
             row->SetRowColors(itemHoverColor_, itemSelectedColor_);
             row->SetTextColor(itemTextStyle_.colors.get(WidgetState::Normal).text);
             row->SetFontDesc(itemTextStyle_.font);
             row->SetTextAlign(itemTextStyle_.hAlign, itemTextStyle_.vAlign);
+            applyRowIcon(i);
         }
     }
 
@@ -320,6 +420,13 @@ namespace Kit {
         if (!isEnabled()) return false;
         const int n = static_cast<int>(items_.size());
         if (n <= 0) return false;
+
+        if (e.key == Key::Enter) {
+            if (selected_ < 0 || selected_ >= n) return false;
+            notifyActivated(selected_);
+            e.accept();
+            return true;
+        }
 
         int target = selected_;
         switch (e.key) {
@@ -350,13 +457,35 @@ namespace Kit {
     }
 
     bool ListView::OnMouseRelease(MouseEvent& e) {
-        if (!isEnabled()) { pressedRow_ = -1; return ScrollView::OnMouseRelease(e); }
+        if (!isEnabled()) { pressedRow_ = -1; lastClickRow_ = -1; return ScrollView::OnMouseRelease(e); }
         if (pressedRow_ < 0) return ScrollView::OnMouseRelease(e);
 
         const int was = pressedRow_;
         pressedRow_ = -1;
 
-        if (indexAtPoint(e.x, e.y) == was) selectByUser(was);
+        if (indexAtPoint(e.x, e.y) != was) {
+            // Dragging off the pressed row cancels both the click and any pending double-click.
+            lastClickRow_ = -1;
+            e.accept();
+            return true;
+        }
+
+        selectByUser(was);
+
+        const long long now = NowMs();
+        const bool dbl = lastClickRow_ == was
+            && (now - lastClickMs_) <= 400
+            && std::fabs(e.x - lastClickX_) <= 4.0f
+            && std::fabs(e.y - lastClickY_) <= 4.0f;
+        if (dbl) {
+            lastClickRow_ = -1;
+            notifyActivated(was);
+        } else {
+            lastClickMs_ = now;
+            lastClickRow_ = was;
+            lastClickX_ = e.x;
+            lastClickY_ = e.y;
+        }
 
         e.accept();
         return true;
