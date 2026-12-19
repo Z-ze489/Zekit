@@ -29,6 +29,32 @@ namespace Kit {
     void PlotView::Clear() {
         verts_.clear();
         texts_.clear();
+        RequestWindowRedraw();
+    }
+
+    void PlotView::SetTextColor(const Color4f& c) {
+        textColor_ = c;
+        hasTextColor_ = true;
+        RequestWindowRedraw();
+    }
+
+    void PlotView::SetEnabled(bool enabled) {
+        // Skip BoxWidget's hover/press clearing so the box keeps the exact enabled appearance
+        // across disable/enable; disabled interaction is already gated in the event handlers.
+        Widget::SetEnabled(enabled);
+        if (!isEnabled()) {
+            held_ = false;
+            lastValid_ = false;
+        }
+    }
+
+    WidgetState PlotView::currentState() const {
+        // Disabled does not swap box colors: the rectangle must match the enabled appearance
+        // pixel-for-pixel, and only the content fades (see paintContent).
+        if (pressed_)  return WidgetState::Pressed;
+        if (hasFocus()) return WidgetState::Focused;
+        if (hovered_)  return WidgetState::Hover;
+        return WidgetState::Normal;
     }
 
     void PlotView::contentOrigin(float& cx, float& cy) const {
@@ -60,6 +86,13 @@ namespace Kit {
         contentSize(cw, ch);
         if (cw <= 0.0f || ch <= 0.0f) return;
 
+        const Theme& th = fc.GetTheme();
+        const bool dark = Themes::Luminance(th.surface) < 0.5f;
+        const Color4f defaultBlack{ 0.0f, 0.0f, 0.0f, 1.0f };
+
+        // Disabled content fades uniformly with the theme token; the box itself keeps its frame.
+        FrameCollector::OpacityGuard fade(fc, isEnabled() ? 1.0f : th.disabledContentOpacity);
+
         if (!verts_.empty())
             fc.AddTriangles(verts_.data(), verts_.size(), cx, cy);
 
@@ -76,7 +109,15 @@ namespace Kit {
             if (t.align == PlotTextAlign::Center)      tx -= tm.width * 0.5f;
             else if (t.align == PlotTextAlign::Right)  tx -= tm.width;
 
-            fc.AddText(t.text, font, tx, cy + t.y + tm.ascent, t.color);
+            // Only entries left at the struct's default black are theme-adapted;
+            // explicit colors (per entry or via SetTextColor) always win.
+            Color4f color = t.color;
+            if (color == defaultBlack) {
+                if (hasTextColor_) color = textColor_;
+                else if (dark) color = th.text;
+            }
+
+            fc.AddText(t.text, font, tx, cy + t.y + tm.ascent, color);
         }
     }
 
@@ -86,6 +127,7 @@ namespace Kit {
     void PlotView::SetOnMouseWheel(PlotMouseAction handler)   { onWheel_   = std::move(handler); }
 
     bool PlotView::OnMousePress(MouseEvent& e) {
+        if (!isEnabled()) return false;
         if (!onPress_) return false;
 
         float lx, ly;
@@ -107,6 +149,10 @@ namespace Kit {
     }
 
     bool PlotView::OnMouseMove(MouseEvent& e) {
+        // Hover without a held button changes nothing (no hover hint implemented):
+        // do not mutate state, do not request a redraw, and let the event bubble.
+        if (!isEnabled()) return false;
+        if (!held_) return false;
         if (!onMove_) return false;
 
         float lx, ly;
@@ -126,13 +172,13 @@ namespace Kit {
         me.modifiers = e.modifiers;
         onMove_(me);
 
-        if (!held_) return false;
-
         e.accept();
         return true;
     }
 
     bool PlotView::OnMouseRelease(MouseEvent& e) {
+        if (!isEnabled()) return false;
+
         held_ = false;
 
         if (!onRelease_) return false;
@@ -159,6 +205,7 @@ namespace Kit {
     }
 
     bool PlotView::OnMouseWheel(MouseEvent& e) {
+        if (!isEnabled()) return false;
         if (!onWheel_) return false;
 
         float lx, ly;

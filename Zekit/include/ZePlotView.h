@@ -69,7 +69,15 @@ namespace Kit {
         const std::vector<PlotText>& texts() const { return texts_; }
 
         /// @brief Clears vertices and text (keeps size and style; background still shows)
+        /// @note Requests a repaint so the view immediately switches to its empty state.
         void Clear();
+
+        /// @brief Sets the default text color for labels whose PlotText::color is left at its default black
+        /// @param c Explicit color; overrides the automatic dark-theme text color and is never replaced by it
+        void SetTextColor(const Color4f& c);
+
+        /// @brief Disables interaction and clears drag bookkeeping while keeping the painted box identical to the enabled state
+        void SetEnabled(bool enabled) override;
 
         // Content-area size
 
@@ -91,8 +99,8 @@ namespace Kit {
 
         /// @brief Sets the mouse-move callback
         /// @param handler Callback; pass empty to clear
-        /// Move events are consumed and trigger a frame only while a mouse button is held;
-        /// call window()->RequestRedraw() yourself for hover updates.
+        /// Move events are delivered and consumed only while a mouse button is held;
+        /// hover moves without a press return false without mutating state or requesting a redraw.
         void SetOnMouseMove(PlotMouseAction handler);
 
         /// @brief Sets the mouse-release callback
@@ -114,6 +122,9 @@ namespace Kit {
         /// @brief Default style uses the theme's plot section (t.plot)
         const BoxStyle& themeBox(const Theme& t) const override;
 
+        /// @brief Keeps the box colors identical to the enabled state while disabled (content fading is handled separately)
+        WidgetState currentState() const override;
+
         // Event virtual functions: convert window coordinates to content-area local then forward to callbacks.
         // Return value = whether consumed (true means no further bubbling, and one frame request is triggered).
         bool OnMousePress(MouseEvent& e) override;
@@ -131,6 +142,9 @@ namespace Kit {
 
         std::vector<PlotVertex> verts_;   /// < Triangle vertices to paint this frame
         std::vector<PlotText>   texts_;   /// < Text labels to paint this frame
+
+        Color4f textColor_{ 0.0f, 0.0f, 0.0f, 1.0f };  /// < Explicit default text color (overrides dark-theme adaptation)
+        bool    hasTextColor_ = false;                 /// < Whether SetTextColor was called
 
         // Mouse callbacks (std::function is movable, moved along with this class's implicit move constructor by AddWidget)
         PlotMouseAction onPress_;      /// < Press callback
