@@ -116,6 +116,9 @@ namespace Kit {
         bool isInteractive() const { return interactive_; }
         // Whether a click on empty card area also closes it (default true; interactive only).
         void SetClickToClose(bool on);
+        // Pause the auto-close countdown while a card is hovered (default off; ToastNotifier enables it).
+        void SetPauseOnHover(bool on);
+        bool pausesOnHover() const { return pauseOnHover_; }
 
         // Sound: System uses MessageBeep mapped by level; Custom uses a wav file or function.
         // Call SetSound before showing the toast; the mode applies to subsequent toasts.
@@ -186,6 +189,9 @@ namespace Kit {
             ToastLevel  level = ToastLevel::Info;
             long long   bornMs = 0;        // Creation time in steady_clock milliseconds
             int         durationMs = 2200; // <= 0 = persistent
+            long long   pausedAtMs = 0;
+            long long   pausedTotalMs = 0;
+            bool        paused = false;
         };
 
         // Outer rect of one message.
@@ -202,7 +208,8 @@ namespace Kit {
         // drawn and what is clicked can never diverge.
         struct StackGeom {
             float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;
-            std::vector<RowRect> rows;   // One rect per message, in items_ order
+            std::vector<RowRect> rows;   // One rect per message, top to bottom
+            std::vector<std::size_t> itemIndex;   // rows[i] belongs to items_[itemIndex[i]]
             bool  valid = false;
         };
 
@@ -246,6 +253,9 @@ namespace Kit {
         void removeAt(std::size_t idx);
         // Play the notification sound (called from Show; silent outside Windows).
         void playSound(ToastLevel level);
+        std::size_t visualToItemIndex(std::size_t row) const;
+        void syncHoverPause() const;
+        long long effectiveAge(const Item& it, long long nowMs) const;
 
         // ---- Messages (mutable: const rendering prunes expired entries, see stepAnimation) ----
         mutable std::vector<Item> items_;
@@ -285,6 +295,7 @@ namespace Kit {
         float   minWidth_ = 300.0f;        // Minimum strip width, injected by the theme
         Color4f closeGlyph_{ 0, 0, 0, 0 };
         Color4f closeHoverBg_{ 0, 0, 0, 0 };
+        bool    pauseOnHover_ = false;
 
         // ---- Hover and press state (mutable: read during const painting) ----
         mutable bool hoverAny_ = false;    // Pointer is over a card (visual only; timers keep running)

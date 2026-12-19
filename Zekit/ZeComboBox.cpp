@@ -406,9 +406,13 @@ namespace Kit {
 
         if (!paintsOnTop()) return false;
 
-        const PopupGeom g = computePopup();
-        if (g.w <= 0.0f || g.h <= 0.0f) return false;
-        return px >= g.x && px < g.x + g.w && py >= g.y && py < g.y + g.h;
+        // Self-paint fallback: claim the whole host while open so outside presses reach OnMousePress.
+        if (Window* w = window()) {
+            return px >= 0.0f && py >= 0.0f
+                && px < static_cast<float>(w->width())
+                && py < static_cast<float>(w->height());
+        }
+        return false;
     }
 
     void ComboBox::ApplyTheme(const Theme& t) {
@@ -437,7 +441,14 @@ namespace Kit {
         if (!isEnabled()) { pressedInFace_ = pressedInPopup_ = false; return false; }
         if (e.button != MouseButton::Left) return false;
 
-        if (open_ && onPopupPress(e)) return true;
+        if (open_) {
+            if (onPopupPress(e)) return true;
+            if (!popupOverlayVisible()) {
+                Close();
+                e.accept();
+                return true;
+            }
+        }
 
         if (!Widget::HitTest(e.x, e.y)) return false;
         pressedInFace_ = true;

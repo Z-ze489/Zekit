@@ -459,8 +459,13 @@ namespace Kit {
         if (Widget::HitTest(px, py)) return true;
         if (!paintsOnTop()) return false;
 
-        const PopupGeom g = computePopup();
-        return drawutil::HitRect(px, py, g.x, g.y, g.w, g.h);
+        // Self-paint fallback: claim the whole host while open so outside presses reach OnMousePress.
+        if (Window* w = window()) {
+            return px >= 0.0f && py >= 0.0f
+                && px < static_cast<float>(w->width())
+                && py < static_cast<float>(w->height());
+        }
+        return false;
     }
 
     float DateTimePicker::hintWidth() const {

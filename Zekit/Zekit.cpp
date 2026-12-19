@@ -1038,18 +1038,37 @@ namespace Kit {
             if (!win) return false;
 
             if (!m_enabled) {
+                bool overlayClaims = false;
                 switch (e.kind) {
                 case Plat::EventKind::MouseMove:
-                case Plat::EventKind::MouseLeave:
                 case Plat::EventKind::MouseDown:
                 case Plat::EventKind::MouseUp:
-                case Plat::EventKind::MouseWheel:
-                case Plat::EventKind::KeyDown:
-                case Plat::EventKind::KeyUp:
-                case Plat::EventKind::CharInput:
-                    return true;
+                case Plat::EventKind::MouseWheel: {
+                    Widget* hit = Kit::HitTest::Topmost(
+                        std::span<Widget* const>(m_widgets.data(), m_widgets.size()),
+                        e.x, e.y);
+                    for (Widget* w = hit; w; w = w->parent()) {
+                        if (w->paintsOnTop()) { overlayClaims = true; break; }
+                    }
+                    break;
+                }
                 default:
                     break;
+                }
+                if (!overlayClaims) {
+                    switch (e.kind) {
+                    case Plat::EventKind::MouseMove:
+                    case Plat::EventKind::MouseLeave:
+                    case Plat::EventKind::MouseDown:
+                    case Plat::EventKind::MouseUp:
+                    case Plat::EventKind::MouseWheel:
+                    case Plat::EventKind::KeyDown:
+                    case Plat::EventKind::KeyUp:
+                    case Plat::EventKind::CharInput:
+                        return true;
+                    default:
+                        break;
+                    }
                 }
             }
 

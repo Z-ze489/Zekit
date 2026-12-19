@@ -224,6 +224,14 @@ namespace Kit {
         RequestWindowRedraw();
     }
 
+    void Toast::SetPauseOnHover(bool on) {
+        if (pauseOnHover_ == on) return;
+        pauseOnHover_ = on;
+        syncHoverPause();
+        requestRepaint();
+        RequestWindowRedraw();
+    }
+
     void Toast::SetSound(ToastSound mode) {
         sound_ = mode;
         RequestWindowRedraw();
@@ -343,13 +351,46 @@ namespace Kit {
     }
 
     void Toast::removeAt(std::size_t idx) {
-        if (idx >= items_.size()) return;
-        items_.erase(items_.begin() + static_cast<std::ptrdiff_t>(idx));
+        const std::size_t itemIdx = visualToItemIndex(idx);
+        if (itemIdx >= items_.size()) return;
+        items_.erase(items_.begin() + static_cast<std::ptrdiff_t>(itemIdx));
         hoverRow_ = -1;
         hoverClose_ = false;
         pressedCloseRow_ = -1;
         pressedBody_ = false;
         requestRepaint();
+    }
+
+    std::size_t Toast::visualToItemIndex(std::size_t row) const {
+        if (items_.empty()) return 0;
+        if (row >= items_.size()) row = items_.size() - 1;
+        const bool topAnchored = (place_ == ToastPlace::TopCenter
+            || place_ == ToastPlace::TopLeft || place_ == ToastPlace::TopRight
+            || place_ == ToastPlace::Center);
+        return topAnchored ? (items_.size() - 1 - row) : row;
+    }
+
+    void Toast::syncHoverPause() const {
+        const long long now = detail::NowMs();
+        for (std::size_t i = 0; i < items_.size(); ++i) {
+            Item& it = items_[i];
+            const bool shouldPause = pauseOnHover_ && hoverAny_ && hoverRow_ >= 0
+                && static_cast<std::size_t>(hoverRow_) == visualToItemIndex(i);
+            if (shouldPause && !it.paused) {
+                it.paused = true;
+                it.pausedAtMs = now;
+            }
+            else if (!shouldPause && it.paused) {
+                it.pausedTotalMs += std::max(0LL, now - it.pausedAtMs);
+                it.paused = false;
+                it.pausedAtMs = 0;
+            }
+        }
+    }
+
+    long long Toast::effectiveAge(const Item& it, long long nowMs) const {
+        if (it.paused) return it.pausedAtMs - it.bornMs - it.pausedTotalMs;
+        return nowMs - it.bornMs - it.pausedTotalMs;
     }
 
     const BoxStyle& Toast::themeBox(const Theme& t) const {
@@ -485,11 +526,18 @@ namespace Kit {
         if (winW > 0.0f) w = std::min(w, std::max(1.0f, winW - margin_ * 2.0f));
         w = std::max(w, 1.0f);
 
+        const bool topAnchored = (place_ == ToastPlace::TopCenter
+            || place_ == ToastPlace::TopLeft || place_ == ToastPlace::TopRight
+            || place_ == ToastPlace::Center);
+        std::vector<std::size_t> order(items_.size());
+        for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+        if (topAnchored) std::reverse(order.begin(), order.end());
+
         std::vector<float> hs;
         hs.reserve(items_.size());
         float totalH = 0.0f;
-        for (const Item& it : items_) {
-            const float h = itemHeight(it, w);
+        for (std::size_t idx : order) {
+            const float h = itemHeight(items_[idx], w);
             hs.push_back(h);
             totalH += h;
         }
@@ -513,6 +561,7 @@ namespace Kit {
         g.x = x; g.y = y; g.w = w; g.h = totalH;
 
         float cy = y;
+        g.itemIndex = order;
         for (float h : hs) {
             g.rows.push_back(RowRect{ x, cy, w, h });
             cy += h + itemGap_;
@@ -523,7 +572,7 @@ namespace Kit {
 
     float Toast::alphaOf(const Item& it, long long nowMs) const {
         const float fade = static_cast<float>(fadeMs_ > 0 ? fadeMs_ : 1);
-        const long long age = nowMs - it.bornMs;
+        const long long age = effectiveAge(it, nowMs);
         if (age < 0) return 0.0f;
 
         if (age < fadeMs_)
@@ -538,10 +587,12 @@ namespace Kit {
     }
 
     long long Toast::nextFrameDelayMs(long long nowMs) const {
+        syncHoverPause();
         const long long fade = static_cast<long long>(fadeMs_ > 0 ? fadeMs_ : 1);
         long long best = -1;
         for (const Item& it : items_) {
-            const long long age = nowMs - it.bornMs;
+            if (it.paused) continue;
+            const long long age = effectiveAge(it, nowMs);
             long long d = -1;
             if (age < 0) {
                 d = 0;
@@ -565,12 +616,13 @@ namespace Kit {
     }
 
     void Toast::stepAnimation() const {
+        syncHoverPause();
         const long long now = detail::NowMs();
 
         items_.erase(
             std::remove_if(items_.begin(), items_.end(),
-                [now](const Item& it) {
-                    return it.durationMs > 0 && (now - it.bornMs) >= it.durationMs;
+                [this, now](const Item& it) {
+                    return it.durationMs > 0 && effectiveAge(it, now) >= it.durationMs;
                 }),
             items_.end());
 
@@ -582,10 +634,12 @@ namespace Kit {
 
     bool Toast::wantsAnimationFrame() const {
         if (items_.empty()) return false;
+        syncHoverPause();
         const long long now = detail::NowMs();
         const long long fade = static_cast<long long>(fadeMs_ > 0 ? fadeMs_ : 1);
         for (const Item& it : items_) {
-            const long long age = now - it.bornMs;
+            if (it.paused) continue;
+            const long long age = effectiveAge(it, now);
             if (age < fade) return true;   // 淡入中（含 age < 0）
             if (it.durationMs > 0) {
                 const long long remain = static_cast<long long>(it.durationMs) - age;
@@ -675,6 +729,7 @@ namespace Kit {
         hoverAny_ = true;
         hoverRow_ = row;
         hoverClose_ = onClose;
+        syncHoverPause();
         if (changed) requestRepaint();
         return false;
     }
@@ -711,6 +766,7 @@ namespace Kit {
         hoverRow_ = -1;
         hoverClose_ = false;
         pressedBody_ = false;
+        syncHoverPause();
         requestRepaint();
     }
 
@@ -751,7 +807,8 @@ namespace Kit {
 
         const std::size_t n = std::min(items_.size(), g.rows.size());
         for (std::size_t i = 0; i < n; ++i) {
-            const Item& it = items_[i];
+            const std::size_t itemIdx = (i < g.itemIndex.size()) ? g.itemIndex[i] : i;
+            const Item& it = items_[itemIdx];
             const RowRect& r = g.rows[i];
 
             const float a = alphaOf(it, now);

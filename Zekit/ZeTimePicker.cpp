@@ -416,9 +416,13 @@ namespace Kit {
         if (Widget::HitTest(px, py)) return true;
         if (!popupActive() || popupOverlayVisible()) return false;
 
-        const PopupGeom g = computePopup();
-        if (g.w <= 0.0f || g.h <= 0.0f) return false;
-        return px >= g.x && px < g.x + g.w && py >= g.y && py < g.y + g.h;
+        // Self-paint fallback: claim the whole host while open so outside presses reach OnMousePress.
+        if (Window* w = window()) {
+            return px >= 0.0f && py >= 0.0f
+                && px < static_cast<float>(w->width())
+                && py < static_cast<float>(w->height());
+        }
+        return false;
     }
 
     void TimePicker::ApplyTheme(const Theme& t) {

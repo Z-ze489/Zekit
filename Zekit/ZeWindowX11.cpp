@@ -1674,17 +1674,8 @@ namespace Plat {
 	}
 
 	void X11Window::Impl::HandleEvent(XEvent& ev) {
-		if (m_disabled) {
-			switch (ev.type) {
-			case MotionNotify: case ButtonPress: case ButtonRelease:
-			case EnterNotify: case LeaveNotify:
-			case KeyPress: case KeyRelease:
-				return;
-			default:
-				break;
-			}
-		}
-
+		// Disabled windows still deliver input to the host so overlay widgets can
+		// claim it; non-overlay input is discarded in Window's disabled gate.
 		switch (ev.type) {
 
 		case ConfigureNotify: {
@@ -1713,7 +1704,7 @@ namespace Plat {
 			m_lastMouseX = ev.xmotion.x;
 			m_lastMouseY = ev.xmotion.y;
 
-			if (m_borderless && m_borderlessResize && !m_minimized &&
+			if (!m_disabled && m_borderless && m_borderlessResize && !m_minimized &&
 				!m_maximized && !m_fullscreen && !m_isChild && !m_popup) {
 				const int edge = ResizeEdgeAt(ev.xmotion.x, ev.xmotion.y);
 				if (edge >= 0) {
@@ -1772,7 +1763,7 @@ namespace Plat {
 				break;
 			}
 
-			if (b == 1) {
+			if (b == 1 && !m_disabled) {
 				const int edge = ResizeEdgeAt(ev.xbutton.x, ev.xbutton.y);
 				if (edge >= 0 && SendNetWmMoveResize(edge))
 					break;   // resize started: do not emit MouseDown

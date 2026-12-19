@@ -52,7 +52,7 @@ namespace Kit {
             case NotifyAnchor::BottomRight: return ToastPlace::BottomRight;
             case NotifyAnchor::Custom:
             default:
-                return ToastPlace::BottomRight;
+                return ToastPlace::TopLeft;
             }
         }
 
@@ -943,10 +943,11 @@ namespace Kit {
             toast_->SetPlace(ToHostPlace(anchor_));
             toast_->SetMargin(margin_);
         } else {
-            toast_->SetPlace(ToastPlace::BottomRight);
+            toast_->SetPlace(ToHostPlace(anchor_));
             toast_->SetMargin(0.0f);
         }
 
+        toast_->SetPauseOnHover(pauseOnHover_);
         toast_->SetMaxVisible(maxVisible_);
         toast_->SetMaxWidth(maxWidth_);
         toast_->SetItemGap(itemGap_);
@@ -1135,6 +1136,7 @@ namespace Kit {
 #if defined(_WIN32)
         if (eng_) { eng_->ReapplyPlacement(); return; }
 #endif
+        pushOptions();
         syncWindow();
     }
 
@@ -1146,6 +1148,7 @@ namespace Kit {
 #if defined(_WIN32)
         if (eng_) { eng_->ReapplyPlacement(); return; }
 #endif
+        pushOptions();
         syncWindow();
     }
 
@@ -1225,7 +1228,10 @@ namespace Kit {
     void ToastNotifier::SetCustomSound(std::function<void()> fn) {
         customSound_ = std::move(fn);
     }
-    void ToastNotifier::SetPauseOnHover(bool on) { pauseOnHover_ = on; }
+    void ToastNotifier::SetPauseOnHover(bool on) {
+        pauseOnHover_ = on;
+        if (toast_) toast_->SetPauseOnHover(on);
+    }
 
     void ToastNotifier::SetClickThrough(bool on) {
         clickThrough_ = on;
