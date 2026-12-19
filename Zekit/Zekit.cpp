@@ -2,6 +2,7 @@
 #include "framework.h"
 
 #include "include/Zekit.h"
+#include "include/ZeLog.h"
 #include "ZePlatformWindow.h"
 #include "ZeRhiBackend.h"
 #include "ZeExternalBackend.h"
@@ -86,7 +87,7 @@ namespace {
         Kit::OverlayHost::Dismiss(w);
     }
 
-    std::string ThemeHex(const Kit::Color4f& c) {
+    [[maybe_unused]] std::string ThemeHex(const Kit::Color4f& c) {
         const auto ch = [](float v) {
             if (v < 0.0f) v = 0.0f;
             if (v > 1.0f) v = 1.0f;
@@ -453,9 +454,8 @@ namespace Kit {
                 }
                 if (!ok) return false;
 
-                std::cerr << "[Zekit] " << Rhi::ApiName(requested)
-                          << " init failed, falling back to " << Rhi::ApiName(landed)
-                          << "." << std::endl;
+                ZEKIT_LOGW("render", "%s init failed, falling back to %s.",
+                    Rhi::ApiName(requested), Rhi::ApiName(landed));
             }
             else {
             }
@@ -1524,8 +1524,8 @@ namespace Kit {
             BumpLayoutEpoch();
 
             if (Plat::TraceTheme())
-                std::cerr << "[Zekit/theme] ★ applyTheme：画布底色 " << ThemeHex(m_theme.bg)
-                << "（每帧 clear 用的就是它）\n";
+                ZEKIT_LOGD("theme", "★ applyTheme：画布底色 %s（每帧 clear 用的就是它）",
+                    ThemeHex(m_theme.bg).c_str());
         }
 
         Theme themeForPolarity(bool dark) const {
@@ -2199,9 +2199,10 @@ namespace Kit {
                 const unsigned rgb = (ch(canvas.r) << 16) | (ch(canvas.g) << 8) | ch(canvas.b);
                 if (rgb != lastRgb) {
                     lastRgb = rgb;
-                    std::cerr << "[Zekit/theme] ★ 本帧清屏色 " << ThemeHex(canvas)
-                        << "（" << W << "x" << H << "，交给后端的 r/g/b="
-                        << canvas.r << "," << canvas.g << "," << canvas.b << "）\n";
+                    ZEKIT_LOGD("theme", "★ 本帧清屏色 %s（%dx%d，交给后端的 r/g/b=%g,%g,%g）",
+                        ThemeHex(canvas).c_str(), static_cast<int>(W), static_cast<int>(H),
+                        static_cast<double>(canvas.r), static_cast<double>(canvas.g),
+                        static_cast<double>(canvas.b));
                 }
             }
             m_lastSwapSent = SwapIntervalForThisFrame();
@@ -4036,9 +4037,9 @@ namespace Kit {
             const std::string mode = env ? env : "";
             if (mode != "native" && BuiltinFileDialog::Available())
                 return BuiltinFileDialog::Show(*this, desc, out);
-            std::cerr << "[Zekit] ShowFileDialog：本平台没有原生文件对话框"
-                         "（Capability::NativeFileDialog 为假）。"
-                         "可以用 Kit::FileDropZone / 自己实现选择界面替代。\n";
+            ZEKIT_LOGW("filedialog",
+                "ShowFileDialog：本平台没有原生文件对话框（Capability::NativeFileDialog 为假）。"
+                "可以用 Kit::FileDropZone / 自己实现选择界面替代。");
             return false;
         }
         return m_impl->m_native->ShowFileDialog(desc, out);

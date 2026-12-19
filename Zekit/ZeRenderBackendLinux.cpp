@@ -18,6 +18,7 @@
 #include "ZeFontRenderer.h"
 #include "ZeImageStore.h"
 #include "ZeFrameCollector.h"
+#include "include/ZeLog.h"
 
 #include <iostream>
 #include <chrono>
@@ -87,7 +88,7 @@ namespace Rhi {
                 m_ctx.init(MakeVkNativeWindow(nativeHandle), m_gpu);
                 m_ctx.setClientSize(width, height);
             } catch (const std::exception& e) {
-                std::cerr << "[Zekit] Vulkan init failed: " << e.what() << std::endl;
+                ZEKIT_LOGE("render", "Vulkan init failed: %s", e.what());
                 m_ctx.cleanup();
                 return false;
             }

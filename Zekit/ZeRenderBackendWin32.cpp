@@ -17,6 +17,7 @@
 #include "ZeImageStore.h"
 #include "ZeFrameCollector.h"
 #include "ZeTextureSink.h"
+#include "include/ZeLog.h"
 
 #include <iostream>
 
@@ -177,10 +178,7 @@ namespace Rhi {
                 m_ctx.init(nw, m_gpu);
                 m_ctx.setClientSize(width, height);
             } catch (const std::exception& e) {
-                std::cerr << "[Zekit] Vulkan init failed: " << e.what() << std::endl;
-                OutputDebugStringA("[Zekit] Vulkan init failed: ");
-                OutputDebugStringA(e.what());
-                OutputDebugStringA("\n");
+                ZEKIT_LOGE("render", "Vulkan init failed: %s", e.what());
                 m_ctx.cleanup();
                 return false;
             }
@@ -296,10 +294,7 @@ namespace Rhi {
                 m_ctx.setClearAlpha(m_clearAlpha);
                 m_ctx.init(GetModuleHandle(nullptr), static_cast<HWND>(nativeHandle), m_gpu);
             } catch (const std::exception& e) {
-                std::cerr << "[Zekit] D3D12 init failed: " << e.what() << std::endl;
-                OutputDebugStringA("[Zekit] D3D12 init failed: ");
-                OutputDebugStringA(e.what());
-                OutputDebugStringA("\n");
+                ZEKIT_LOGE("render", "D3D12 init failed: %s", e.what());
                 m_ctx.cleanup();
                 return false;
             }
