@@ -418,6 +418,24 @@ namespace Kit {
         RequestWindowRedraw();
     }
 
+    void CodeEditor::SetCurrentLineHighlight(bool on) {
+        if (currentLineHighlight_ == on) return;
+        currentLineHighlight_ = on;
+        RequestWindowRedraw();
+    }
+
+    void CodeEditor::SetIndentGuides(bool on) {
+        if (indentGuides_ == on) return;
+        indentGuides_ = on;
+        RequestWindowRedraw();
+    }
+
+    void CodeEditor::SetBracketMatch(bool on) {
+        if (bracketMatch_ == on) return;
+        bracketMatch_ = on;
+        RequestWindowRedraw();
+    }
+
     float CodeEditor::leadingContentInset() const {
         float inset = (foldable_ && foldColumn_) ? 14.0f : 0.0f;
         if (!showLineNumbers_) return inset;
@@ -888,6 +906,169 @@ namespace Kit {
             const TextMetrics segTm = fc.MeasureText(seg, textStyle_.font);
             paintTextAt(fc, seg, x, ly, segTm, tcs);
             x += segTm.width;
+        }
+    }
+
+    void CodeEditor::paintBackdrop(FrameCollector& fc,
+        float blockOffsetX, float blockOffsetY) const {
+        (void)blockOffsetX;
+        if (!layout().valid || layout().lines.empty() || layout().lineHeight <= 0.0f) return;
+        paintCurrentLine(fc, blockOffsetY);
+        paintIndentGuides(fc, blockOffsetY);
+        paintBracketMatch(fc, blockOffsetY);
+    }
+
+    void CodeEditor::paintCurrentLine(FrameCollector& fc, float offY) const {
+        if (!currentLineHighlight_) return;
+        const Theme& th = fc.GetTheme();
+        const bool dark = Themes::Luminance(th.bg) < 0.5f;
+        const Color4f band = th.primary.withAlpha(dark ? 0.08f : 0.06f);
+        const EditLine& ln = layout().lines[caretLineIndex()];
+        const float ly = layout().areaY + offY + ln.top - scrollY();
+        if (ly + layout().lineHeight < layout().areaY || ly > layout().areaY + layout().areaH) return;
+        const float x = layout().areaX + 4.0f;
+        const float w = layout().areaW - 8.0f;
+        if (w <= 0.0f) return;
+        fc.AddRect(x, ly, w, layout().lineHeight, band, 3.0f);
+    }
+
+    void CodeEditor::paintIndentGuides(FrameCollector& fc, float offY) const {
+        if (!indentGuides_) return;
+        const Theme& th = fc.GetTheme();
+        const Color4f guideCol = th.border.withAlpha(0.55f);
+        const int tw = std::max(1, tabWidth_);
+        const float stepW = fc.MeasureText(std::string(static_cast<std::size_t>(tw), ' '),
+            textStyle_.font).width;
+        if (stepW <= 0.0f) return;
+        const float viewTop = layout().areaY;
+        const float viewBottom = layout().areaY + layout().areaH;
+        const std::string_view all(text_);
+
+        for (const EditLine& ln : layout().lines) {
+            const float ly = layout().areaY + offY + ln.top - scrollY();
+            if (ly + layout().lineHeight < viewTop || ly > viewBottom) continue;
+            int cols = 0;
+            bool hasContent = false;
+            for (std::size_t i = ln.begin; i < ln.end; ++i) {
+                const char c = all[i];
+                if (c == ' ') {
+                    ++cols;
+                } else if (c == '\t') {
+                    cols = ((cols / tw) + 1) * tw;
+                } else {
+                    hasContent = true;
+                    break;
+                }
+            }
+            if (!hasContent) continue;               // blank / whitespace-only segment
+            const int levels = cols / tw;
+            if (levels <= 0) continue;
+            const float lx = layout().areaX
+                + drawutil::LineAlignX(textStyle_.hAlign, layout().areaW, ln.width) - scrollX();
+            for (int lv = 1; lv <= levels; ++lv) {
+                const float gx = std::floor(lx + static_cast<float>(lv) * stepW);
+                if (gx < layout().areaX - 1.0f || gx > layout().areaX + layout().areaW) continue;
+                fc.AddRect(gx, ly, 1.0f, layout().lineHeight, guideCol);
+            }
+        }
+    }
+
+    bool CodeEditor::findBracketPair(std::size_t& openOff, std::size_t& closeOff) const {
+        const std::size_t n = text_.size();
+        const std::size_t caret = std::min(caretByte(), n);
+        auto isOpen = [](char c) { return c == '(' || c == '[' || c == '{'; };
+        auto isClose = [](char c) { return c == ')' || c == ']' || c == '}'; };
+        auto isBracket = [&](char c) { return isOpen(c) || isClose(c); };
+        auto matches = [](char o, char c) {
+            return (o == '(' && c == ')') || (o == '[' && c == ']') || (o == '{' && c == '}');
+        };
+
+        std::size_t target = n;
+        if (caret > 0 && isBracket(text_[caret - 1]))
+            target = caret - 1;
+        else if (caret < n && isBracket(text_[caret]))
+            target = caret;
+        if (target == n) return false;
+
+        enum class State { Code, LineComment, BlockComment, String, Char };
+        State st = State::Code;
+        struct OpenBracket { char ch; std::size_t off; };
+        std::vector<OpenBracket> stack;
+
+        for (std::size_t i = 0; i < n; ++i) {
+            const char c = text_[i];
+            const char next = (i + 1 < n) ? text_[i + 1] : '\0';
+            if (st == State::LineComment) {
+                if (c == '\n') st = State::Code;
+                continue;
+            }
+            if (st == State::BlockComment) {
+                if (c == '*' && next == '/') { st = State::Code; ++i; }
+                continue;
+            }
+            if (st == State::String || st == State::Char) {
+                if (c == '\\') { ++i; continue; }
+                if (c == '\n') { st = State::Code; continue; }
+                if ((st == State::String && c == '"') || (st == State::Char && c == '\''))
+                    st = State::Code;
+                continue;
+            }
+            if (c == '/' && next == '/') { st = State::LineComment; ++i; continue; }
+            if (c == '/' && next == '*') { st = State::BlockComment; ++i; continue; }
+            if (c == '"') { st = State::String; continue; }
+            if (c == '\'') { st = State::Char; continue; }
+            if (isOpen(c)) {
+                stack.push_back({ c, i });
+                continue;
+            }
+            if (isClose(c)) {
+                if (!stack.empty() && matches(stack.back().ch, c)) {
+                    const OpenBracket ob = stack.back();
+                    stack.pop_back();
+                    if (ob.off == target || i == target) {
+                        openOff = ob.off;
+                        closeOff = i;
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    void CodeEditor::paintBracketMatch(FrameCollector& fc, float offY) const {
+        if (!bracketMatch_) return;
+        std::size_t openOff = 0, closeOff = 0;
+        if (!findBracketPair(openOff, closeOff)) return;
+
+        const Theme& th = fc.GetTheme();
+        const Color4f blockCol = th.primary.withAlpha(0.25f);
+        const Color4f edgeCol = th.primary.withAlpha(0.30f);
+        const float viewTop = layout().areaY;
+        const float viewBottom = layout().areaY + layout().areaH;
+        const std::string_view all(text_);
+
+        const std::size_t offs[2] = { openOff, closeOff };
+        for (std::size_t oi = 0; oi < 2; ++oi) {
+            const std::size_t off = offs[oi];
+            if (off >= text_.size()) continue;
+            for (const EditLine& ln : layout().lines) {
+                if (off < ln.begin || off >= ln.end) continue;
+                const float ly = layout().areaY + offY + ln.top - scrollY();
+                if (ly + layout().lineHeight < viewTop || ly > viewBottom) break;
+                const float lx = layout().areaX
+                    + drawutil::LineAlignX(textStyle_.hAlign, layout().areaW, ln.width) - scrollX();
+                const float x = lx + linePrefixWidth(fc, ln, off);
+                const float cw = std::max(1.0f, fc.MeasureText(
+                    all.substr(off, 1), textStyle_.font).width);
+                const float lh = layout().lineHeight;
+                const float edgeH = std::min(2.0f, lh);
+                // Keep the block and the bottom edge from overlapping (alpha would stack up).
+                if (lh > edgeH)
+                    fc.AddRect(x, ly, cw, lh - edgeH, blockCol, 2.0f);
+                fc.AddRect(x, ly + lh - edgeH, cw, edgeH, edgeCol);
+                break;
+            }
         }
     }
 

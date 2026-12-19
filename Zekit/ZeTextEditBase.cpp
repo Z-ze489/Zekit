@@ -1245,6 +1245,7 @@ namespace Kit {
         // Clip to the content rect (inside padding and any leading gutter): horizontal/vertical
         // scrolling must never draw text into the padding or over the border.
         fc.PushClip(cx, cy, cw, ch);
+        paintBackdrop(fc, offX, offY);
         paintMatchHighlights(fc, offX, offY);
         paintSelection(fc, offX, offY);
         paintLines(fc, offX, offY);

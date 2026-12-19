@@ -129,6 +129,20 @@ namespace Kit {
         /// @brief Theme injection: sets the background to the code area colors + re-injects each token color
         void ApplyTheme(const Theme& t) override;
 
+        // Visual polish switches (all on by default; with all three off the painted result is unchanged).
+
+        /// @brief Highlights the caret's row across the text area (default true)
+        void SetCurrentLineHighlight(bool on);
+        bool isCurrentLineHighlight() const { return currentLineHighlight_; }
+
+        /// @brief Draws one 1px vertical guide per indentation level (default true)
+        void SetIndentGuides(bool on);
+        bool isIndentGuides() const { return indentGuides_; }
+
+        /// @brief Highlights the bracket pair adjacent to the caret (default true)
+        void SetBracketMatch(bool on);
+        bool isBracketMatch() const { return bracketMatch_; }
+
         // Line-number gutter (default on): painted in the leading strip with theme code.gutterBackground /
         // code.lineNumber, separated from the code area (a soft-wrapped logical line shows one number).
 
@@ -274,6 +288,10 @@ namespace Kit {
             std::string_view body, float lx, float ly,
             const TextMetrics& tm, const ColorSet& cs) const override;
 
+        /// @brief Current-line band, indent guides and bracket-pair decoration (painted behind text)
+        void paintBackdrop(FrameCollector& fc,
+            float blockOffsetX, float blockOffsetY) const override;
+
         /// @brief Theme box takes the codeEditor section
         const BoxStyle& themeBox(const Theme& t) const override;
         /// @brief Theme text takes the codeEditor section
@@ -312,6 +330,12 @@ namespace Kit {
         void clampCaretVisible();
         void revealCaretLine(int line);
 
+        // ---- Visual polish internals ----
+        void paintCurrentLine(FrameCollector& fc, float offY) const;
+        void paintIndentGuides(FrameCollector& fc, float offY) const;
+        void paintBracketMatch(FrameCollector& fc, float offY) const;
+        bool findBracketPair(std::size_t& openOff, std::size_t& closeOff) const;
+
         // ---- Find bar internals ----
         void refreshFindMatches(bool selectCurrent);
         void restoreFindSelection();
@@ -345,6 +369,9 @@ namespace Kit {
         bool    wordWrap_ = true;              /// < soft wrap switch
         bool    showLineNumbers_ = true;       /// < paint the leading line-number gutter
         bool    autoHeight_ = false;           /// < height adapts to wrapping result (fixed line count by default)
+        bool    currentLineHighlight_ = true;  /// < highlight the caret row
+        bool    indentGuides_ = true;          /// < draw indentation guides
+        bool    bracketMatch_ = true;          /// < highlight the bracket pair next to the caret
         bool    foldable_ = false;             /// < folding enabled (default off; off state is pixel-identical)
         bool    foldColumn_ = false;           /// < 14px fold column left of the number gutter
         std::map<int, int> folded_;            /// < collapsed blocks: head line -> tail line (inclusive)
