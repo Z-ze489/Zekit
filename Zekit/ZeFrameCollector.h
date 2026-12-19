@@ -189,6 +189,10 @@ namespace Kit {
         // so this yields the same batch split as individual RegisterBatch calls.
         void AppendFragment(const Fragment& f);
 
+        // Append another collector's geometry translated by (dx, dy); positions and SDF centers move, all other data is kept.
+        // Used by the built-in canvas surface to map host client coordinates into the canvas-local surface.
+        void AppendTranslated(const FrameCollector& src, float dx, float dy);
+
         // Enter "record into fragment" mode: swaps this collector's three containers with those of f.
         // Must be paired with EndCapture on the same f.
         void BeginCapture(Fragment& f);
