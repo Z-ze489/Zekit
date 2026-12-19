@@ -452,9 +452,13 @@ namespace Kit {
                         m_renderBackend.reset();
                     }
                 }
-                if (!ok) return false;
+                if (!ok) {
+                    ZEKIT_LOGE("render", "all render backends failed (requested %s)",
+                        Rhi::ApiName(requested));
+                    return false;
+                }
 
-                ZEKIT_LOGW("render", "%s init failed, falling back to %s.",
+                ZEKIT_LOGI("render", "%s init failed, falling back to %s.",
                     Rhi::ApiName(requested), Rhi::ApiName(landed));
             }
             else {

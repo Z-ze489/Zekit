@@ -88,7 +88,7 @@ namespace Rhi {
                 m_ctx.init(MakeVkNativeWindow(nativeHandle), m_gpu);
                 m_ctx.setClientSize(width, height);
             } catch (const std::exception& e) {
-                ZEKIT_LOGE("render", "Vulkan init failed: %s", e.what());
+                ZEKIT_LOGI("render", "Vulkan unavailable (%s), falling back to OpenGL", e.what());
                 m_ctx.cleanup();
                 return false;
             }
