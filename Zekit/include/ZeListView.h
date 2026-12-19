@@ -43,6 +43,7 @@
 #pragma once
 #include "ZeScrollView.h"
 #include "ZeSelfAction.h"
+#include "ZeIcon.h"      // Kit::IconGlyph
 #include "ZeTextStyle.h"
 #include "ZeTextWidget.h"   // TextOverflow
 #include "ZeTheme.h"   // the StyleSlot return type
@@ -92,6 +93,18 @@ namespace Kit {
         /// @brief Text of the currently selected item (empty string when nothing is selected)
         const std::string& selectedText() const;
 
+        // Row icons (persistent data)
+
+        /// @brief Sets the leading 16px glyph of a row (`IconGlyph::None` clears it; out of range ignored)
+        /// @note `SetItems` resets all row icons and icon color overrides.
+        void SetItemIcon(std::size_t index, IconGlyph g);
+        /// @brief Glyph of a row (out of range returns `IconGlyph::None`)
+        IconGlyph itemIcon(std::size_t index) const;
+        /// @brief Per-row glyph color override (default: theme `icon.color`)
+        void SetItemIconColor(std::size_t index, Color4f c);
+        /// @brief Clears a row's glyph color override (back to theme `icon.color`)
+        void ClearItemIconColor(std::size_t index);
+
         // Callbacks (fired only on the user path)
 
         /// @brief Sets the selection-changed callback (sender + new index)
@@ -100,6 +113,11 @@ namespace Kit {
         /// @brief Sets the selection-changed callback (sender-only form;
         /// dispatch calls the payload version first, then this one)
         void SetOnSelectionChanged(SelfAction cb) { onSelSelf_ = std::move(cb); }
+
+        /// @brief Sets the item activation callback (payload: item index); fired on double-click or Enter
+        void SetOnItemActivated(SelfAction1<int> cb) { onAct_ = std::move(cb); }
+        /// @brief Sender-only activation callback; dispatched after the payload form
+        void SetOnItemActivated(SelfAction cb) { onActSelf_ = std::move(cb); }
 
         // -------------------------------------------------------------------
         // Appearance
@@ -167,14 +185,25 @@ namespace Kit {
         void selectByUser(int index);
         /// @brief Fires the registered selection callbacks (payload version first, then sender version)
         void notifySelection(int index);
+        /// @brief Fires the registered activation callbacks (payload version first, then sender version)
+        void notifyActivated(int index);
+        /// @brief Pushes the stored icon / effective icon color onto row widget `index`
+        void applyRowIcon(std::size_t index);
 
         // ---- Data ----
         std::vector<std::string> items_;   /// < item text
         std::vector<Widget*>     rows_;    /// < row widgets (borrowed; heap object addresses are stable)
+        std::vector<IconGlyph>   itemIcons_;        /// < per-item leading glyph (parallel to items_)
+        std::vector<Color4f>     itemIconColors_;   /// < per-item glyph color overrides
+        std::vector<bool>        itemIconColorSet_; /// < whether the override is active
 
         // ---- Selection state ----
         int selected_ = -1;
         int pressedRow_ = -1;   /// < which row the press landed on (selection is committed on release)
+        long long lastClickMs_ = 0;   /// < last committed click timestamp (double-click detection)
+        int  lastClickRow_ = -1;      /// < last committed click row (-1 = none)
+        float lastClickX_ = 0.0f;
+        float lastClickY_ = 0.0f;
         Color4f focusColor_{ 0.0f, 0.0f, 0.0f, 0.0f };   /// < focus ring color (theme primary)
 
         // ---- Appearance ----
@@ -189,10 +218,14 @@ namespace Kit {
         Color4f borderColor_{ 0, 0, 0, 0 };
         float   borderWidth_ = 0.0f;
         float   radius_ = 0.0f;
+        Color4f iconColor_{ 0.0f, 0.0f, 0.0f, 1.0f };   /// < default row glyph color (theme icon.color)
+        float   iconStroke_ = 1.6f;                     /// < row glyph stroke (theme icon.stroke)
 
         // ---- Callbacks ----
         SelfAction1<int> onSel_;
         SelfAction       onSelSelf_;
+        SelfAction1<int> onAct_;
+        SelfAction       onActSelf_;
     };
 
 } // namespace Kit
