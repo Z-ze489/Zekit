@@ -13,6 +13,7 @@
 #include <timeapi.h>
 
 #include "include/ZeImageDecoder.h"
+#include "include/ZeLog.h"
 
 #include <algorithm>
 #include <chrono>
@@ -1608,8 +1609,8 @@ namespace Plat {
 		if (!m_impl->m_oleReady) {
 			const HRESULT hr = ::OleInitialize(nullptr);
 			if (FAILED(hr)) {
-				std::cerr << "[Zekit/win32] 文件对话框不可用：OLE 初始化失败 HRESULT=0x"
-					<< std::hex << static_cast<unsigned long>(hr) << std::dec << "\n";
+				ZEKIT_LOGW("filedialog", "文件对话框不可用：OLE 初始化失败 HRESULT=0x%lX",
+					static_cast<unsigned long>(hr));
 				return false;
 			}
 			scopedOle = true;
@@ -1624,8 +1625,8 @@ namespace Plat {
 		HRESULT hr = ::CoCreateInstance(saving ? CLSID_FileSaveDialog : CLSID_FileOpenDialog,
 			nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg));
 		if (FAILED(hr) || !dlg) {
-			std::cerr << "[Zekit/win32] 文件对话框不可用：CoCreateInstance 失败 HRESULT=0x"
-				<< std::hex << static_cast<unsigned long>(hr) << std::dec << "\n";
+			ZEKIT_LOGW("filedialog", "文件对话框不可用：CoCreateInstance 失败 HRESULT=0x%lX",
+				static_cast<unsigned long>(hr));
 			return false;
 		}
 		struct ComRelease {
@@ -2171,7 +2172,7 @@ namespace Plat {
 			if (!hBig && hSmall) hBig = hSmall;
 			if (hBig && !hSmall) hSmall = hBig;
 			if (!hBig) {
-				OutputDebugStringW(L"[Zekit] SetIconFromFile: .ico 加载失败，已放弃\n");
+				ZEKIT_LOGW("win32", "[Zekit] SetIconFromFile: .ico 加载失败，已放弃");
 				return;
 			}
 		}
@@ -2188,7 +2189,7 @@ namespace Plat {
 		}
 
 		if (!hBig) {
-			OutputDebugStringA("[Zekit] SetWindowIcon failed: unsupported file or missing\n");
+			ZEKIT_LOGW("win32", "[Zekit] SetWindowIcon failed: unsupported file or missing");
 			return;
 		}
 		m_impl->SetIconsCore(hBig, hSmall);
@@ -2209,7 +2210,7 @@ namespace Plat {
 		HICON hSmall = static_cast<HICON>(LoadImageW(hInst, MAKEINTRESOURCEW(resId),
 			IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0));
 		if (!hBig && !hSmall) {
-			OutputDebugStringA("[Zekit] SetWindowIconFromResource failed: resource not found\n");
+			ZEKIT_LOGW("win32", "[Zekit] SetWindowIconFromResource failed: resource not found");
 			return;
 		}
 		if (!hBig)   hBig = hSmall;

@@ -176,6 +176,32 @@ target_include_directories(zekit PRIVATE
 # downstream should not inherit our implementation detail as a macro.
 target_compile_definitions(zekit PRIVATE VK_NO_PROTOTYPES)
 
+# ---- Compile-time log level limit ----
+# Empty means "use the header default" (Info). Accepts 0..5 or a level name.
+set(ZEKIT_LOG_LEVEL "" CACHE STRING
+    "Compile-time log level limit: Off/Error/Warn/Info/Debug/Trace or 0..5 (empty = header default Info)")
+if(NOT ZEKIT_LOG_LEVEL STREQUAL "")
+    string(TOUPPER "${ZEKIT_LOG_LEVEL}" _zekit_log_upper)
+    if(_zekit_log_upper MATCHES "^[0-5]$")
+        set(_zekit_log_num "${_zekit_log_upper}")
+    elseif(_zekit_log_upper STREQUAL "OFF")
+        set(_zekit_log_num 0)
+    elseif(_zekit_log_upper STREQUAL "ERROR")
+        set(_zekit_log_num 1)
+    elseif(_zekit_log_upper STREQUAL "WARN")
+        set(_zekit_log_num 2)
+    elseif(_zekit_log_upper STREQUAL "INFO")
+        set(_zekit_log_num 3)
+    elseif(_zekit_log_upper STREQUAL "DEBUG")
+        set(_zekit_log_num 4)
+    elseif(_zekit_log_upper STREQUAL "TRACE")
+        set(_zekit_log_num 5)
+    else()
+        message(FATAL_ERROR "ZEKIT_LOG_LEVEL must be Off/Error/Warn/Info/Debug/Trace or 0..5, got '${ZEKIT_LOG_LEVEL}'")
+    endif()
+    target_compile_definitions(zekit PUBLIC ZEKIT_LOG_LEVEL=${_zekit_log_num})
+endif()
+
 if(ZEKIT_PLATFORM STREQUAL "WINDOWS")
     target_compile_definitions(zekit PRIVATE
         NOMINMAX                      # otherwise the min/max macros in windows.h wreck std::min/std::max

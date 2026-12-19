@@ -1,6 +1,7 @@
 #include "pch.h"
 
 #include "ZePlatformWindow.h"
+#include "include/ZeLog.h"
 
 #if defined(_WIN32)
 #  include "ZeWindowWin32.h"
@@ -45,9 +46,13 @@ namespace Plat {
 				if (std::strcmp(forced, "x11") == 0)          useWayland = false;
 				else if (std::strcmp(forced, "wayland") == 0) useWayland = true;
 			}
-			if (useWayland) return new WaylandWindow();
+			if (useWayland) {
+				ZEKIT_LOGI("window", "selecting wayland backend");
+				return new WaylandWindow();
+			}
 		}
 #  endif
+		ZEKIT_LOGI("window", "selecting x11 backend");
 		return new X11Window();
 #else
 		namespace {

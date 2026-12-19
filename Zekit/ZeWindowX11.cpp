@@ -5,6 +5,7 @@
 #include "ZeActivationTracker.h"
 #include "ZeBuiltinFileDialog.h"
 #include "include/ZeEmbeddedRes.h"
+#include "include/ZeLog.h"
 
 #if defined(__linux__) && !defined(__OHOS__)
 
@@ -376,8 +377,7 @@ namespace {
 
 		Display* dpy = XOpenDisplay(nullptr);
 		if (!dpy) {
-			std::cerr << "[Zekit] cannot open X display"
-				" (is $DISPLAY set / XWayland running?)\n";
+			ZEKIT_LOGW("window", "cannot open X display (is $DISPLAY set / XWayland running?)");
 			return false;
 		}
 
@@ -3650,9 +3650,10 @@ namespace Plat {
 				? static_cast<Kit::Window*>(m_impl->m_host->hostKitWindow())
 				: nullptr;
 			if (!hostWin) {
-				std::cerr << "[Zekit] 文件对话框不可用：宿主窗口不可用，无法打开内建文件对话框\n";
+				ZEKIT_LOGW("filedialog", "文件对话框不可用：宿主窗口不可用，无法打开内建文件对话框");
 				return false;
 			}
+			ZEKIT_LOGI("filedialog", "using built-in file dialog backend");
 			return Kit::BuiltinFileDialog::Show(*hostWin, desc, out);
 		}
 

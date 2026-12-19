@@ -96,6 +96,11 @@ function(zekit_collect_sources PLATFORM out_var)
     # module self-contained; every codec is cross-platform, so all builds take it.
     file(GLOB _image_cpp CONFIGURE_DEPENDS "${ZEKIT_SRC}/image/*.cpp")
     list(APPEND _cpp ${_image_cpp})
+    # Unified logging core: cross-platform and required by every platform layer.
+    # Listed explicitly so it stays in the archive even if a glob is restricted.
+    if(NOT "${ZEKIT_SRC}/ZeLog.cpp" IN_LIST _cpp)
+        list(APPEND _cpp "${ZEKIT_SRC}/ZeLog.cpp")
+    endif()
 
     set(_result "")
     foreach(_f IN LISTS _cpp)

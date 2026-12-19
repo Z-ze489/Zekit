@@ -2,6 +2,7 @@
 
 #include "ZeWindowwayland.h"
 #include "ZeActivationTracker.h"
+#include "include/ZeLog.h"
 
 #if defined(__linux__) && !defined(__OHOS__) && defined(ZEKIT_HAS_WAYLAND)
 
@@ -1005,8 +1006,7 @@ namespace Plat {
 
 			s.dpy = wl_display_connect(nullptr);
 			if (!s.dpy) {
-				std::cerr << "[Zekit] wl_display_connect failed"
-					" (is WAYLAND_DISPLAY set?)\n";
+				ZEKIT_LOGW("window", "wl_display_connect failed (is WAYLAND_DISPLAY set?)");
 				return false;
 			}
 
