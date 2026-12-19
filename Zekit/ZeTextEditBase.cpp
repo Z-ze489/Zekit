@@ -511,6 +511,7 @@ namespace Kit {
 
     void TextEditBase::changed() {
         layoutDirty_ = true;
+        onTextMutated();
         // L1：文本内容变化（行数/行宽都可能改变 hint 测量结果）→ 推进布局轮使缓存失效
         BumpLayoutEpoch();
         if (onTextChanged_)     onTextChanged_(text_);
@@ -1173,6 +1174,7 @@ namespace Kit {
             const float lx = layout_.areaX
                 + drawutil::LineAlignX(textStyle_.hAlign, layout_.areaW, ln.width) - scrollX_;
             paintLineToken(fc, body, lx, ly, tm, cs);
+            paintLineOverlay(fc, ln, body, lx, ly, tm, cs);
         }
     }
 

@@ -9,9 +9,11 @@
 
 #include <cstddef>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace Kit {
@@ -119,6 +121,40 @@ namespace Kit {
         /// @brief Paints the code text (with the content inset for the gutter), then the gutter background + numbers
         void paintContent(FrameCollector& fc) const override;
 
+        // ---- Code folding (line indices are 0-based logical lines) ----
+        // Brace blocks ({}, [], ()) fold from the line containing an opening bracket to the line
+        // containing its matching closing bracket. Consecutive indentation blocks are used as a
+        // fallback for brace-less sources (Python/YAML): a line is foldable when the next non-blank
+        // line is more indented, and the block runs until indentation returns to the base level.
+        // A line that has a brace range uses it; indentation ranges are not added on brace heads or
+        // inside brace blocks.
+
+        /// @brief Enables / disables folding detection (default off). Turning it on also turns on the fold column.
+        void SetFoldable(bool on);
+        bool isFoldable() const { return foldable_; }
+
+        /// @brief Shows / hides the 14px fold column (default follows SetFoldable).
+        /// The column sits to the left of the line-number gutter, or at the far left when numbers are hidden.
+        void SetFoldColumn(bool on);
+        bool isFoldColumn() const { return foldColumn_; }
+        float FoldColumnWidth() const { return 14.0f; }
+
+        /// @brief All foldable start lines in ascending order (empty when folding is off).
+        std::vector<int> foldableLines() const;
+        /// @brief Fold range [head, tail] (inclusive) for a foldable start line; non-foldable returns {line, line}.
+        std::pair<int, int> foldRangeAt(int line) const;
+        /// @brief Collapses / expands the block starting at `headLine` (no-op when not foldable).
+        void SetFold(int headLine, bool folded);
+        /// @brief Toggles the block starting at `headLine`.
+        void ToggleFold(int headLine) { SetFold(headLine, !isFolded(headLine)); }
+        bool isFolded(int headLine) const;
+
+        /// @brief Display line numbers (1-based) currently visible, skipping lines hidden by folds.
+        std::vector<int> visibleLineNumbers() const;
+        /// @brief 0-based logical line containing the caret, and the caret byte offset.
+        int caretLine() const;
+        std::size_t caretOffset() const { return caretByte(); }
+
         // ---- Find bar (Ctrl+F) ----
         // Overlay card at the widget's top-right (12px inset from right/top, 260px single-line input).
         // Typing filters live without touching the document text or the undo stack.
@@ -183,6 +219,13 @@ namespace Kit {
         bool OnMousePress(MouseEvent& e) override;
         bool OnMouseMove(MouseEvent& e) override;
         bool OnMouseRelease(MouseEvent& e) override;
+        void OnMouseLeave() override;
+
+        // Folding hooks into the editing core
+        void onTextMutated() override;
+        void paintLineOverlay(FrameCollector& fc, const EditLine& ln,
+            std::string_view body, float lx, float ly,
+            const TextMetrics& tm, const ColorSet& cs) const override;
 
         /// @brief Theme box takes the codeEditor section
         const BoxStyle& themeBox(const Theme& t) const override;
@@ -209,6 +252,18 @@ namespace Kit {
         void wrapParagraph(const WidthFn& measure, std::string_view all,
             std::size_t begin, std::size_t end, bool hard,
             float avail, EditLayout& out) const;
+
+        // ---- Folding internals ----
+        // Maps every logical line byte offset helper used by folding/layout/painting.
+        int logicalLineOfByte(std::size_t byte) const;
+        std::size_t lineStartByte(int line) const;
+        std::size_t lineEndByte(int line) const;
+        std::vector<int> visibleLogicalLines(const std::map<int, int>& folded) const;
+        bool isLineHidden(int line, const std::map<int, int>& folded) const;
+        bool isLineHidden(int line) const { return isLineHidden(line, folded_); }
+        int foldHeadAtPoint(float ax, float ay) const;
+        void clampCaretVisible();
+        void revealCaretLine(int line);
 
         // ---- Find bar internals ----
         void refreshFindMatches(bool selectCurrent);
@@ -243,6 +298,10 @@ namespace Kit {
         bool    wordWrap_ = true;              /// < soft wrap switch
         bool    showLineNumbers_ = true;       /// < paint the leading line-number gutter
         bool    autoHeight_ = false;           /// < height adapts to wrapping result (fixed line count by default)
+        bool    foldable_ = false;             /// < folding enabled (default off; off state is pixel-identical)
+        bool    foldColumn_ = false;           /// < 14px fold column left of the number gutter
+        std::map<int, int> folded_;            /// < collapsed blocks: head line -> tail line (inclusive)
+        int     foldHoverLine_ = -1;           /// < logical line whose fold arrow is hovered (-1 = none)
 
         // ---- `hintHeightFor` memo ----
         // Caches height by width + text hash + font size + line height; recompute when any key changes.
