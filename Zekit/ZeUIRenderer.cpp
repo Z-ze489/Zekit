@@ -7,6 +7,7 @@
 
 #include "ZeGLApi.h"
 #include "Mat4.h"
+#include "include/ZeLog.h"
 
 #include <iostream>
 #include <cstdio>
@@ -30,24 +31,45 @@ namespace Kit {
 			"#version 410 core\n",
 			"#version 330 core\n",
 		};
-#endif
+		constexpr int kGlslLadderVer[] = { 460, 450, 440, 430, 410, 330 };
+		constexpr int kGlslLadderCount =
+			static_cast<int>(sizeof(kGlslLadder) / sizeof(kGlslLadder[0]));
 
-		int GlslStartIndex() {
-#if ZEKIT_GL_IS_GLES
-			return 0;
-#else
-			const char* s = reinterpret_cast<const char*>(glGetString(GL_SHADING_LANGUAGE_VERSION));
-			if (!s) return 0;
-			int major = 0, minor = 0;
-			if (std::sscanf(s, "%d.%d", &major, &minor) != 2) return 0;
-			const int ver = major * 100 + minor * 10;
-			const int ladder[] = { 460, 450, 440, 430, 410, 330 };
-			for (int i = 0; i < 6; ++i) {
-				if (ver >= ladder[i]) return i;
-			}
-			return 5;
-#endif
+		std::string GlslLabel(int ver) {
+			char buf[16];
+			std::snprintf(buf, sizeof buf, "%d.%02d", ver / 100, ver % 100);
+			return std::string(buf);
 		}
+
+		// GLSL version strings use two-digit minors ("4.50"); accept "4.5" too.
+		bool ParseGlslVersion(const char* s, int& ver) {
+			if (!s || !*s) return false;
+			int major = 0, minor = 0;
+			if (std::sscanf(s, "%d.%d", &major, &minor) != 2) return false;
+			if (major < 0 || minor < 0) return false;
+			if (minor < 10) minor *= 10;
+			ver = major * 100 + minor;
+			return ver > 0;
+		}
+
+		// Fallback when GL_SHADING_LANGUAGE_VERSION is unavailable:
+		// derive the supported GLSL version from the OpenGL version.
+		bool ParseGlVersionAsGlsl(const char* s, int& ver) {
+			if (!s || !*s) return false;
+			int major = 0, minor = 0;
+			if (std::sscanf(s, "%d.%d", &major, &minor) != 2) return false;
+			if (major >= 4) ver = 400 + minor * 10;
+			else if (major == 3) {
+				if (minor >= 3) ver = 330;
+				else if (minor == 2) ver = 150;
+				else if (minor == 1) ver = 140;
+				else ver = 130;
+			}
+			else if (major == 2) ver = 120;
+			else ver = 110;
+			return ver > 0;
+		}
+#endif
 
 		void BuildShaderPair(const char* versionLine, std::string& vs, std::string& fs) {
 			vs = std::string(versionLine) + CanvasShaders::kVertexGlsl;
@@ -92,20 +114,70 @@ namespace Kit {
 		BuildShaderPair("#version 300 es\n", vs, fs);
 		prog_ = GL::CompileProgram(vs.c_str(), fs.c_str());
 #else
-		const int total  = static_cast<int>(sizeof(kGlslLadder) / sizeof(kGlslLadder[0]));
-		int       first  = GlslStartIndex();
-		if (first < 0 || first >= total) first = 0;
-		for (int i = first; i < total && !prog_; ++i) {
-			BuildShaderPair(kGlslLadder[i], vs, fs);
-			prog_ = GL::CompileProgram(vs.c_str(), fs.c_str());
-			if (prog_ && i != 0) {
-				std::cerr << "[GL] GLSL 降档到 " << kGlslLadder[i];
+		// Negotiate the shader version up front instead of compiling a newer
+		// version first and letting the driver fail: pick the highest ladder
+		// entry <= what the driver reports.
+		int supported = 0;
+		bool haveVersion = ParseGlslVersion(
+			reinterpret_cast<const char*>(glGetString(GL_SHADING_LANGUAGE_VERSION)), supported);
+		if (!haveVersion) {
+			haveVersion = ParseGlVersionAsGlsl(
+				reinterpret_cast<const char*>(glGetString(GL_VERSION)), supported);
+		}
+
+		int firstTry = -1;
+		if (haveVersion) {
+			for (int i = 0; i < kGlslLadderCount; ++i) {
+				if (supported >= kGlslLadderVer[i]) { firstTry = i; break; }
 			}
+		}
+
+		int attempts = 0;
+		int usedIdx = -1;
+		const int firstTryIdx = (firstTry >= 0) ? firstTry : (haveVersion ? kGlslLadderCount - 1 : 0);
+		auto TryVersion = [&](int idx) {
+			++attempts;
+			BuildShaderPair(kGlslLadder[idx], vs, fs);
+			prog_ = GL::CompileProgram(vs.c_str(), fs.c_str());
+			if (prog_) usedIdx = idx;
+			return prog_ != 0;
+		};
+
+		if (firstTry >= 0) {
+			if (!TryVersion(firstTry)) {
+				ZEKIT_LOGW("gl", "GLSL %s shader failed; probing lower versions",
+					GlslLabel(kGlslLadderVer[firstTry]).c_str());
+				for (int i = firstTry + 1; i < kGlslLadderCount && !prog_; ++i) {
+					if (TryVersion(i))
+						ZEKIT_LOGW("gl", "GLSL downgraded to %s",
+							GlslLabel(kGlslLadderVer[i]).c_str());
+				}
+			}
+		} else {
+			if (haveVersion) {
+				ZEKIT_LOGW("gl", "GLSL %s is below the minimum 3.30; probing shader versions",
+					GlslLabel(supported).c_str());
+			} else {
+				ZEKIT_LOGW("gl", "GLSL version negotiation failed; probing shader versions");
+			}
+			for (int i = firstTryIdx; i < kGlslLadderCount && !prog_; ++i) {
+				if (!TryVersion(i)) continue;
+				if (i != firstTryIdx)
+					ZEKIT_LOGW("gl", "GLSL downgraded to %s",
+						GlslLabel(kGlslLadderVer[i]).c_str());
+			}
+		}
+
+		if (prog_) {
+			const bool firstTryOk = (attempts == 1 && usedIdx == firstTryIdx);
+			ZEKIT_LOGI("gl", "glslVersion=%s firstTryOk=%d fallbackCalls=%d",
+				GlslLabel(kGlslLadderVer[usedIdx]).c_str(),
+				firstTryOk ? 1 : 0, attempts - 1);
+		} else {
+			ZEKIT_LOGW("gl", "all candidate GLSL versions failed (requires GLSL 3.30 core or newer)");
 		}
 #endif
 		if (!prog_) {
-			std::cerr << "[GL] 所有候选 GLSL 版本都编不过 —— 这台机器的 GL 驱动不满足本库的最低要求"
-			             "（需要 GLSL 3.30 core 以上）\n";
 			return false;
 		}
 

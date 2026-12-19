@@ -13,6 +13,7 @@
 #include "ZeFontRenderer.h"
 #include "ZeImageStore.h"
 #include "ZeFrameCollector.h"
+#include "include/ZeLog.h"
 
 #include <iostream>
 #include <chrono>
@@ -67,7 +68,7 @@ namespace Rhi {
                 if (PhysicalSizeOf(m_nativeWindow, pw, ph)) m_ctx.setClientSize(pw, ph);
                 m_ctx.setUiSize(width, height);
             } catch (const std::exception& e) {
-                std::cerr << "[Zekit] Vulkan init failed: " << e.what() << std::endl;
+                ZEKIT_LOGI("render", "Vulkan unavailable (%s), falling back to OpenGL", e.what());
                 m_ctx.cleanup();
                 return false;
             }

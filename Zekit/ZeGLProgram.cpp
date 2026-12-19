@@ -2,7 +2,7 @@
 #include "pch.h"
 #include "ZeGLProgram.h"
 
-#include <iostream>
+#include "include/ZeLog.h"
 
 namespace GL {
 
@@ -16,7 +16,7 @@ namespace GL {
         if (!success) {
             char infoLog[512] = {};
             glGetShaderInfoLog(shader, sizeof(infoLog) - 1, nullptr, infoLog);
-            std::cerr << "[GL] shader compilation error: " << infoLog << std::endl;
+            ZEKIT_LOGW("gl", "shader compilation error: %s", infoLog);
             glDeleteShader(shader);
             return 0;
         }
@@ -43,7 +43,7 @@ namespace GL {
         if (!success) {
             char infoLog[512] = {};
             glGetProgramInfoLog(program, sizeof(infoLog) - 1, nullptr, infoLog);
-            std::cerr << "[GL] program linking error: " << infoLog << std::endl;
+            ZEKIT_LOGW("gl", "program linking error: %s", infoLog);
             glDeleteProgram(program);
             program = 0;
         }
