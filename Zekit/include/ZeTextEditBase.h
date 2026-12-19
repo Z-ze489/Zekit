@@ -349,6 +349,13 @@ namespace Kit {
             (void)fc; (void)ln; (void)body; (void)lx; (void)ly; (void)tm; (void)cs;
         }
 
+        // Painted behind the text and behind match/selection highlights. Derived widgets use it
+        // for row/indent/bracket decor; default draws nothing.
+        virtual void paintBackdrop(FrameCollector& fc,
+            float blockOffsetX, float blockOffsetY) const {
+            (void)fc; (void)blockOffsetX; (void)blockOffsetY;
+        }
+
         // Editable widgets should pop the on-screen keyboard on focus (mobile); no-op on desktop
         bool WantsSoftKeyboard() const override { return true; }
 
