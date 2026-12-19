@@ -27,6 +27,8 @@ namespace Kit {
         constexpr float kTextPadR = 6.0f;
         constexpr float kCheckSize = 16.0f;
         constexpr float kCheckGap = 6.0f;
+        constexpr float kIconSize = 16.0f;
+        constexpr float kIconGap = 6.0f;
 
         long long NowMs() {
             return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -110,13 +112,24 @@ namespace Kit {
                 markStyled();
                 RequestWindowRedraw();
             }
+            void SetNodeIcon(IconGlyph g, const Color4f& color, float stroke) {
+                if (icon_ == g && iconColor_ == color && iconStroke_ == stroke) return;
+                icon_ = g;
+                iconColor_ = color;
+                iconStroke_ = stroke;
+                markStyled();
+                RequestWindowRedraw();
+            }
 
             float hintWidth() const override {
                 if (prefWidth() > 0.0f) return prefWidth();
                 float w = 0.0f;
                 if (Window* win = window())
                     w = win->MeasureText(text_, font_).width;
-                const float lead = checkable_ ? (kCheckSize + kCheckGap) : 0.0f;
+                const bool hasIcon = (icon_ != IconGlyph::None);
+                const float lead = (checkable_ ? kCheckSize : 0.0f)
+                    + (hasIcon ? (kIconSize + kIconGap) : 0.0f)
+                    + (checkable_ && !hasIcon ? kCheckGap : 0.0f);
                 return kRowPadX + static_cast<float>(depth_) * indentW_ + indicatorW_ + lead + w + kTextPadR;
             }
             float hintHeight() const override {
@@ -177,8 +190,17 @@ namespace Kit {
                         indicator::PaintBar(fc, cx, cy, kCheckSize, checkMark_);
                 }
 
+                const float afterCheckX = baseX + indicatorW_ + (checkable_ ? kCheckSize : 0.0f);
+                const bool hasIcon = (icon_ != IconGlyph::None);
+                if (hasIcon) {
+                    DrawIconGlyph(fc, icon_, afterCheckX + kIconSize * 0.5f, y() + h * 0.5f,
+                        kIconSize * 0.86f, iconStroke_, iconColor_);
+                }
+
                 if (!text_.empty()) {
-                    const float tx = baseX + indicatorW_ + (checkable_ ? (kCheckSize + kCheckGap) : 0.0f);
+                    const float tx = afterCheckX
+                        + (hasIcon ? (kIconSize + kIconGap)
+                                   : (checkable_ ? kCheckGap : 0.0f));
                     const float avail = std::max(0.0f, (x() + w) - tx - kTextPadR);
                     TextMetrics tm = fc.MeasureText(text_, font_);
                     std::string shown = text_;
@@ -213,6 +235,9 @@ namespace Kit {
             Color4f checkAccent_{ 0.15f, 0.39f, 0.92f, 1.0f };
             Color4f checkMark_{ 1.0f, 1.0f, 1.0f, 1.0f };
             Color4f backdrop_{ 1.0f, 1.0f, 1.0f, 1.0f };
+            IconGlyph icon_ = IconGlyph::None;
+            Color4f iconColor_{ 0.0f, 0.0f, 0.0f, 1.0f };
+            float iconStroke_ = 1.6f;
         };
 
         class RenameEditor : public InputBox {
@@ -278,6 +303,7 @@ namespace Kit {
         row.SetCheckable(checkable_);
         row.SetCheckColors(focusColor_, checkMarkColor_);
         row.SetBackdropColor(background_);
+        row.SetNodeIcon(nodes_[static_cast<std::size_t>(id)].icon, iconColor_, iconStroke_);
         row.SetNodeState(true, false);
 
         Widget& placed = AddChild(std::move(row));
@@ -315,6 +341,42 @@ namespace Kit {
 
         AsRow(rows_[static_cast<std::size_t>(id)])->SetRowText(nodes_[static_cast<std::size_t>(id)].text);
         Invalidate();
+        requestRedraw();
+        RequestWindowRedraw();
+    }
+
+    void TreeView::SetNodeIcon(int id, IconGlyph g) {
+        if (id < 0 || id >= static_cast<int>(nodes_.size())) return;
+        Node& n = nodes_[static_cast<std::size_t>(id)];
+        n.icon = g;
+        AsRow(rows_[static_cast<std::size_t>(id)])->SetNodeIcon(
+            g, n.iconColorSet ? n.iconColor : iconColor_, iconStroke_);
+        Invalidate();
+        requestRedraw();
+        RequestWindowRedraw();
+    }
+
+    IconGlyph TreeView::nodeIcon(int id) const {
+        if (id < 0 || id >= static_cast<int>(nodes_.size())) return IconGlyph::None;
+        return nodes_[static_cast<std::size_t>(id)].icon;
+    }
+
+    void TreeView::SetNodeIconColor(int id, Color4f c) {
+        if (id < 0 || id >= static_cast<int>(nodes_.size())) return;
+        Node& n = nodes_[static_cast<std::size_t>(id)];
+        n.iconColorSet = true;
+        n.iconColor = c;
+        AsRow(rows_[static_cast<std::size_t>(id)])->SetNodeIcon(n.icon, c, iconStroke_);
+        requestRedraw();
+        RequestWindowRedraw();
+    }
+
+    void TreeView::ClearNodeIconColor(int id) {
+        if (id < 0 || id >= static_cast<int>(nodes_.size())) return;
+        Node& n = nodes_[static_cast<std::size_t>(id)];
+        n.iconColorSet = false;
+        AsRow(rows_[static_cast<std::size_t>(id)])->SetNodeIcon(
+            n.icon, iconColor_, iconStroke_);
         requestRedraw();
         RequestWindowRedraw();
     }
@@ -597,6 +659,11 @@ namespace Kit {
         if (onChkSelf_) onChkSelf_(*this);
     }
 
+    void TreeView::notifyActivated(int id) {
+        if (onAct_) onAct_(*this, id);
+        if (onActSelf_) onActSelf_(*this);
+    }
+
     void TreeView::toggleCheckByUser(int id) {
         if (!checkable_) return;
         if (id < 0 || id >= static_cast<int>(nodes_.size())) return;
@@ -639,9 +706,13 @@ namespace Kit {
         if (id < 0 || id >= static_cast<int>(rows_.size())) return;
         Widget* row = rows_[static_cast<std::size_t>(id)];
         if (!row) return;
-        const float depth = static_cast<float>(nodes_[static_cast<std::size_t>(id)].depth);
+        const Node& node = nodes_[static_cast<std::size_t>(id)];
+        const float depth = static_cast<float>(node.depth);
+        const bool hasIcon = (node.icon != IconGlyph::None);
         const float textX = row->x() + kRowPadX + depth * indentW_ + indicatorW_
-            + (checkable_ ? (kCheckSize + kCheckGap) : 0.0f);
+            + (checkable_ ? kCheckSize : 0.0f)
+            + (hasIcon ? (kIconSize + kIconGap)
+                       : (checkable_ ? kCheckGap : 0.0f));
         const float ex = textX - 9.0f;
         const float ey = row->y() + 1.0f;
         const float ew = std::max(80.0f, (row->x() + row->width()) - ex - 4.0f);
@@ -740,6 +811,13 @@ namespace Kit {
         if (renaming_) return false;
         if (visible_.empty()) return false;
 
+        if (e.key == Key::Enter) {
+            if (selected_ < 0 || selected_ >= static_cast<int>(nodes_.size())
+                || !nodeVisible(selected_)) return false;
+            notifyActivated(selected_);
+            e.accept();
+            return true;
+        }
         if (e.key == Key::F2) {
             if (!renamable_ || readOnly_) return false;
             if (selected_ < 0 || selected_ >= static_cast<int>(nodes_.size())
@@ -811,8 +889,8 @@ namespace Kit {
         }
 
         const long long now = NowMs();
-        const bool dbl = renamable_ && !readOnly_
-            && lastClickNode_ == id
+        const bool canRename = renamable_ && !readOnly_;
+        const bool dbl = lastClickNode_ == id
             && (now - lastClickMs_) <= 400
             && std::fabs(e.x - lastClickX_) <= 4.0f
             && std::fabs(e.y - lastClickY_) <= 4.0f;
@@ -823,10 +901,20 @@ namespace Kit {
 
         if (dbl) {
             lastClickNode_ = -1;
-            if (id != selected_) selectByUser(id);
-            BeginRename(id);
-            e.accept();
-            return true;
+            if (canRename) {
+                if (id != selected_) selectByUser(id);
+                BeginRename(id);
+                e.accept();
+                return true;
+            }
+            if (!readOnly_) {
+                if (id != selected_) selectByUser(id);
+                else ensureVisible(id);
+                notifyActivated(id);
+                e.accept();
+                return true;
+            }
+            // Read-only: fall through to normal press/release selection, no activation.
         }
 
         pressedRow_ = id;
@@ -946,6 +1034,8 @@ namespace Kit {
         radius_ = (t.tree.radius > 0.0f) ? t.tree.radius : 0.0f;
         focusColor_ = t.primary;
         checkMarkColor_ = t.onPrimary;
+        iconColor_ = t.icon.color;
+        iconStroke_ = (t.icon.stroke > 0.0f) ? t.icon.stroke : 1.6f;
 
         SetPadding(borderWidth_, borderWidth_);
 
@@ -959,6 +1049,9 @@ namespace Kit {
             row->SetRowTextStyle(itemTextStyle_.font, textColor);
             row->SetCheckColors(focusColor_, checkMarkColor_);
             row->SetBackdropColor(background_);
+            const Node& node = nodes_[i];
+            row->SetNodeIcon(node.icon,
+                node.iconColorSet ? node.iconColor : iconColor_, iconStroke_);
             row->SetCheckState(static_cast<int>(nodeCheckState(static_cast<int>(i))));
         }
         Invalidate();

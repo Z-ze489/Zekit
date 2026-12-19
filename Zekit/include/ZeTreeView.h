@@ -7,6 +7,7 @@
 #include "ZeScrollView.h"
 #include "ZeSelfAction.h"
 #include "ZeCheckbox.h"   // Kit::CheckState (Unchecked / Checked / Partial)
+#include "ZeIcon.h"       // Kit::IconGlyph
 #include "ZeTextStyle.h"
 #include "ZeTheme.h"   // the StyleSlot return type
 
@@ -44,6 +45,15 @@ namespace Kit {
         const std::string& nodeText(int id) const;
         /// @brief Sets the text of a node (out of range is silently ignored)
         void SetNodeText(int id, std::string text);
+
+        /// @brief Sets the leading 16px glyph of a node (IconGlyph::None clears it)
+        void SetNodeIcon(int id, IconGlyph g);
+        /// @brief Glyph of a node (out of range returns IconGlyph::None)
+        IconGlyph nodeIcon(int id) const;
+        /// @brief Per-node glyph color override (default: theme icon.color)
+        void SetNodeIconColor(int id, Color4f c);
+        /// @brief Clears a node's glyph color override (back to theme icon.color)
+        void ClearNodeIconColor(int id);
 
         /// @brief Parent node id of a node (root node / out of range returns -1)
         int parentOf(int id) const;
@@ -89,6 +99,11 @@ namespace Kit {
         void SetOnNodeToggled(SelfAction1<int> cb) { onTog_ = std::move(cb); }
         /// @brief Sender-only form
         void SetOnNodeToggled(SelfAction cb) { onTogSelf_ = std::move(cb); }
+
+        /// @brief Sets the node activation callback (payload: node id); fired on double-click or Enter
+        void SetOnNodeActivated(SelfAction1<int> cb) { onAct_ = std::move(cb); }
+        /// @brief Sender-only activation callback; dispatched after the payload form
+        void SetOnNodeActivated(SelfAction cb) { onActSelf_ = std::move(cb); }
 
         // -------------------------------------------------------------------
         // Checkboxes (tri-state, parent/child cascade)
@@ -194,6 +209,9 @@ namespace Kit {
             bool expanded = true;    /// < Whether its own subtree is expanded
             bool hasChildren = false;/// < Whether it has children (determines whether the indicator is painted)
             bool checked = false;    /// < Own checkbox flag (leaves); parents are derived from children
+            IconGlyph icon = IconGlyph::None;  /// < Leading glyph
+            bool iconColorSet = false;          /// < Per-node icon color override active
+            Color4f iconColor{};                /// < Per-node icon color override
         };
 
         /// @brief Builds all row widgets from nodes_ (clears and rebuilds; used only on Add/Clear)
@@ -228,6 +246,10 @@ namespace Kit {
         void toggleCheckByUser(int id);
         /// @brief Notifies checkbox callbacks (payload first, then sender-only)
         void notifyChecked(int id, int state);
+
+        // ---- Icon helpers ----
+        /// @brief Notifies activation callbacks (payload first, then sender-only)
+        void notifyActivated(int id);
 
         // ---- Rename helpers ----
         void destroyEditor();
@@ -275,6 +297,8 @@ namespace Kit {
         float   radius_ = 0.0f;
         Color4f focusColor_{ 0, 0, 0, 0 };   /// < focus ring color (theme primary)
         Color4f checkMarkColor_{ 1, 1, 1, 1 }; /// < check/bar glyph color on the accent fill
+        Color4f iconColor_{ 0, 0, 0, 1 };      /// < default node glyph color (theme icon.color)
+        float   iconStroke_ = 1.6f;            /// < node glyph stroke (theme icon.stroke)
 
         // ---- Callbacks ----
         SelfAction1<int> onSel_;
@@ -284,6 +308,8 @@ namespace Kit {
         SelfAction2<int, int>         onChk_;
         SelfAction                    onChkSelf_;
         SelfAction2<int, std::string> onRenamed_;
+        SelfAction1<int> onAct_;
+        SelfAction       onActSelf_;
     };
 
 } // namespace Kit
