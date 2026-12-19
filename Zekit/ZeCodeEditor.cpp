@@ -86,6 +86,40 @@ namespace Kit {
         constexpr float kFindGap2 = 4.0f;
         constexpr float kFindGap3 = 2.0f;
 
+        // Completion popup metrics (widget-local geometry constants).
+        constexpr float kCplRowH = 24.0f;
+        constexpr float kCplMinW = 160.0f;
+        constexpr float kCplMaxW = 320.0f;
+        constexpr float kCplPadX = 8.0f;
+        constexpr float kCplPadY = 4.0f;
+        constexpr float kCplIconW = 14.0f;
+        constexpr float kCplIconGap = 6.0f;
+        constexpr float kCplDetailGap = 12.0f;
+        constexpr float kCplGap = 2.0f;
+        constexpr float kCplRadius = 6.0f;
+
+        bool isCompletionIdentChar(unsigned char c) {
+            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                   (c >= '0' && c <= '9') || c == '_' || c == '$';
+        }
+        bool isCompletionIdentChar(char32_t c) {
+            return c < 0x80 && isCompletionIdentChar(static_cast<unsigned char>(c));
+        }
+
+        // Window-level key filter installed only while the completion popup is open:
+        // the window consumes Tab for focus traversal before widget dispatch, so Tab-to-accept
+        // must be caught here first.
+        class CompletionKeyFilter final : public EventFilter {
+        public:
+            explicit CompletionKeyFilter(std::function<bool(Window&, KeyEvent&)> fn)
+                : fn_(std::move(fn)) {}
+            bool onKey(Window& win, KeyEvent& e) override {
+                return fn_ ? fn_(win, e) : false;
+            }
+        private:
+            std::function<bool(Window&, KeyEvent&)> fn_;
+        };
+
         Color4f findErrorColor(const Theme& th) {
             if (Themes::Luminance(th.bg) < 0.5f) return th.danger;
             return Color4f::FromHex(0xEF4444);
@@ -600,6 +634,7 @@ namespace Kit {
     }
 
     void CodeEditor::onTextMutated() {
+        if (completionOpen_) CloseCompletion();
         if (!foldable_) {
             folded_.clear();
             return;
@@ -927,6 +962,310 @@ namespace Kit {
             }
         }
         if (findOpen_) paintFindBar(fc);
+        if (completionOpen_) paintCompletionPopup(fc);
+    }
+
+    // ---- Completion popup ---------------------------------------------------------
+
+    void CodeEditor::SetCompletionProvider(CompletionProvider p) {
+        completionProvider_ = std::move(p);
+        if (!completionProvider_) CloseCompletion();
+        RequestWindowRedraw();
+    }
+
+    bool CodeEditor::isCompletionOpen() const {
+        return completionOpen_ && completionProvider_ && !findOpen_ && isEnabled() && !isReadOnly();
+    }
+
+    int CodeEditor::completionIndex() const {
+        return isCompletionOpen() ? completionIndex_ : -1;
+    }
+
+    void CodeEditor::SetCompletionMinChars(int n) {
+        completionMinChars_ = std::max(0, n);
+        RequestWindowRedraw();
+    }
+
+    void CodeEditor::SetCompletionMaxVisible(int n) {
+        completionMaxVisible_ = std::max(1, n);
+        clampCompletionScroll();
+        ensureCompletionVisible();
+        RequestWindowRedraw();
+    }
+
+    bool CodeEditor::completionPopupRect(float& px, float& py, float& pw, float& ph) const {
+        if (!isCompletionOpen() || !completionRectValid_) return false;
+        px = completionX_;
+        py = completionY_;
+        pw = completionW_;
+        ph = completionH_;
+        return true;
+    }
+
+    int CodeEditor::completionVisibleCount() const {
+        const int total = static_cast<int>(completionItems_.size());
+        const int maxVis = std::max(1, completionMaxVisible_);
+        return std::min(total, maxVis);
+    }
+
+    void CodeEditor::clampCompletionScroll() {
+        const int total = static_cast<int>(completionItems_.size());
+        const int vis = completionVisibleCount();
+        const int maxScroll = std::max(0, total - vis);
+        completionScroll_ = std::clamp(completionScroll_, 0, maxScroll);
+    }
+
+    void CodeEditor::ensureCompletionVisible() {
+        const int vis = completionVisibleCount();
+        if (vis <= 0) return;
+        if (completionIndex_ < 0) completionIndex_ = 0;
+        if (completionIndex_ >= static_cast<int>(completionItems_.size()))
+            completionIndex_ = static_cast<int>(completionItems_.size()) - 1;
+        if (completionIndex_ < completionScroll_)
+            completionScroll_ = completionIndex_;
+        if (completionIndex_ >= completionScroll_ + vis)
+            completionScroll_ = completionIndex_ - vis + 1;
+        clampCompletionScroll();
+    }
+
+    void CodeEditor::extractCompletionPrefix(std::string& prefix, int& line, int& col) const {
+        const std::size_t caret = std::min(caretByte(), text_.size());
+        line = logicalLineOfByte(caret);
+        const std::size_t ls = lineStartByte(line);
+        col = 0;
+        for (std::size_t i = ls; i < caret;) {
+            const unsigned char c = static_cast<unsigned char>(text_[i]);
+            std::size_t step = 1;
+            if ((c & 0xE0) == 0xC0) step = 2;
+            else if ((c & 0xF0) == 0xE0) step = 3;
+            else if ((c & 0xF8) == 0xF0) step = 4;
+            if (i + step > caret) step = caret - i;
+            i += step;
+            ++col;
+        }
+        std::size_t start = caret;
+        while (start > ls && isCompletionIdentChar(static_cast<unsigned char>(text_[start - 1])))
+            --start;
+        prefix.assign(text_, start, caret - start);
+    }
+
+    void CodeEditor::ensureCompletionFilter() const {
+        if (!completionOpen_) return;
+        Window* win = window();
+        if (!win) return;
+        CodeEditor* self = const_cast<CodeEditor*>(this);
+        if (!completionFilter_) {
+            completionFilter_ = std::make_shared<CompletionKeyFilter>(
+                [self](Window& w, KeyEvent& e) {
+                    if (!self->isCompletionOpen() || self->window() != &w || !self->hasFocus())
+                        return false;
+                    if (e.type == EventType::KeyPress && e.key == Key::Tab) {
+                        self->acceptCompletion();
+                        e.accept();
+                        return true;
+                    }
+                    return false;
+                });
+        }
+        if (completionFilterId_ == 0)
+            completionFilterId_ = win->InstallEventFilter(*completionFilter_);
+    }
+
+    void CodeEditor::removeCompletionFilter() {
+        if (completionFilterId_ != 0) {
+            if (Window* win = window()) win->RemoveEventFilter(completionFilterId_);
+            completionFilterId_ = 0;
+        }
+    }
+
+    void CodeEditor::queryCompletion(bool requireMinChars) {
+        if (!completionProvider_ || !isEnabled() || isReadOnly() || findOpen_) {
+            CloseCompletion();
+            return;
+        }
+        std::string prefix;
+        int line = 0, col = 0;
+        extractCompletionPrefix(prefix, line, col);
+        if (requireMinChars && static_cast<int>(prefix.size()) < completionMinChars_) {
+            CloseCompletion();
+            return;
+        }
+        std::vector<CompletionItem> items = completionProvider_(prefix, line, col);
+        if (items.empty()) {
+            CloseCompletion();
+            return;
+        }
+        completionItems_ = std::move(items);
+        completionIndex_ = 0;
+        completionScroll_ = 0;
+        completionOpen_ = true;
+        completionPressInside_ = false;
+        completionRectValid_ = false;
+        ensureCompletionFilter();
+        RequestWindowRedraw();
+    }
+
+    void CodeEditor::OpenCompletion() {
+        queryCompletion(false);
+    }
+
+    void CodeEditor::CloseCompletion() {
+        removeCompletionFilter();
+        completionPressInside_ = false;
+        completionRectValid_ = false;
+        if (!completionOpen_) return;
+        completionOpen_ = false;
+        completionItems_.clear();
+        completionIndex_ = 0;
+        completionScroll_ = 0;
+        completionVisibleRows_ = 0;
+        RequestWindowRedraw();
+    }
+
+    void CodeEditor::moveCompletionIndex(int delta) {
+        if (!completionOpen_ || completionItems_.empty()) return;
+        const int n = static_cast<int>(completionItems_.size());
+        completionIndex_ = std::clamp(completionIndex_ + delta, 0, n - 1);
+        ensureCompletionVisible();
+        RequestWindowRedraw();
+    }
+
+    void CodeEditor::acceptCompletion() {
+        if (!isCompletionOpen() || completionItems_.empty()) return;
+        if (completionIndex_ < 0 || completionIndex_ >= static_cast<int>(completionItems_.size()))
+            return;
+        const std::string label = completionItems_[static_cast<std::size_t>(completionIndex_)].label;
+        const std::size_t caret = std::min(caretByte(), text_.size());
+        std::size_t start = caret;
+        while (start > 0 && isCompletionIdentChar(static_cast<unsigned char>(text_[start - 1])))
+            --start;
+        CloseCompletion();
+        if (label.empty()) return;
+        if (start != caret) SelectRange(start, caret);
+        insertText(label);
+    }
+
+    int CodeEditor::completionRowAt(float px, float py) const {
+        if (!completionOpen_ || !completionRectValid_) return -1;
+        if (!drawutil::HitRect(px, py, completionX_, completionY_, completionW_, completionH_))
+            return -1;
+        const float rowsTop = completionY_ + kCplPadY;
+        const float localY = py - rowsTop;
+        if (localY < 0.0f) return -1;
+        const int visRow = static_cast<int>(std::floor(localY / kCplRowH));
+        if (visRow < 0 || visRow >= completionVisibleRows_) return -1;
+        const int idx = completionScroll_ + visRow;
+        if (idx < 0 || idx >= static_cast<int>(completionItems_.size())) return -1;
+        return idx;
+    }
+
+    void CodeEditor::paintCompletionPopup(FrameCollector& fc) const {
+        if (!isCompletionOpen() || completionItems_.empty()) {
+            completionRectValid_ = false;
+            return;
+        }
+        const int total = static_cast<int>(completionItems_.size());
+        const int visible = completionVisibleCount();
+        if (visible <= 0) {
+            completionRectValid_ = false;
+            return;
+        }
+        const int scroll = std::clamp(completionScroll_, 0, std::max(0, total - visible));
+
+        const Theme& th = fc.GetTheme();
+        const FontDesc& font = textStyle_.font;
+
+        float contentW = 0.0f;
+        for (const CompletionItem& it : completionItems_) {
+            const float lw = fc.MeasureText(it.label, font).width;
+            const float dw = it.detail.empty() ? 0.0f : fc.MeasureText(it.detail, font).width;
+            float iw = kCplPadX * 2.0f + kCplIconW + kCplIconGap + lw;
+            if (dw > 0.0f) iw += kCplDetailGap + dw;
+            contentW = std::max(contentW, iw);
+        }
+        float w = std::clamp(contentW, kCplMinW, kCplMaxW);
+        const float editorW = std::max(0.0f, width());
+        const float editorH = std::max(0.0f, height());
+        if (w > editorW) w = editorW;
+        const float h = static_cast<float>(visible) * kCplRowH + kCplPadY * 2.0f;
+
+        const float minX = x();
+        const float maxX = x() + editorW;
+        const float minY = y();
+        const float maxY = y() + editorH;
+
+        float ax = caretPixelX();
+        float ay = caretPixelY() + std::max(caretLineHeight(), 1.0f) + kCplGap;
+        if (ax + w > maxX) ax = maxX - w;
+        if (ax < minX) ax = minX;
+        if (ay + h > maxY) {
+            ay = caretPixelY() - kCplGap - h;
+            if (ay < minY) ay = minY;
+        }
+        if (ay + h > maxY) ay = maxY - h;
+        if (ay < minY) ay = minY;
+
+        completionX_ = ax;
+        completionY_ = ay;
+        completionW_ = w;
+        completionH_ = h;
+        completionVisibleRows_ = visible;
+        completionRectValid_ = true;
+
+        const BoxStyle& ps = th.combo.popup;
+        Color4f bg = ps.colors.get(WidgetState::Normal).background;
+        if (bg.a <= 0.0f) bg = th.card.box.colors.get(WidgetState::Normal).background;
+        if (bg.a <= 0.0f) bg = th.surface;
+        Color4f border = ps.colors.get(WidgetState::Normal).border;
+        if (border.a <= 0.0f) border = th.border;
+
+        fc.PushClip(minX, minY, editorW, editorH);
+        if (ps.shadow.enabled)
+            drawutil::PaintBoxShadow(fc, ps, ax, ay, w, h, kCplRadius);
+        else
+            drawutil::PaintShadow(fc, ax, ay, w, h, kCplRadius,
+                th.shadow.withAlpha(0.18f), 0.0f, 3.0f, 1.0f);
+        drawutil::PaintBox(fc, ax, ay, w, h, kCplRadius, 1.0f, border, bg);
+
+        fc.PushClip(ax + 1.0f, ay + 1.0f,
+            std::max(0.0f, w - 2.0f), std::max(0.0f, h - 2.0f));
+        Color4f iconColor = th.icon.color;
+        if (iconColor.a <= 0.0f) iconColor = th.muted;
+        const float iconStroke = std::max(1.0f, th.icon.stroke);
+        for (int r = 0; r < visible; ++r) {
+            const int idx = scroll + r;
+            if (idx < 0 || idx >= total) break;
+            const CompletionItem& it = completionItems_[static_cast<std::size_t>(idx)];
+            const float ry = ay + kCplPadY + static_cast<float>(r) * kCplRowH;
+            if (idx == completionIndex_) {
+                drawutil::PaintRoundedRect(fc, ax + 3.0f, ry, std::max(0.0f, w - 6.0f),
+                    kCplRowH, 4.0f, th.primary.withAlpha(0.12f));
+            }
+            if (it.icon != IconGlyph::None) {
+                DrawIconGlyph(fc, it.icon,
+                    ax + kCplPadX + kCplIconW * 0.5f, ry + kCplRowH * 0.5f,
+                    12.0f, iconStroke, iconColor);
+            }
+            const float labelX = ax + kCplPadX + kCplIconW + kCplIconGap;
+            const float rightEdge = ax + w - kCplPadX;
+            const TextMetrics ltm = fc.MeasureText(it.label, font);
+            const float detailW = it.detail.empty() ? 0.0f : fc.MeasureText(it.detail, font).width;
+            const float labelRight = it.detail.empty()
+                ? rightEdge : rightEdge - detailW - kCplDetailGap;
+            if (labelRight > labelX && ltm.width > 0.0f) {
+                fc.PushClip(labelX, ry, labelRight - labelX, kCplRowH);
+                fc.AddText(it.label, font, labelX,
+                    ry + (kCplRowH - ltm.height) * 0.5f + ltm.ascent, th.text);
+                fc.PopClip();
+            }
+            if (!it.detail.empty()) {
+                const TextMetrics dtm = fc.MeasureText(it.detail, font);
+                fc.AddText(it.detail, font, rightEdge - dtm.width,
+                    ry + (kCplRowH - dtm.height) * 0.5f + dtm.ascent, th.muted);
+            }
+        }
+        fc.PopClip();
+        fc.PopClip();
     }
 
     // ---- Find bar -----------------------------------------------------------------
@@ -995,6 +1334,7 @@ namespace Kit {
     }
 
     void CodeEditor::OpenFindBar() {
+        CloseCompletion();
         if (findOpen_) {
             // Already open: just focus the field, do not rebuild query / matches / saved selection.
             findFieldFocused_ = true;
@@ -1309,6 +1649,40 @@ namespace Kit {
             }
         }
 
+        // Manual completion trigger (Ctrl+Space) and popup navigation/accept.
+        if (ctrl && e.key == Key::Space) {
+            if (!e.isRepeat) OpenCompletion();
+            return true;
+        }
+        if (completionOpen_) {
+            if (e.key == Key::Escape && !ctrl) {
+                CloseCompletion();
+                return true;
+            }
+            if (!ctrl && e.key == Key::UpArrow) { moveCompletionIndex(-1); return true; }
+            if (!ctrl && e.key == Key::DownArrow) { moveCompletionIndex(+1); return true; }
+            if (!ctrl && (e.key == Key::PageUp || e.key == Key::PageDown)) {
+                const int page = std::max(1, completionVisibleCount());
+                moveCompletionIndex((e.key == Key::PageUp) ? -page : page);
+                return true;
+            }
+            if (!ctrl && (e.key == Key::Enter || e.key == Key::Tab)) {
+                acceptCompletion();
+                return true;
+            }
+            if (e.key == Key::Backspace) {
+                const bool handled = TextEditBase::OnKeyPress(e);
+                if (completionProvider_ && !isReadOnly() && !findOpen_) {
+                    std::string prefix;
+                    int line = 0, col = 0;
+                    extractCompletionPrefix(prefix, line, col);
+                    if (prefix.empty()) CloseCompletion();
+                    else queryCompletion(false);
+                }
+                return handled;
+            }
+        }
+
         // Folding-aware navigation: vertical moves already skip hidden lines because the layout
         // only contains visible lines; Left/Right cross logical line boundaries over hidden blocks.
         if (foldable_ && !folded_.empty() && !ctrl &&
@@ -1343,6 +1717,7 @@ namespace Kit {
         }
 
         const bool handled = TextEditBase::OnKeyPress(e);
+        if (completionOpen_) CloseCompletion();
         if (handled && foldable_ && !folded_.empty()) clampCaretVisible();
         return handled;
     }
@@ -1356,7 +1731,18 @@ namespace Kit {
             if (!utf8.empty()) insertFindText(utf8);
             return true;
         }
-        return TextEditBase::OnCharInput(e);
+        if (hasModifier(e.modifiers, KeyboardModifiers::Control) && e.character == U' ')
+            return true;
+        const bool wasOpen = completionOpen_;
+        const bool handled = TextEditBase::OnCharInput(e);
+        if (!handled) return false;
+        if (completionProvider_ && !isReadOnly() && !findOpen_) {
+            if (isCompletionIdentChar(e.character))
+                queryCompletion(!wasOpen);
+            else
+                CloseCompletion();
+        }
+        return handled;
     }
 
     bool CodeEditor::OnMousePress(MouseEvent& e) {
@@ -1403,6 +1789,19 @@ namespace Kit {
                 RequestWindowRedraw();
             }
         }
+        if (completionOpen_ && completionRectValid_ &&
+            drawutil::HitRect(e.x, e.y, completionX_, completionY_, completionW_, completionH_)) {
+            completionPressInside_ = true;
+            if (e.button == MouseButton::Left) {
+                const int row = completionRowAt(e.x, e.y);
+                if (row >= 0) {
+                    completionIndex_ = row;
+                    acceptCompletion();
+                }
+            }
+            return true;
+        }
+        if (completionOpen_) CloseCompletion();
         if (foldable_ && foldColumn_ && e.button == MouseButton::Left) {
             const int head = foldHeadAtPoint(e.x, e.y);
             if (head >= 0) {
@@ -1414,6 +1813,18 @@ namespace Kit {
     }
 
     bool CodeEditor::OnMouseMove(MouseEvent& e) {
+        if (isEnabled() && completionOpen_ && completionRectValid_ &&
+            drawutil::HitRect(e.x, e.y, completionX_, completionY_, completionW_, completionH_)) {
+            const int row = completionRowAt(e.x, e.y);
+            if (row >= 0) {
+                if (row != completionIndex_) {
+                    completionIndex_ = row;
+                    ensureCompletionVisible();
+                    RequestWindowRedraw();
+                }
+                return true;
+            }
+        }
         const int foldHover = isEnabled() ? foldHeadAtPoint(e.x, e.y) : -1;
         if (foldHover != foldHoverLine_) {
             foldHoverLine_ = foldHover;
@@ -1443,6 +1854,10 @@ namespace Kit {
     }
 
     bool CodeEditor::OnMouseRelease(MouseEvent& e) {
+        if (completionPressInside_) {
+            completionPressInside_ = false;
+            return true;
+        }
         if (findPressInBar_) {
             findPressInBar_ = false;
             return true;
@@ -1456,6 +1871,33 @@ namespace Kit {
             foldHoverLine_ = -1;
             RequestWindowRedraw();
         }
+    }
+
+    bool CodeEditor::OnMouseWheel(MouseEvent& e) {
+        if (!isEnabled()) return false;
+        if (completionOpen_ && completionRectValid_ &&
+            drawutil::HitRect(e.x, e.y, completionX_, completionY_, completionW_, completionH_)) {
+            const int total = static_cast<int>(completionItems_.size());
+            const int vis = completionVisibleCount();
+            if (total > vis) {
+                int steps = e.wheelDelta / 120;
+                if (steps == 0 && e.wheelDelta != 0) steps = (e.wheelDelta > 0) ? 1 : -1;
+                if (steps != 0) {
+                    const int dir = (steps > 0) ? -1 : 1;
+                    completionScroll_ = std::clamp(completionScroll_ + dir * std::abs(steps),
+                        0, std::max(0, total - vis));
+                    RequestWindowRedraw();
+                }
+            }
+            e.accept();
+            return true;
+        }
+        return TextEditBase::OnMouseWheel(e);
+    }
+
+    void CodeEditor::OnFocusOut() {
+        if (completionOpen_) CloseCompletion();
+        TextEditBase::OnFocusOut();
     }
 
 }

@@ -5,9 +5,11 @@
 
 #pragma once
 #include "ZeTextEditBase.h"
-#include "ZeTheme.h"   // the StyleSlot return type
+#include "ZeIcon.h"     // IconGlyph for completion items
+#include "ZeTheme.h"    // the StyleSlot return type
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
@@ -17,6 +19,8 @@
 #include <vector>
 
 namespace Kit {
+
+    class EventFilter;
 
     /// @brief The category of a syntax token
     /// Semantic label only; CodeEditor maps it to a color via the active theme, so tokens carry no hard-coded colors.
@@ -62,6 +66,20 @@ namespace Kit {
         void highlight(std::string_view line,
             std::vector<SyntaxToken>& out) const override;
     };
+
+    /// @brief One completion candidate shown in the completion popup.
+    struct CompletionItem {
+        std::string label;                  /// < Displayed and inserted text
+        std::string detail;                 /// < Right-aligned secondary text (optional)
+        IconGlyph   icon = IconGlyph::None; /// < Leading glyph (optional)
+    };
+
+    /// @brief Candidate source supplied by the host widget.
+    /// @param prefix Identifier fragment immediately before the caret
+    /// @param line   Zero-based logical line containing the caret
+    /// @param col    Zero-based character column within that line
+    using CompletionProvider = std::function<std::vector<CompletionItem>(
+        std::string_view prefix, int line, int col)>;
 
     /// @brief Code editor widget: TextArea behavior plus syntax highlighting.
     /// Box, font and token colors come from the theme's `code` section;
@@ -190,6 +208,33 @@ namespace Kit {
         /// @brief Border color used for the find input on the last painted frame.
         Color4f FindInputBorderColor() const { return findFieldBorderColor_; }
 
+        // ---- Completion popup ----
+        // Triggered while typing an identifier (or forced with Ctrl+Space). The popup lists the
+        // provider's candidates below the caret, flips above when it would leave the editor, and
+        // accepts with Enter/Tab or a mouse click. Esc closes without reaching the editor.
+
+        /// @brief Installs the candidate provider (empty = completion disabled and popup closed).
+        void SetCompletionProvider(CompletionProvider p);
+        /// @brief Whether the completion popup is currently shown.
+        bool isCompletionOpen() const;
+        /// @brief Index of the highlighted candidate (-1 when closed).
+        int completionIndex() const;
+        /// @brief Minimum identifier length that opens the popup on typing (default 2; 0 = every input).
+        void SetCompletionMinChars(int n);
+        /// @brief Maximum number of visible rows (default 8); extras scroll inside the popup.
+        void SetCompletionMaxVisible(int n);
+        /// @brief Opens the popup for the current prefix, ignoring the minimum-length threshold.
+        void OpenCompletion();
+        /// @brief Closes the popup without modifying the text.
+        void CloseCompletion();
+
+        /// @brief Number of candidates currently held by the open popup (0 when closed).
+        int completionItemCount() const { return completionOpen_ ? static_cast<int>(completionItems_.size()) : 0; }
+        /// @brief First visible candidate row index (0 when the list fits).
+        int completionScrollOffset() const { return completionOpen_ ? completionScroll_ : 0; }
+        /// @brief Last painted popup rect in window client coordinates; false when closed or not painted yet.
+        bool completionPopupRect(float& px, float& py, float& pw, float& ph) const;
+
     protected:
         // Layout (same as TextArea: segmentation + soft wrap)
         void buildLayout(FrameCollector& fc, EditLayout& out) const override;
@@ -220,6 +265,8 @@ namespace Kit {
         bool OnMouseMove(MouseEvent& e) override;
         bool OnMouseRelease(MouseEvent& e) override;
         void OnMouseLeave() override;
+        bool OnMouseWheel(MouseEvent& e) override;
+        void OnFocusOut() override;
 
         // Folding hooks into the editing core
         void onTextMutated() override;
@@ -302,6 +349,36 @@ namespace Kit {
         bool    foldColumn_ = false;           /// < 14px fold column left of the number gutter
         std::map<int, int> folded_;            /// < collapsed blocks: head line -> tail line (inclusive)
         int     foldHoverLine_ = -1;           /// < logical line whose fold arrow is hovered (-1 = none)
+
+        // ---- Completion internals ----
+        void extractCompletionPrefix(std::string& prefix, int& line, int& col) const;
+        void queryCompletion(bool requireMinChars);
+        void acceptCompletion();
+        void moveCompletionIndex(int delta);
+        void ensureCompletionVisible();
+        void clampCompletionScroll();
+        int  completionRowAt(float px, float py) const;
+        int  completionVisibleCount() const;
+        void paintCompletionPopup(FrameCollector& fc) const;
+        void ensureCompletionFilter() const;
+        void removeCompletionFilter();
+
+        CompletionProvider completionProvider_;
+        std::vector<CompletionItem> completionItems_;
+        bool completionOpen_ = false;
+        bool completionPressInside_ = false;
+        int  completionIndex_ = 0;
+        int  completionScroll_ = 0;
+        int  completionMinChars_ = 2;
+        int  completionMaxVisible_ = 8;
+        mutable bool completionRectValid_ = false;
+        mutable float completionX_ = 0.0f;
+        mutable float completionY_ = 0.0f;
+        mutable float completionW_ = 0.0f;
+        mutable float completionH_ = 0.0f;
+        mutable int   completionVisibleRows_ = 0;
+        mutable std::shared_ptr<EventFilter> completionFilter_;
+        mutable std::uint64_t completionFilterId_ = 0;
 
         // ---- `hintHeightFor` memo ----
         // Caches height by width + text hash + font size + line height; recompute when any key changes.
