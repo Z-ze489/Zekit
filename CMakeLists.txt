@@ -177,9 +177,9 @@ target_include_directories(zekit PRIVATE
 target_compile_definitions(zekit PRIVATE VK_NO_PROTOTYPES)
 
 # ---- Compile-time log level limit ----
-# Empty means "use the header default" (Info). Accepts 0..5 or a level name.
+# Empty means "use the header default" (Debug compile-time ceiling, Info runtime). Accepts 0..5 or a level name.
 set(ZEKIT_LOG_LEVEL "" CACHE STRING
-    "Compile-time log level limit: Off/Error/Warn/Info/Debug/Trace or 0..5 (empty = header default Info)")
+    "Compile-time log level limit: Off/Error/Warn/Info/Debug/Trace or 0..5 (empty = header default Debug)")
 if(NOT ZEKIT_LOG_LEVEL STREQUAL "")
     string(TOUPPER "${ZEKIT_LOG_LEVEL}" _zekit_log_upper)
     if(_zekit_log_upper MATCHES "^[0-5]$")

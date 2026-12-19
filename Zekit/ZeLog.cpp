@@ -32,6 +32,12 @@ namespace Log {
         std::atomic<bool> g_hasSink{ false };
         std::recursive_mutex g_writeMutex;
 
+        struct FileSinkState {
+            FILE* file = nullptr;
+            bool initialized = false;
+        };
+        FileSinkState g_file;   // accessed under g_writeMutex
+
         uint64_t NowMs() noexcept {
             using namespace std::chrono;
             return static_cast<uint64_t>(
@@ -66,7 +72,58 @@ namespace Log {
             std::fflush(stderr);
         }
 
-        void WriteDefault(const LogRecord& rec) noexcept {
+        // -1 = platform default, 0 = forced off, 1 = forced on.
+        int StderrEnvOverride() noexcept {
+            const char* env = std::getenv("ZEKIT_LOG_STDERR");
+            if (!env || !*env) return -1;
+            if (env[0] == '1' && env[1] == '\0') return 1;
+            if (env[0] == '0' && env[1] == '\0') return 0;
+            return -1;
+        }
+
+        bool StderrMirrorEnabled() noexcept {
+            const int override = StderrEnvOverride();
+            if (override >= 0) return override == 1;
+#if defined(_WIN32)
+            const HANDLE h = ::GetStdHandle(STD_ERROR_HANDLE);
+            if (!h || h == INVALID_HANDLE_VALUE) return false;
+            return ::GetFileType(h) != FILE_TYPE_UNKNOWN;
+#else
+            return true;
+#endif
+        }
+
+        void CloseLogFile() noexcept {
+            if (g_file.file) {
+                std::fflush(g_file.file);
+                std::fclose(g_file.file);
+                g_file.file = nullptr;
+            }
+        }
+
+        void WriteLineToOutputs(const char* line, std::size_t len, FILE* file) noexcept {
+            if (!line || len == 0) return;
+#if defined(_WIN32)
+            {
+                // One line per output call; the reusable wide buffer avoids a
+                // heap allocation on every log line.
+                thread_local wchar_t wline[kMessageCapacity + 512];
+                const int wn = ::MultiByteToWideChar(CP_UTF8, 0, line,
+                    static_cast<int>(len), wline,
+                    static_cast<int>(sizeof wline / sizeof wline[0]) - 1);
+                if (wn > 0) wline[wn] = L'\0';
+                else wline[0] = L'\0';
+                ::OutputDebugStringW(wline);
+            }
+#endif
+            if (StderrMirrorEnabled()) WriteStderr(line, len);
+            if (file) {
+                std::fwrite(line, 1, len, file);
+                std::fflush(file);
+            }
+        }
+
+        void FormatAndWrite(const LogRecord& rec, FILE* file) noexcept {
             const time_t sec = static_cast<time_t>(rec.timestampMs / 1000u);
             const int ms = static_cast<int>(rec.timestampMs % 1000u);
             std::tm tmv{};
@@ -95,21 +152,54 @@ namespace Log {
             n += static_cast<int>(mlen);
             line[n++] = '\n';
 
+            WriteLineToOutputs(line, static_cast<std::size_t>(n), file);
+        }
+
+        void EnsureFileInitialized() noexcept {
+            if (g_file.initialized) return;
+            g_file.initialized = true;
+
+            FILE* opened = nullptr;
+            char pathDisplay[kMessageCapacity + 1];
+            pathDisplay[0] = '\0';
 #if defined(_WIN32)
-            if (::IsDebuggerPresent()) {
-                wchar_t wline[kMessageCapacity + 256];
-                const int wn = ::MultiByteToWideChar(CP_UTF8, 0, line, n, wline,
-                    static_cast<int>(sizeof wline / sizeof wline[0]) - 1);
-                if (wn > 0) {
-                    wline[wn] = L'\0';
-                    ::SetLastError(ERROR_SUCCESS);
-                    ::OutputDebugStringW(wline);
-                    if (::GetLastError() == ERROR_SUCCESS) return;
-                }
-                // Debugger channel failed: fall through to stderr.
+            const wchar_t* wpath = ::_wgetenv(L"ZEKIT_LOG_FILE");
+            if (!wpath || !*wpath) return;
+            const int pn = ::WideCharToMultiByte(CP_UTF8, 0, wpath, -1, pathDisplay,
+                static_cast<int>(sizeof pathDisplay), nullptr, nullptr);
+            if (pn <= 0) {
+                pathDisplay[0] = '\0';
+            } else {
+                pathDisplay[sizeof pathDisplay - 1] = '\0';
             }
+            opened = ::_wfopen(wpath, L"ab");
+#else
+            const char* path = std::getenv("ZEKIT_LOG_FILE");
+            if (!path || !*path) return;
+            std::snprintf(pathDisplay, sizeof pathDisplay, "%s", path);
+            opened = std::fopen(path, "ab");
 #endif
-            WriteStderr(line, static_cast<std::size_t>(n));
+            if (!opened) {
+                char msg[kMessageCapacity + 1];
+                std::snprintf(msg, sizeof msg, "cannot open log file (ZEKIT_LOG_FILE): %s", pathDisplay);
+                const LogRecord warn{
+                    Level::Warn,
+                    "log",
+                    msg,
+                    NowMs(),
+                    CurrentThreadId()
+                };
+                FormatAndWrite(warn, nullptr);
+                return;
+            }
+
+            g_file.file = opened;
+            std::atexit(CloseLogFile);
+        }
+
+        void WriteDefault(const LogRecord& rec) noexcept {
+            EnsureFileInitialized();
+            FormatAndWrite(rec, g_file.file);
         }
 
         void EmitMessage(Level level, const char* category, const char* message) noexcept {
@@ -204,6 +294,8 @@ namespace Log {
     namespace Detail {
 
         void Logf(Level level, const char* category, const char* fmt, ...) noexcept {
+            if (!IsEnabled(level)) return;
+
             char msg[kMessageCapacity + 1];
             msg[0] = '\0';
 
