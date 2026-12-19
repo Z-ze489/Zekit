@@ -17,6 +17,7 @@
 #  include "ZeWindowX11.h"
 #endif
 #include "include/Zekit.h"
+#include "include/ZeLog.h"
 
 #include "ZeFrameCollector.h"
 
@@ -236,8 +237,9 @@ namespace Kit {
 
         if (renderer_) {
             if (!child->UseExternalRenderer(renderer_)) {
-                std::cerr << "[Zekit] CanvasView: UseExternalRenderer 被拒，"
-                             "退回“整块交出去”模式。" << std::endl;
+                ZEKIT_LOGW("widget",
+                    "CanvasView: UseExternalRenderer rejected; falling back to "
+                    "whole-surface external rendering");
                 child->SetRenderEnabled(false);
             }
         } else if (builtinRenderer_) {
@@ -498,17 +500,16 @@ namespace Kit {
         void* dpy = Plat::X11DisplayHandle();
         unsigned long xid = Plat::X11WindowId(win_->hwnd());
         if (!dpy || xid == 0) {
-            std::cerr << "[Zekit/Canvas] 建 GL 上下文失败：display="
-                << (dpy ? "ok" : "空") << " xid=0x"
-                << std::hex << xid << std::dec << "\n";
+            ZEKIT_LOGE("gl", "Canvas: failed to create GL context: display=%s xid=0x%lx",
+                dpy ? "ok" : "null", xid);
             return false;
         }
 
         auto gl = std::make_unique<GL::CanvasContext>();
         if (!gl->Create(dpy, xid, 3, 3, true)
             && !gl->Create(dpy, xid, 2, 1, false)) {
-            std::cerr << "[Zekit/Canvas] EGL 上下文建不起来（xid=0x"
-                << std::hex << xid << std::dec << "）→ 画布将没有内容\n";
+            ZEKIT_LOGE("gl", "Canvas: failed to create EGL context (xid=0x%lx); "
+                "the canvas will be empty", xid);
             return false;
         }
         gl->MakeCurrent();

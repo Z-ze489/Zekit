@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "include/ZeLayoutBase.h"
 #include "include/Zekit.h"
+#include "include/ZeLog.h"
 #include "ZeLayoutInternal.h"
 #include "ZePaintCache.h"
 
@@ -695,14 +696,12 @@ namespace Kit {
                             }
 #endif
                             const char* typeName = demangled ? demangled : typeid(*c).name();
-                            char buf[512];
-                            std::snprintf(buf, sizeof(buf),
-                                "[Zekit] %s 的显式尺寸被父容器交叉轴拉伸覆盖（设 %g 得 %g）："
-                                "需要 SetAlignSelf(AlignItems::Start/Center/End) 才生效（此提示只打印一次）\n",
+                            ZEKIT_LOGW("layout",
+                                "%s explicit size overridden by parent cross-axis stretch: "
+                                "want %g got %g (use SetAlignSelf(AlignItems::Start/Center/End) "
+                                "to keep it) — printed once",
                                 typeName, static_cast<double>(prefCross),
                                 static_cast<double>(wanted));
-                            std::fputs(buf, stderr);
-                            std::fflush(stderr);
                             if (demangled) std::free(demangled);
                         }
                     }

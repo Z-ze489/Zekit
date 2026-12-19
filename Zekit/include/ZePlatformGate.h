@@ -11,14 +11,14 @@
 // Apple platform gate: blocks Apple builds unless ZEKIT_ENABLE_APPLE_PLATFORM is defined.
 #if defined(__APPLE__) && !defined(ZEKIT_ENABLE_APPLE_PLATFORM)
 // WARNING: the #error message must be on a single line; MSVC rejects `\` continuation in #error (C2001).
-#  error "Zekit 暂不支持苹果平台（macOS / iOS）：Metal 渲染层已写成完整实现（ZeMetalContext / ZeMetalUIRenderer / ZeRenderBackendApple.mm / ZeUIShader.metal），但从未编译过、零实机验证，且窗口层（ZeWindowApple.cpp）仍是骨架，故编译期拒绝。解封：在 ZePlatformGate.h 打开 ZEKIT_ENABLE_APPLE_PLATFORM。"
+#  error "Zekit does not support Apple platforms (macOS / iOS) yet: the Metal renderer is a complete implementation (ZeMetalContext / ZeMetalUIRenderer / ZeRenderBackendApple.mm / ZeUIShader.metal) but has never been compiled or verified on hardware, and the window layer (ZeWindowApple.cpp) is still a skeleton, so it is rejected at compile time. To enable: define ZEKIT_ENABLE_APPLE_PLATFORM in ZePlatformGate.h."
 #endif
 
 // HarmonyOS platform gate.
 // The condition must use `__OHOS__`, not `__linux__`: OHOS clang defines both, so `__linux__` would also match Linux desktop.
 #if defined(__OHOS__) && !defined(ZEKIT_ENABLE_HARMONY_PLATFORM)
 // WARNING: same as Apple: single-line message, do not use a continuation character.
-#  error "Zekit 暂不支持鸿蒙平台（HarmonyOS）：实现已完整（曾在手机模拟器跑通渲染/触摸/软键盘），但 PC(2in1) 鼠标输入未解决、模拟器不稳定，故编译期拒绝。解封：在 ZePlatformGate.h 打开 ZEKIT_ENABLE_HARMONY_PLATFORM。"
+#  error "Zekit does not support HarmonyOS yet: the implementation is complete (rendering/touch/soft keyboard worked on a phone simulator), but PC (2in1) mouse input is unresolved and the simulator is unstable, so it is rejected at compile time. To enable: define ZEKIT_ENABLE_HARMONY_PLATFORM in ZePlatformGate.h."
 #endif
 
 // ---------------------------------------------------------------------
@@ -61,4 +61,4 @@ namespace ZekitPlatform {
 // Implementation files of those platforms reference it to flag the code as unverified.
 #define ZEKIT_UNVERIFIED_PLATFORM_NOTE()                                  \
 	static_assert(true,                                                    \
-		"此平台的实现未经真机验证（见 Zekit/include/ZePlatformGate.h）")
+		"this platform implementation has not been verified on real hardware (see Zekit/include/ZePlatformGate.h)")

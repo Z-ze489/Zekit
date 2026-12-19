@@ -75,7 +75,11 @@ namespace {
     }
 
     inline bool TracePaint() {
-        static const bool on = EnvFlag("ZEKIT_TRACE_PAINT");
+        static const bool on = [] {
+            const bool enabled = EnvFlag("ZEKIT_TRACE_PAINT");
+            if (enabled) Kit::Log::SetLevel(Kit::Log::Level::Debug);
+            return enabled;
+        }();
         return on;
     }
 
@@ -458,7 +462,7 @@ namespace Kit {
                     return false;
                 }
 
-                ZEKIT_LOGI("render", "%s init failed, falling back to %s.",
+                ZEKIT_LOGW("render", "%s init failed, falling back to %s",
                     Rhi::ApiName(requested), Rhi::ApiName(landed));
             }
             else {
@@ -477,9 +481,10 @@ namespace Kit {
                 const bool perPixel = m_renderBackend->IsPerPixelTransparent();
                 m_native->SetPerPixelTransparent(perPixel);
                 if (Plat::TraceLifecycle())
-                    std::cerr << "[Zekit/trace] 逐像素透明核对：后端报 "
-                        << (perPixel ? "true（背景会透）" : "false（合成链路不支持 alpha，退成不透明）")
-                        << "\n";
+                    ZEKIT_LOGD("render",
+                        "per-pixel transparency check: backend reports %s",
+                        perPixel ? "true (background is transparent)"
+                                 : "false (composition chain lacks alpha, falling back to opaque)");
             }
 
             // 新后端/重建后端的交换链内容是未知的，必须真实绘制一帧，禁止早退/跳过。
@@ -625,36 +630,55 @@ namespace Kit {
                                 firstDiff = i; break;
                             }
                         }
-                        std::cerr << "[Zekit/verify] 片段与重录不一致：" << typeid(*w).name()
-                            << "（" << w->width() << "x" << w->height()
-                            << " @ " << w->x() << "," << w->y()
-                            << "）录 " << pf->frag.verts.size() << " 顶点 / "
-                            << pf->frag.idx.size() << " 索引，现 "
-                            << fresh.verts.size() << " 顶点 / "
-                            << fresh.idx.size() << " 索引";
                         if (firstDiff < n) {
-                            std::cerr << "；首个差异顶点 #" << firstDiff
-                                << " 录(" << pf->frag.verts[firstDiff].x << "," << pf->frag.verts[firstDiff].y
-                                << ") 现(" << fresh.verts[firstDiff].x << "," << fresh.verts[firstDiff].y << ")";
+                            const UIVertex& rv = pf->frag.verts[firstDiff];
+                            const UIVertex& fv = fresh.verts[firstDiff];
+                            ZEKIT_LOGE("paint",
+                                "cached fragment differs from re-record: %s (%gx%g @ %g,%g) "
+                                "recorded %zu verts / %zu indices, fresh %zu verts / %zu indices; "
+                                "first differing vertex #%zu recorded=(%g,%g) fresh=(%g,%g)",
+                                typeid(*w).name(), static_cast<double>(w->width()),
+                                static_cast<double>(w->height()), static_cast<double>(w->x()),
+                                static_cast<double>(w->y()), pf->frag.verts.size(),
+                                pf->frag.idx.size(), fresh.verts.size(), fresh.idx.size(),
+                                firstDiff, static_cast<double>(rv.x), static_cast<double>(rv.y),
+                                static_cast<double>(fv.x), static_cast<double>(fv.y));
                         } else {
-                            std::cerr << "；前 " << n << " 个顶点相同，长度不同";
+                            ZEKIT_LOGE("paint",
+                                "cached fragment differs from re-record: %s (%gx%g @ %g,%g) "
+                                "recorded %zu verts / %zu indices, fresh %zu verts / %zu indices; "
+                                "first %zu vertices identical, lengths differ",
+                                typeid(*w).name(), static_cast<double>(w->width()),
+                                static_cast<double>(w->height()), static_cast<double>(w->x()),
+                                static_cast<double>(w->y()), pf->frag.verts.size(),
+                                pf->frag.idx.size(), fresh.verts.size(), fresh.idx.size(), n);
                         }
-                        std::cerr << "\n";
                         if (std::getenv("ZEKIT_VERIFY_DUMP")) {
-                            std::cerr << "    录:";
-                            for (const auto& v : pf->frag.verts)
-                                std::cerr << " (" << v.x << "," << v.y << ")";
-                            std::cerr << "\n    现:";
-                            for (const auto& v : fresh.verts)
-                                std::cerr << " (" << v.x << "," << v.y << ")";
-                            std::cerr << "\n";
+                            std::string rec, cur;
+                            for (const auto& v : pf->frag.verts) {
+                                rec += " (";
+                                rec += std::to_string(v.x);
+                                rec += ",";
+                                rec += std::to_string(v.y);
+                                rec += ")";
+                            }
+                            for (const auto& v : fresh.verts) {
+                                cur += " (";
+                                cur += std::to_string(v.x);
+                                cur += ",";
+                                cur += std::to_string(v.y);
+                                cur += ")";
+                            }
+                            ZEKIT_LOGE("paint", "recorded verts:%s", rec.c_str());
+                            ZEKIT_LOGE("paint", "fresh verts:%s", cur.c_str());
                         }
                     }
                 }
             }
             if (bad) {
-                std::cerr << "[Zekit/verify] ★ 本帧 " << checked << " 个片段中 "
-                    << bad << " 个过期（有状态改了没标脏）\n";
+                ZEKIT_LOGE("paint",
+                    "this frame has %zu stale fragments out of %zu checked "
+                    "(state changed without marking dirty)", bad, checked);
             }
         }
 
@@ -1169,11 +1193,10 @@ namespace Kit {
                 }
                 const bool sharedDeps = hasSharedDependents();
                 if (Plat::TraceLifecycle())
-                    std::cerr << "[Zekit/trace] Close 放行：提前拆后端="
-                              << (sharedDeps ? "否（有共享子窗口）" : "是")
-                              << "，后端="
-                              << (m_renderBackend ? Rhi::ApiName(m_renderBackend->api()) : "none")
-                              << "\n";
+                    ZEKIT_LOGD("window",
+                        "Close allowed: early backend teardown=%s, backend=%s",
+                        sharedDeps ? "no (shared child windows)" : "yes",
+                        m_renderBackend ? Rhi::ApiName(m_renderBackend->api()) : "none");
                 promoteInheritingChildren();
 
                 dismissOwnedSurfaces();
@@ -1229,8 +1252,9 @@ namespace Kit {
                 }
                 m_nativeHandle = NativeHandle();
                 if (Plat::TraceLifecycle())
-                    std::cerr << "[Zekit/trace] SurfaceChanged：渲染后端已拆，新句柄="
-                    << (m_nativeHandle ? "有" : "**无**（等 INIT_WINDOW）") << "\n";
+                    ZEKIT_LOGD("window",
+                        "SurfaceChanged: render backend torn down, new handle=%s",
+                        m_nativeHandle ? "present" : "none (waiting for INIT_WINDOW)");
                 if (m_nativeHandle) frameAfterInput();
                 return true;
             }
@@ -1388,16 +1412,18 @@ namespace Kit {
                         ExecHosts().back()->m_quit = true;
                     if (m_native) m_native->RequestQuit(0);
                     if (Plat::TraceLifecycle() && !lastLive && lastAnchor)
-                        std::cerr << "[Zekit/trace] 主窗口全部关闭（还有 " << liveLeft
-                                  << " 个附属窗口在场）→ 请求退出消息循环\n";
+                        ZEKIT_LOGD("window",
+                            "all main windows closed (%d auxiliary windows still alive) "
+                            "-> requesting message-loop exit", liveLeft);
                 }
             }
             if (Plat::TraceLifecycle())
-                std::cerr << "[Zekit/trace] OnNativeClosed：存活窗口=" << LiveWindowCount()
-                << " 主窗口(锚点)=" << AnchorWindowCount()
-                << " exec 循环=" << ExecLoopCount()
-                << " 原生窗口=" << (m_native ? "在" : "**已空**")
-                << "（存活数归零 **或** 主窗口全关 + 有循环在跑，才发退出请求）\n";
+                ZEKIT_LOGD("window",
+                    "OnNativeClosed: live windows=%d main(anchor)=%d exec loops=%d "
+                    "native window=%s (exit is requested when live count reaches zero "
+                    "or all main windows are closed while a loop is running)",
+                    LiveWindowCount(), AnchorWindowCount(), ExecLoopCount(),
+                    m_native ? "present" : "null");
 
             if (m_onClosed && m_ownerWindow) {
                 std::function<void(Window&)> cb = m_onClosed;
@@ -1528,7 +1554,8 @@ namespace Kit {
             BumpLayoutEpoch();
 
             if (Plat::TraceTheme())
-                ZEKIT_LOGD("theme", "★ applyTheme：画布底色 %s（每帧 clear 用的就是它）",
+                ZEKIT_LOGD("theme",
+                    "applyTheme: canvas background %s (used for every frame clear)",
                     ThemeHex(m_theme.bg).c_str());
         }
 
@@ -1605,12 +1632,10 @@ namespace Kit {
                         && (actualW != m_reqW || actualH != m_reqH)) {
                         static std::atomic<bool> warned{ false };
                         if (!warned.exchange(true, std::memory_order_relaxed)) {
-                            char buf[256];
-                            std::snprintf(buf, sizeof(buf),
-                                "[Zekit] 请求的客户区 %dx%d 被平台钳制为 %dx%d（超上限部分被丢弃，未返回错误）\n",
+                            ZEKIT_LOGW("window",
+                                "requested client size %dx%d was clamped by the platform "
+                                "to %dx%d (excess dropped without returning an error)",
                                 m_reqW, m_reqH, actualW, actualH);
-                            std::fputs(buf, stderr);
-                            std::fflush(stderr);
                         }
                     }
                     if (gen == m_reqGen) m_reqChecking = false;
@@ -1744,17 +1769,14 @@ namespace Kit {
                     frameGapMs = std::chrono::duration<double, std::milli>(nowT - m_lastFrameAt).count();
                 m_lastFrameAt = nowT;
                 if (traceFrame) {
-                    std::cerr << "[Zekit/frame] SKIP(early) 总 " << msSince(tFrame0) << "ms"
-                        << " | 尺寸 " << W << "x" << H
-                        << " | auto " << 0.0 << " | fill " << 0.0
-                        << " | paint " << 0.0 << " | draw " << 0.0
-                        << " | 间隔 " << frameGapMs << " | 输入年龄 " << inputAgeAtStart
-                        << " | 交换间隔 " << m_lastSwapSent
-                        << " | 请求 " << m_frameRequests.load()
-                        << " | 节点 " << 0 << " 剔除 " << 0 << " 复用 " << 0 << " 录制 " << 0
-                        << " | 顶点 " << 0 << " 批次 " << 0
-                        << " | " << W << "x" << H
-                        << " | 跳过 1\n";
+                    ZEKIT_LOGD("frame",
+                        "[Zekit/frame] SKIP(early) total=%.3fms size=%dx%d "
+                        "auto=%.3f fill=%.3f paint=%.3f draw=%.3f gap=%.3f inputAge=%.3f "
+                        "swapInterval=%d requests=%lld nodes=0 culled=0 reused=0 recorded=0 "
+                        "verts=0 batches=0 %dx%d skip=1",
+                        msSince(tFrame0), W, H, 0.0, 0.0, 0.0, 0.0, frameGapMs,
+                        inputAgeAtStart, m_lastSwapSent,
+                        static_cast<long long>(m_frameRequests.load()), W, H);
                 }
                 return;
             }
@@ -1956,8 +1978,10 @@ namespace Kit {
                 if (outsideView) {
                     ++culledNodes;
                     if (TracePaint() && paintedNodes < 400)
-                        std::cerr << "[paint] CULL   " << typeid(*w).name()
-                        << " " << wx << "," << wy << " " << ww << "x" << wh << "\n";
+                        ZEKIT_LOGD("paint", "[paint] CULL   %s %g,%g %gx%g",
+                            typeid(*w).name(), static_cast<double>(wx),
+                            static_cast<double>(wy), static_cast<double>(ww),
+                            static_cast<double>(wh));
                 }
                 else {
                     const bool cacheable = !animating && !onTop && PaintCacheOff() == false;
@@ -1969,9 +1993,11 @@ namespace Kit {
                         appendFragmentWithFade(fc, pf->frag, fadeMul);
                         ++reusedNodes;
                         if (TracePaint() && paintedNodes < 400)
-                            std::cerr << "[paint] REUSE  " << typeid(*w).name()
-                            << " " << wx << "," << wy << " " << ww << "x" << wh
-                            << " 顶点 " << pf->frag.verts.size() << "\n";
+                            ZEKIT_LOGD("paint",
+                                "[paint] REUSE  %s %g,%g %gx%g verts=%zu",
+                                typeid(*w).name(), static_cast<double>(wx),
+                                static_cast<double>(wy), static_cast<double>(ww),
+                                static_cast<double>(wh), pf->frag.verts.size());
                     }
                     else if (!cacheable) {
                         touched = true;   // DIRECT：控件被直接绘制
@@ -1984,11 +2010,14 @@ namespace Kit {
                             w->Paint(fc);
                         }
                         if (TracePaint() && paintedNodes < 400)
-                            std::cerr << "[paint] DIRECT " << typeid(*w).name()
-                            << " " << wx << "," << wy << " " << ww << "x" << wh
-                            << (animating ? " anim" : "")
-                            << (m_frameAllDirty ? " allDirty" : "")
-                            << (cacheable ? "" : " noCache") << "\n";
+                            ZEKIT_LOGD("paint",
+                                "[paint] DIRECT %s %g,%g %gx%g%s%s%s",
+                                typeid(*w).name(), static_cast<double>(wx),
+                                static_cast<double>(wy), static_cast<double>(ww),
+                                static_cast<double>(wh),
+                                animating ? " anim" : "",
+                                m_frameAllDirty ? " allDirty" : "",
+                                cacheable ? "" : " noCache");
                     }
                     else {
                         touched = true;   // RECORD：控件被重新录制
@@ -2019,10 +2048,12 @@ namespace Kit {
                         ++recordedNodes;
                         appendFragmentWithFade(fc, out.frag, fadeMul);
                         if (TracePaint() && paintedNodes < 400)
-                            std::cerr << "[paint] RECORD " << typeid(*w).name()
-                            << " " << wx << "," << wy << " " << ww << "x" << wh
-                            << " 顶点 " << out.frag.verts.size()
-                            << " valid=" << out.valid << "\n";
+                            ZEKIT_LOGD("paint",
+                                "[paint] RECORD %s %g,%g %gx%g verts=%zu valid=%d",
+                                typeid(*w).name(), static_cast<double>(wx),
+                                static_cast<double>(wy), static_cast<double>(ww),
+                                static_cast<double>(wh), out.frag.verts.size(),
+                                out.valid ? 1 : 0);
                     }
                 }
 
@@ -2173,21 +2204,16 @@ namespace Kit {
                     frameGapMs = std::chrono::duration<double, std::milli>(nowT - m_lastFrameAt).count();
                 m_lastFrameAt = nowT;
                 if (traceFrame) {
-                    std::cerr << "[Zekit/frame] SKIP(late) 总 " << msSince(tFrame0) << "ms"
-                        << " | 尺寸 " << W << "x" << H
-                        << " | auto " << msAuto << " | fill " << msFill
-                        << " | paint " << msPaint << " | draw " << 0.0
-                        << " | 间隔 " << frameGapMs << " | 输入年龄 " << inputAgeAtStart
-                        << " | 交换间隔 " << m_lastSwapSent
-                        << " | 请求 " << m_frameRequests.load()
-                        << " | 节点 " << paintedNodes
-                        << " 剔除 " << culledNodes
-                        << " 复用 " << reusedNodes
-                        << " 录制 " << recordedNodes
-                        << " 顶点 " << fc.Vertices().size()
-                        << " 批次 " << fc.Batches().size()
-                        << " | " << W << "x" << H
-                        << " | 跳过 1\n";
+                    ZEKIT_LOGD("frame",
+                        "[Zekit/frame] SKIP(late) total=%.3fms size=%dx%d "
+                        "auto=%.3f fill=%.3f paint=%.3f draw=%.3f gap=%.3f inputAge=%.3f "
+                        "swapInterval=%d requests=%lld nodes=%zu culled=%zu reused=%zu "
+                        "recorded=%zu verts=%zu batches=%zu %dx%d skip=1",
+                        msSince(tFrame0), W, H, msAuto, msFill, msPaint, 0.0, frameGapMs,
+                        inputAgeAtStart, m_lastSwapSent,
+                        static_cast<long long>(m_frameRequests.load()), paintedNodes,
+                        culledNodes, reusedNodes, recordedNodes,
+                        fc.Vertices().size(), fc.Batches().size(), W, H);
                 }
                 return;
             }
@@ -2203,7 +2229,8 @@ namespace Kit {
                 const unsigned rgb = (ch(canvas.r) << 16) | (ch(canvas.g) << 8) | ch(canvas.b);
                 if (rgb != lastRgb) {
                     lastRgb = rgb;
-                    ZEKIT_LOGD("theme", "★ 本帧清屏色 %s（%dx%d，交给后端的 r/g/b=%g,%g,%g）",
+                    ZEKIT_LOGD("theme",
+                        "frame clear color %s (%dx%d, backend r/g/b=%g,%g,%g)",
                         ThemeHex(canvas).c_str(), static_cast<int>(W), static_cast<int>(H),
                         static_cast<double>(canvas.r), static_cast<double>(canvas.g),
                         static_cast<double>(canvas.b));
@@ -2244,21 +2271,16 @@ namespace Kit {
                     frameGapMs = std::chrono::duration<double, std::milli>(nowT - m_lastFrameAt).count();
                 m_lastFrameAt = nowT;
 
-                std::cerr << "[Zekit/frame] 总 " << msSince(tFrame0) << "ms"
-                    << " | 尺寸 " << W << "x" << H
-                    << " | auto " << msAuto << " | fill " << msFill
-                    << " | paint " << msPaint << " | draw " << msDraw
-                    << " | 间隔 " << frameGapMs << " | 输入年龄 " << inputAgeAtStart
-                    << " | 交换间隔 " << m_lastSwapSent
-                    << " | 请求 " << m_frameRequests.load()
-                    << " | 节点 " << paintedNodes
-                    << " 剔除 " << culledNodes
-                    << " 复用 " << reusedNodes
-                    << " 录制 " << recordedNodes
-                    << " 顶点 " << fc.Vertices().size()
-                    << " 批次 " << fc.Batches().size()
-                    << " | " << W << "x" << H
-                    << " | 跳过 0\n";
+                ZEKIT_LOGD("frame",
+                    "[Zekit/frame] total=%.3fms size=%dx%d auto=%.3f fill=%.3f "
+                    "paint=%.3f draw=%.3f gap=%.3f inputAge=%.3f swapInterval=%d "
+                    "requests=%lld nodes=%zu culled=%zu reused=%zu recorded=%zu "
+                    "verts=%zu batches=%zu %dx%d skip=0",
+                    msSince(tFrame0), W, H, msAuto, msFill, msPaint, msDraw, frameGapMs,
+                    inputAgeAtStart, m_lastSwapSent,
+                    static_cast<long long>(m_frameRequests.load()), paintedNodes,
+                    culledNodes, reusedNodes, recordedNodes,
+                    fc.Vertices().size(), fc.Batches().size(), W, H);
             }
         }
 
@@ -2305,7 +2327,8 @@ namespace Kit {
 
             if (!m_renderEnabled) {
                 if (Plat::TraceLifecycle())
-                    std::cerr << "[Zekit/trace] 单步驱动：渲染权在外部，只泵消息\n";
+                    ZEKIT_LOGD("render",
+                        "single-step drive: render ownership is external, pumping messages only");
                 resetPacing();
                 return true;
             }
@@ -2314,8 +2337,8 @@ namespace Kit {
                 m_pumpStarted = false;
                 if (!m_pumpInitWarned) {
                     m_pumpInitWarned = true;
-                    std::cerr << "[Zekit] no usable render backend; "
-                                 "PollEvents will keep pumping messages only.\n";
+                    ZEKIT_LOGE("render",
+                        "no usable render backend; PollEvents will keep pumping messages only");
                 }
                 return false;
             }
@@ -2346,15 +2369,16 @@ namespace Kit {
             if (m_native->IsClosed() && LiveWindowCount() == 0) {
                 m_quit = true;
                 if (Plat::TraceLifecycle())
-                    std::cerr << "[Zekit/trace] 平台层已收摊（原生窗口已销毁、"
-                                 "无存活窗口）→ 消息循环收工\n";
+                    ZEKIT_LOGD("window",
+                        "platform layer torn down (native window destroyed, no live "
+                        "windows) -> message loop exiting");
                 return false;
             }
 
             const bool traceLife = Plat::TraceLifecycle() && TraceLoopVerbose();
             if (traceLife)
-                std::cerr << "[Zekit/trace] 消息循环第 " << ++m_pumpRound
-                << " 轮：等事件…\n";
+                ZEKIT_LOGD("window", "message loop round %d: waiting for events...",
+                    ++m_pumpRound);
 
             const bool immediate = (m_driveMode == Window::DriveMode::Immediate);
             const bool onDemand = (m_driveMode == Window::DriveMode::OnDemand);
@@ -2393,8 +2417,9 @@ namespace Kit {
                 if (m_quit) break;
             }
             if (traceLife)
-                std::cerr << "[Zekit/trace] 消息循环第 " << m_pumpRound << " 轮：抽了 "
-                << traceDrained << " 条，m_quit=" << m_quit << "\n";
+                ZEKIT_LOGD("window",
+                    "message loop round %d: drained %d events, m_quit=%d",
+                    m_pumpRound, traceDrained, m_quit ? 1 : 0);
             if (m_quit) return false;
 
             {
@@ -2407,8 +2432,9 @@ namespace Kit {
             if (!pacedNow && m_redrawPending.exchange(false, std::memory_order_acq_rel)) {
                 RenderFrame();
                 if (traceLife)
-                    std::cerr << "[Zekit/trace] 事件批补帧（第 " << m_pumpRound
-                    << " 轮，抽了 " << traceDrained << " 条）\n";
+                    ZEKIT_LOGD("window",
+                        "event-batch frame (round %d, drained %d events)",
+                        m_pumpRound, traceDrained);
             }
 
             if (pacedNow) {
@@ -2428,16 +2454,16 @@ namespace Kit {
                 std::chrono::steady_clock::now() >= m_wakeAt) {
                 m_wakePending = false;
                 if (traceLife)
-                    std::cerr << "[Zekit/trace] 定时唤醒到点 → 补一帧（第 "
-                    << m_pumpRound << " 轮）\n";
+                    ZEKIT_LOGD("window",
+                        "timer wakeup due -> rendering a frame (round %d)", m_pumpRound);
                 // 定时唤醒到点（光标闪烁/动画补帧）必须真实绘制：m_wakePending 已在此清除，
                 // 若不置强制标记，早退判定会把这次唤醒当成“静止”而跳过。
                 m_forceDraw = true;
                 RenderFrame();
             }
             else if (traceLife) {
-                std::cerr << "[Zekit/trace] 本轮不画：pacedNow=" << pacedNow
-                    << " wakePending=" << m_wakePending << "\n";
+                ZEKIT_LOGD("window", "no frame this round: pacedNow=%d wakePending=%d",
+                    pacedNow ? 1 : 0, m_wakePending ? 1 : 0);
             }
 
             for (Impl* kid : m_dependents) {
@@ -2586,7 +2612,9 @@ namespace Kit {
                 // 防病态回调自激死循环：旧同步路径靠 propagating_ 门自然收敛；
                 // 统一触发后由触发数上限兜底（正常收敛循环远低于此数）。
                 if (Plat::TraceFrame())
-                    std::cerr << "[Zekit/layout] 布局回调连续重入超过 4096 次，强制停止本轮统一触发\n";
+                    ZEKIT_LOGD("layout",
+                        "layout callbacks re-entered more than 4096 consecutive times; "
+                        "forcing this round's unified dispatch to stop");
                 pending.clear();
                 pendingSet.clear();
                 break;
@@ -2963,11 +2991,13 @@ namespace Kit {
 
         static std::atomic<bool> warned{ false };
         if (!warned.exchange(true, std::memory_order_relaxed)) {
-            std::fputs("[Zekit] 检测到非 UI 线程修改控件树（控件树只能由创建窗口的线程访问）；"
-                       "Release 下这是 heap-use-after-free 的常见来源\n", stderr);
-            std::fflush(stderr);
+            ZEKIT_LOGE("widget",
+                "widget tree modified from a non-UI thread (the widget tree may only be "
+                "accessed by the thread that created the window); in Release this is a "
+                "common source of heap-use-after-free");
         }
-        assert(false && "Zekit: 检测到非 UI 线程修改控件树（控件树只能由创建窗口的线程访问）");
+        assert(false && "Zekit: widget tree modified from a non-UI thread "
+                        "(the widget tree may only be accessed by the thread that created the window)");
     }
 
     void Window::adoptTop(std::unique_ptr<Widget> p) {
@@ -3617,12 +3647,16 @@ namespace Kit {
                 std::chrono::steady_clock::now() - t).count();
             };
         m_impl->m_fontRenderer.Init();
-        if (trace) std::cerr << "[Zekit/trace] ① 字体面（FreeType） " << msSince(tShow) << "ms\n";
+        if (trace)
+            ZEKIT_LOGD("window", "Show step 1: font faces (FreeType) %lldms",
+                static_cast<long long>(msSince(tShow)));
 
         if (!m_impl->m_renderEnabled) {
             m_impl->m_native->Show();
             if (m_impl->m_isChild) RequestRedraw();
-            if (trace) std::cerr << "[Zekit/trace] 渲染权已交给外部：跳过后端创建\n";
+            if (trace)
+                ZEKIT_LOGD("window",
+                    "render ownership handed to external renderer: skipping backend creation");
             return;
         }
 
@@ -3635,7 +3669,9 @@ namespace Kit {
 
         const auto tMap = std::chrono::steady_clock::now();
         m_impl->m_native->Show();
-        if (trace) std::cerr << "[Zekit/trace] ③ 上屏（平台层） " << msSince(tMap) << "ms\n";
+        if (trace)
+            ZEKIT_LOGD("window", "Show step 3: mapped (platform layer) %lldms",
+                static_cast<long long>(msSince(tMap)));
 
         if (!preHeat) backendReady = m_impl->ensureBackend();
 
@@ -3644,8 +3680,10 @@ namespace Kit {
         m_impl->m_forceDraw = true;
         if (backendReady) m_impl->RenderFrame();
         if (trace)
-            std::cerr << "[Zekit/trace] ⑥ 首帧 " << msSince(tFrame) << "ms"
-                      << "（Show 全程 " << msSince(tShow) << "ms）\n";
+            ZEKIT_LOGD("window",
+                "Show step 6: first frame %lldms (whole Show %lldms)",
+                static_cast<long long>(msSince(tFrame)),
+                static_cast<long long>(msSince(tShow)));
 
         if (m_impl->m_isChild) RequestRedraw();
     }
@@ -3910,21 +3948,25 @@ namespace Kit {
         if (IsClosed()) return;
         if (m_impl->m_geometrySync) {
             if (Plat::TraceRedraw())
-                std::cerr << "[Zekit/redraw] 同步期请求（已忽略）："
-                << (from ? typeid(*from).name() : "app/platform") << "\n";
+                ZEKIT_LOGD("paint", "redraw request during geometry sync (ignored): %s",
+                    from ? typeid(*from).name() : "app/platform");
             return;
         }
         m_impl->m_frameRequests.fetch_add(1, std::memory_order_relaxed);
         if (m_impl->m_inFrame && Plat::TraceRedraw()
             && m_impl->m_frameRequestLogs < 200) {
             ++m_impl->m_frameRequestLogs;
-            std::cerr << "[Zekit/redraw] 帧内请求 " << m_impl->m_frameRequests.load()
-                << "（阶段 " << m_impl->m_framePhase << "）："
-                << (from ? typeid(*from).name() : "app/platform");
             if (from)
-                std::cerr << " @ " << from->x() << "," << from->y()
-                    << " " << from->width() << "x" << from->height();
-            std::cerr << "\n";
+                ZEKIT_LOGD("paint",
+                    "in-frame request %lld (phase %d): %s @ %g,%g %gx%g",
+                    static_cast<long long>(m_impl->m_frameRequests.load()),
+                    m_impl->m_framePhase, typeid(*from).name(),
+                    static_cast<double>(from->x()), static_cast<double>(from->y()),
+                    static_cast<double>(from->width()), static_cast<double>(from->height()));
+            else
+                ZEKIT_LOGD("paint", "in-frame request %lld (phase %d): app/platform",
+                    static_cast<long long>(m_impl->m_frameRequests.load()),
+                    m_impl->m_framePhase);
         }
         m_impl->m_redrawPending.store(true, std::memory_order_release);
         m_impl->m_native->RequestRedraw();
@@ -4041,9 +4083,10 @@ namespace Kit {
             const std::string mode = env ? env : "";
             if (mode != "native" && BuiltinFileDialog::Available())
                 return BuiltinFileDialog::Show(*this, desc, out);
-            ZEKIT_LOGW("filedialog",
-                "ShowFileDialog：本平台没有原生文件对话框（Capability::NativeFileDialog 为假）。"
-                "可以用 Kit::FileDropZone / 自己实现选择界面替代。");
+            ZEKIT_LOGW("file",
+                "ShowFileDialog: this platform has no native file dialog "
+                "(Capability::NativeFileDialog is false). "
+                "Use Kit::FileDropZone or implement a custom picker instead.");
             return false;
         }
         return m_impl->m_native->ShowFileDialog(desc, out);
@@ -4118,7 +4161,9 @@ namespace Kit {
             m_impl->m_renderBackend->Shutdown();
             m_impl->m_renderBackend.reset();
             if (Plat::TraceLifecycle())
-                std::cerr << "[Zekit/trace] 渲染权已交出：Kit 后端已拆（HWND 归外部渲染器）\n";
+                ZEKIT_LOGD("render",
+                    "render ownership handed over: Kit backend torn down "
+                    "(HWND belongs to the external renderer)");
         }
 
         if (on && m_impl->m_native && !m_impl->m_native->IsClosed() && !m_impl->m_emulated)
@@ -4441,8 +4486,7 @@ namespace Kit {
         m_impl->m_api = api;
         if (!m_impl->ensureBackend()) {
             m_impl->m_api = Rhi::Api::Software;
-            std::cerr << "[Zekit] switching renderer to " << Rhi::ApiName(api)
-                      << " failed." << std::endl;
+            ZEKIT_LOGE("render", "switching renderer to %s failed", Rhi::ApiName(api));
             return false;
         }
 
@@ -4475,9 +4519,9 @@ namespace Kit {
         if (m_impl->m_externalRenderer == renderer) return true;
 
         if (m_impl->m_renderBackend) {
-            std::cerr << "[Zekit] UseExternalRenderer: 渲染后端已初始化，"
-                         "必须在第一次绘制之前调用（需要重建窗口才能换）。"
-                      << std::endl;
+            ZEKIT_LOGE("render",
+                "UseExternalRenderer: render backend already initialized; must be called "
+                "before the first paint (recreate the window to switch)");
             return false;
         }
 
@@ -4549,24 +4593,28 @@ namespace Kit {
 
         m_impl->m_fontRenderer.Init();
         if (traceInit)
-            std::cerr << "[Zekit/trace] ① 字体面就绪 +" << since0() << "ms\n";
+            ZEKIT_LOGD("window", "exec init 1: font faces ready +%lldms",
+                static_cast<long long>(since0()));
 
         if (!m_impl->ensureBackend()) {
             if (m_impl->m_native->RenderBackendPending()) {
                 if (Plat::TraceLifecycle())
-                    std::cerr << "[Zekit/trace] 渲染后端暂未就绪（等系统交付 surface）"
-                                 "—— 正常时序，继续跑主循环\n";
+                    ZEKIT_LOGD("window",
+                        "render backend not ready yet (waiting for the system to deliver "
+                        "a surface) -- normal timing, continuing the main loop");
             }
             else {
-                std::cerr << "[Zekit] no usable render backend; "
-                             "running message-only loop (nothing will be drawn).\n";
+                ZEKIT_LOGE("render",
+                    "no usable render backend; running message-only loop "
+                    "(nothing will be drawn)");
 
                 while (!m_impl->m_quit) {
                     if (m_impl->m_native->IsClosed() && LiveWindowCount() == 0) {
                         m_impl->m_quit = true;
                         if (traceInit)
-                            std::cerr << "[Zekit/trace] 平台层已收摊（原生窗口已销毁、"
-                                         "无存活窗口）→ 纯消息循环收工\n";
+                            ZEKIT_LOGD("window",
+                                "platform layer torn down (native window destroyed, no "
+                                "live windows) -> message-only loop exiting");
                         break;
                     }
                     m_impl->m_native->WaitEvents(-1);
@@ -4580,8 +4628,9 @@ namespace Kit {
             }
         }
         if (traceInit)
-            std::cerr << "[Zekit/trace] ② 渲染后端就绪 +" << since0() << "ms（"
-            << Rhi::ApiName(m_impl->m_renderBackend->api()) << "）\n";
+            ZEKIT_LOGD("window", "exec init 2: render backend ready +%lldms (%s)",
+                static_cast<long long>(since0()),
+                Rhi::ApiName(m_impl->m_renderBackend->api()));
 
         const bool eventDriven = (m_impl->m_driveMode == Window::DriveMode::EventDriven);
         const bool immediate = (m_impl->m_driveMode == Window::DriveMode::Immediate);
@@ -4597,7 +4646,8 @@ namespace Kit {
         if (!immediate) {
             m_impl->RenderFrame();
             if (traceInit)
-                std::cerr << "[Zekit/trace] ③ 首帧已提交 +" << since0() << "ms\n";
+                ZEKIT_LOGD("window", "exec init 3: first frame submitted +%lldms",
+                    static_cast<long long>(since0()));
         }
 
         m_impl->resetPacing();

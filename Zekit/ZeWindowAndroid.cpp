@@ -5,6 +5,7 @@
 
 #include "ZeWindowAndroid.h"
 #include "ZeMobileWindow.h"
+#include "include/ZeLog.h"
 
 #include <android/configuration.h>
 #include <android/input.h>
@@ -523,10 +524,11 @@ namespace Plat {
 					S = &s_orphan;
 				}
 				if (!g_app) {
-					std::fprintf(stderr,
-						"[Zekit] Android 后端在宿主句柄之前被创建 —— 窗口永远不会出现。\n"
-						"        请用 ZEKIT_APP_ENTRY 定义入口（见 <ZekitApp.h>），\n"
-						"        或在构造 Kit::Window 之前先调 Kit::AttachPlatformHost(app)。\n");
+					ZEKIT_LOGE("window",
+						"Android backend created before the host handle -- the window will "
+						"never appear. Define the entry with ZEKIT_APP_ENTRY (see "
+						"<ZekitApp.h>) or call Kit::AttachPlatformHost(app) before "
+						"constructing Kit::Window.");
 				}
 			}
 

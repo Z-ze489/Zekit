@@ -8,6 +8,7 @@
 #include "ZeFrameCollector.h"
 #include "ZeFontRenderer.h"
 #include "ZeImageStore.h"
+#include "include/ZeLog.h"
 
 #include <cstdio>
 
@@ -19,10 +20,11 @@ namespace Rhi {
             static bool reported = false;
             if (reported) return;
             reported = true;
-            std::fprintf(stderr,
-                "[Zekit] 软件渲染后端不可用：本平台还没有\"CPU 像素 → 窗口\"的实现。\n"
-                "        需要补的是 ZeSoftSurface.cpp 的第三个分支（CreateSoftSurface）。\n"
-                "        当前这次失败意味着**所有渲染后端都起不来**，窗口里不会有内容。\n");
+            ZEKIT_LOGE("render",
+                "software render backend unavailable: this platform has no "
+                "\"CPU pixels -> window\" implementation (add the third branch in "
+                "ZeSoftSurface.cpp, CreateSoftSurface); all render backends failed, "
+                "the window will show no content");
         }
 
         class SoftBackend final : public IBackend {

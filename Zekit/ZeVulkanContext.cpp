@@ -23,6 +23,7 @@
 
 #include "ZeVulkanContext.h"
 #include "ZeVulkanLoader.h"
+#include "include/ZeLog.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -115,7 +116,9 @@ namespace Vk {
         {
             static const bool on = [] {
                 const char* v = std::getenv("ZEKIT_TRACE_LIFECYCLE");
-                return v && *v != '\0' && *v != '0';
+                const bool enabled = v && *v != '\0' && *v != '0';
+                if (enabled) Kit::Log::SetLevel(Kit::Log::Level::Debug);
+                return enabled;
                 }();
             return on;
         }
@@ -163,7 +166,8 @@ namespace Vk {
             VkDebugUtilsMessageTypeFlagsEXT             ,
             const VkDebugUtilsMessengerCallbackDataEXT* data,
             void*                                       ) {
-            std::cerr << "[Vulkan] " << data->pMessage << std::endl;
+            ZEKIT_LOGW("render", "vulkan validation: %s",
+                (data && data->pMessage) ? data->pMessage : "(null)");
             return VK_FALSE;
         }
 
@@ -215,7 +219,8 @@ namespace Vk {
         }
 
         if (trace)
-            std::cerr << "[Zekit/trace] ② 设备段就绪（驱动加载/实例/设备） " << MsSince(t0) << "ms\n";
+            ZEKIT_LOGD("render", "device stage ready (driver/instance/device) %lldms",
+                static_cast<long long>(MsSince(t0)));
         return true;
     }
 
@@ -242,7 +247,8 @@ namespace Vk {
         }
 
         if (trace)
-            std::cerr << "[Zekit/trace] ④ 交换链就绪 " << MsSince(t0) << "ms\n";
+            ZEKIT_LOGD("render", "swapchain ready %lldms",
+                static_cast<long long>(MsSince(t0)));
     }
 
     bool VulkanContext::preheat(const NativeWindow& native, Rhi::Gpu gpu) {
@@ -253,8 +259,9 @@ namespace Vk {
         } catch (const std::exception& e) {
             cleanup();
             if (TraceStartup())
-                std::cerr << "[Zekit/trace] ② 预热失败（不影响正确性，稍后走完整路径）: "
-                          << e.what() << "\n";
+                ZEKIT_LOGD("render",
+                    "preheat failed (does not affect correctness, full path follows): %s",
+                    e.what());
             return false;
         }
     }
@@ -372,10 +379,10 @@ namespace Vk {
         static bool s_validationNoticePrinted = false;
         if (wantValidation && !m_useValidationLayers && !s_validationNoticePrinted) {
             s_validationNoticePrinted = true;
-            std::cerr << "[Zekit] validation layer '"
-                << (m_validationLayers.empty() ? "?" : m_validationLayers.front())
-                << "' requested but not installed; continuing without it.\n"
-                   "        (install: sudo apt install vulkan-validationlayers)\n";
+            ZEKIT_LOGW("render",
+                "validation layer '%s' requested but not installed; continuing without it "
+                "(install: sudo apt install vulkan-validationlayers)",
+                m_validationLayers.empty() ? "?" : m_validationLayers.front());
         }
 
         VkApplicationInfo appInfo{};
@@ -493,9 +500,10 @@ namespace Vk {
 #elif defined(__ANDROID__)
         if (m_native.window == 0) {
             throw std::runtime_error(
-                "Vulkan surface: missing ANativeWindow "
-                "(Plat 层还没拿到 android_app::window —— 通常是 APP_CMD_INIT_WINDOW 还没到；"
-                "窗口在切后台 / 旋转屏幕时会先 TERM 再 INIT，这段时间它会是空的)");
+                "Vulkan surface: missing ANativeWindow (the platform layer has no "
+                "android_app::window yet -- usually APP_CMD_INIT_WINDOW has not arrived; "
+                "when backgrounding or rotating the window is terminated before re-init, "
+                "so it is null during that interval)");
         }
 
         VkAndroidSurfaceCreateInfoKHR ci{};
@@ -515,10 +523,10 @@ namespace Vk {
 #elif defined(__OHOS__)
         if (m_native.window == 0) {
             throw std::runtime_error(
-                "Vulkan surface: missing OHNativeWindow "
-                "(Plat 层还没拿到 XComponent 的 surface —— 通常是 "
-                "OnSurfaceCreated 还没到；surface 在切后台 / 旋转 / 尺寸变化时会 "
-                "先 Destroyed 再 Created，这段时间它会是空的)");
+                "Vulkan surface: missing OHNativeWindow (the platform layer has no "
+                "XComponent surface yet -- usually OnSurfaceCreated has not arrived; "
+                "when backgrounding, rotating, or resizing the surface is destroyed "
+                "before being recreated, so it is null during that interval)");
         }
 
         VkSurfaceCreateInfoOHOS ci{};
@@ -762,11 +770,11 @@ namespace Vk {
         const VkSurfaceFormatKHR fmt = chooseSurfaceFormat(formats);
         const VkPresentModeKHR   pm = choosePresentMode(modes);
         if (TraceStartup() && pm != m_presentMode) {
-            std::cerr << "[Vulkan] swapchain present mode → "
-                << (pm == VK_PRESENT_MODE_MAILBOX_KHR ? "MAILBOX（不阻塞 CPU，推荐）"
-                    : pm == VK_PRESENT_MODE_IMMEDIATE_KHR ? "IMMEDIATE（无同步）"
-                    : pm == VK_PRESENT_MODE_FIFO_KHR ? "FIFO（垂直同步，会阻塞）"
-                    : "其他") << "\n";
+            ZEKIT_LOGD("render", "swapchain present mode -> %s",
+                pm == VK_PRESENT_MODE_MAILBOX_KHR ? "MAILBOX (non-blocking CPU, recommended)"
+                : pm == VK_PRESENT_MODE_IMMEDIATE_KHR ? "IMMEDIATE (no sync)"
+                : pm == VK_PRESENT_MODE_FIFO_KHR ? "FIFO (vsync, blocking)"
+                : "other");
         }
         m_presentMode = pm;
         const VkExtent2D         ext = chooseExtent(caps);
@@ -912,10 +920,10 @@ namespace Vk {
         }
 
         if (TraceStartup())
-            std::cerr << "[Zekit/trace] MSAA 开启："
-                      << static_cast<int>(m_sampleCount) << "x，"
-                      << n << " 张 " << m_swapExtent.width << "x" << m_swapExtent.height
-                      << " 多重采样附件\n";
+            ZEKIT_LOGD("render", "MSAA enabled: %dx, %zu attachments %ux%u",
+                static_cast<int>(m_sampleCount), n,
+                static_cast<unsigned>(m_swapExtent.width),
+                static_cast<unsigned>(m_swapExtent.height));
     }
 
     void VulkanContext::destroyMsaaTargets(VkDevice dev,
@@ -1206,7 +1214,7 @@ namespace Vk {
             return true;
 
         } catch (const std::exception& e) {
-            std::cerr << "[Vulkan] drawFrame failed: " << e.what() << std::endl;
+            ZEKIT_LOGE("render", "drawFrame failed: %s", e.what());
             return false;
         }
     }
@@ -1339,30 +1347,34 @@ namespace Vk {
     }
 
     void VulkanContext::reportSurfaceDiagnostics() const {
-        std::cerr << "[Vulkan] swapchain creation failed, window state: ";
 #if defined(_WIN32)
         HWND hwnd = reinterpret_cast<HWND>(static_cast<uintptr_t>(m_native.window));
         const bool visible = IsWindowVisible(hwnd) != FALSE;
         RECT cr{}; GetClientRect(hwnd, &cr);
-        std::cerr << "visible=" << visible
-            << " client=" << (cr.right - cr.left) << "x" << (cr.bottom - cr.top)
-            << " hasParent=" << (GetParent(hwnd) != nullptr)
-            << " hwnd=" << std::hex << reinterpret_cast<uintptr_t>(hwnd) << std::dec;
+        ZEKIT_LOGE("render",
+            "Vulkan swapchain creation failed, window state: visible=%d client=%ldx%ld "
+            "hasParent=%d hwnd=%p",
+            visible ? 1 : 0, static_cast<long>(cr.right - cr.left),
+            static_cast<long>(cr.bottom - cr.top),
+            GetParent(hwnd) != nullptr ? 1 : 0, static_cast<void*>(hwnd));
 #elif defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__)
-        std::cerr << "x11 display=" << m_native.display
-            << " xid=0x" << std::hex << m_native.window << std::dec
-            << " client=" << m_clientW << "x" << m_clientH;
+        ZEKIT_LOGE("render",
+            "Vulkan swapchain creation failed: x11 display=%p xid=0x%llx client=%dx%d",
+            m_native.display, static_cast<unsigned long long>(m_native.window),
+            m_clientW, m_clientH);
 #elif defined(__ANDROID__)
-        std::cerr << "android ANativeWindow=" << reinterpret_cast<void*>(
-                static_cast<uintptr_t>(m_native.window))
-            << " client=" << m_clientW << "x" << m_clientH;
+        ZEKIT_LOGE("render",
+            "Vulkan swapchain creation failed: android ANativeWindow=%p client=%dx%d",
+            reinterpret_cast<void*>(static_cast<uintptr_t>(m_native.window)),
+            m_clientW, m_clientH);
 #elif defined(__OHOS__)
-        std::cerr << "ohos OHNativeWindow=" << reinterpret_cast<void*>(
-                static_cast<uintptr_t>(m_native.window))
-            << " client=" << m_clientW << "x" << m_clientH;
+        ZEKIT_LOGE("render",
+            "Vulkan swapchain creation failed: ohos OHNativeWindow=%p client=%dx%d",
+            reinterpret_cast<void*>(static_cast<uintptr_t>(m_native.window)),
+            m_clientW, m_clientH);
 #else
-        std::cerr << "(no platform diagnostics available)";
+        ZEKIT_LOGE("render",
+            "Vulkan swapchain creation failed (no platform diagnostics available)");
 #endif
-        std::cerr << "\n";
     }
 }

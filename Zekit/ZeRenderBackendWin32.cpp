@@ -177,8 +177,7 @@ namespace Rhi {
                 m_ctx.setClearAlpha(m_clearAlpha);
                 m_ctx.init(nw, m_gpu);
                 m_ctx.setClientSize(width, height);
-            } catch (const std::exception& e) {
-                ZEKIT_LOGI("render", "Vulkan unavailable (%s), falling back to OpenGL", e.what());
+            } catch (const std::exception&) {
                 m_ctx.cleanup();
                 return false;
             }
@@ -293,8 +292,7 @@ namespace Rhi {
             try {
                 m_ctx.setClearAlpha(m_clearAlpha);
                 m_ctx.init(GetModuleHandle(nullptr), static_cast<HWND>(nativeHandle), m_gpu);
-            } catch (const std::exception& e) {
-                ZEKIT_LOGE("render", "D3D12 init failed: %s", e.what());
+            } catch (const std::exception&) {
                 m_ctx.cleanup();
                 return false;
             }

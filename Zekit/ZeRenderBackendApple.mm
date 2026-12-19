@@ -39,6 +39,7 @@
 // =====================================================================
 
 #include "pch.h"
+#include "include/ZeLog.h"
 
 // 本文件只参与苹果构建。★ 再套一层守卫是"双保险"，且**这里真的必要**：
 //   `build_zekit_linux.sh` 用 `for f in "$SRC"/*.cpp` 之类的方式**遍历**收源文件；
@@ -96,8 +97,9 @@ namespace Rhi {
             if (![view respondsToSelector:@selector(layer)]) return nil;
             id layer = [view layer];
             if (![layer isKindOfClass:[CAMetalLayer class]]) {
-                std::cerr << "[Zekit] Metal: view.layer 不是 CAMetalLayer —— "
-                             "建窗时忘了 makeBackingLayer / wantsLayer？\n";
+                ZEKIT_LOGE("render",
+                    "Metal: view.layer is not a CAMetalLayer (missing makeBackingLayer / "
+                    "wantsLayer when creating the window?)");
                 return nil;
             }
             return (CAMetalLayer*)layer;
@@ -148,9 +150,9 @@ namespace Rhi {
                 if (Plat::AppleSurfaceSize(pw, ph)) m_ctx.setClientSize(pw, ph);
                 // 投影用逻辑像素；drawable 用物理像素。两者分工见 setUiSize 的说明。
                 m_ctx.setUiSize(width, height);
-            } catch (const std::exception& e) {
+            } catch (const std::exception&) {
                 // 与其它平台一致：初始化失败不致命，交给 Kit 回退（→ OpenGL）。
-                std::cerr << "[Zekit] Metal init failed: " << e.what() << std::endl;
+                // 回退本身由 Kit 的统一后端回退路径记录一次，避免重复。
                 m_ctx.cleanup();
                 return false;
             }

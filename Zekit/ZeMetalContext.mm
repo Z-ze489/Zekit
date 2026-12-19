@@ -49,6 +49,7 @@
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#include "include/ZeLog.h"
 
 #include <cstdio>
 #include <string>
@@ -103,8 +104,8 @@ namespace Mtl {
 #endif
 
         if (m_device == nil) {
-            std::fprintf(stderr, "[Zekit] Metal：MTLCreateSystemDefaultDevice 返回 nil"
-                                 "（这台机器没有可用 GPU？）\n");
+            ZEKIT_LOGE("render",
+                "Metal: MTLCreateSystemDefaultDevice returned nil (no usable GPU?)");
             return false;
         }
 
@@ -114,7 +115,7 @@ namespace Mtl {
         //    一个 device 可以建多个队列，本库只需要一个（图形队列）。
         m_queue = [m_device newCommandQueue];
         if (m_queue == nil) {
-            std::fprintf(stderr, "[Zekit] Metal：newCommandQueue 失败\n");
+            ZEKIT_LOGE("render", "Metal: newCommandQueue failed");
             // ★ 不要写 `[m_device release]` —— 在 ARC 下这是**编译错误**
             //   （"release is unavailable: not available in automatic reference
             //   counting mode"）。Xcode 对 .mm 默认开 ARC，本项目按 ARC 写。
@@ -140,7 +141,7 @@ namespace Mtl {
         if (m_layer != nil && m_psoFormatReady) return true;   // 幂等
 
         if (layer == nil) {
-            std::fprintf(stderr, "[Zekit] Metal：init 收到 nil layer（surface 还没就绪）\n");
+            ZEKIT_LOGW("render", "Metal: init received nil layer (surface not ready yet)");
             return false;
         }
 
@@ -272,8 +273,8 @@ namespace Mtl {
                 @try {
                     m_recorder(fi);
                 } @catch (NSException* e) {
-                    std::fprintf(stderr, "[Zekit] Metal 帧回调抛异常，跳过本帧：%s\n",
-                                 [[e reason] UTF8String]);
+                    ZEKIT_LOGD("render", "Metal frame callback threw, skipping frame: %s",
+                        [[e reason] UTF8String] ? [[e reason] UTF8String] : "(null)");
                 }
             }
 

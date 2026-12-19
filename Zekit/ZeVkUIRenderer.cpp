@@ -6,6 +6,7 @@
 #include "ZeFrameCollector.h"
 
 #include "Mat4.h"
+#include "include/ZeLog.h"
 
 #include <cstring>
 #include <iostream>
@@ -44,7 +45,7 @@ namespace Vk {
         bool ok(VkResult r, const char* what)
         {
             if (r == VK_SUCCESS) return true;
-            std::cerr << "[VkUI] " << what << " failed, VkResult = " << static_cast<int>(r) << "\n";
+            ZEKIT_LOGE("render", "%s failed, VkResult = %d", what, static_cast<int>(r));
             return false;
         }
     }
@@ -57,7 +58,7 @@ namespace Vk {
 
         m_ctx = &ctx;
         if (!m_ctx->isReady()) {
-            std::cerr << "[VkUI] VulkanContext is not ready; cannot create the UI renderer\n";
+            ZEKIT_LOGE("render", "VulkanContext is not ready; cannot create the UI renderer");
             m_ctx = nullptr;
             return false;
         }
@@ -74,7 +75,7 @@ namespace Vk {
         const uint8_t white[4] = { 255, 255, 255, 255 };
         m_dummyTex = CreateRGBA(1, 1, white, 4, false);
         if (m_dummyTex == 0) {
-            std::cerr << "[VkUI] failed to create the dummy texture\n";
+            ZEKIT_LOGE("render", "failed to create the dummy texture");
             Shutdown();
             return false;
         }
@@ -607,8 +608,9 @@ namespace Vk {
         if (m_textures.size() >= kMaxTextures) {
             if (!m_overflowWarned) {
                 m_overflowWarned = true;
-                std::cerr << "[VkUI] texture slot limit reached (" << kMaxTextures
-                          << "); further textures will not be created (time for a glyph atlas)\n";
+                ZEKIT_LOGW("render",
+                    "texture slot limit reached (%u); further textures will not be created "
+                    "(time for a glyph atlas)", static_cast<unsigned>(kMaxTextures));
             }
             return 0;
         }
@@ -650,8 +652,8 @@ namespace Vk {
         }
 
         if (frame.frameSlot >= m_frames.size()) {
-            std::cerr << "[VkUI] Draw: frameSlot out of range ("
-                      << frame.frameSlot << " >= " << m_frames.size() << ")\n";
+            ZEKIT_LOGE("render", "Draw: frameSlot out of range (%u >= %zu)",
+                static_cast<unsigned>(frame.frameSlot), m_frames.size());
             return 0;
         }
 
@@ -777,8 +779,9 @@ namespace Vk {
         constexpr uint64_t kUploadTimeoutNs = 5ull * 1000 * 1000 * 1000;
         const VkResult waitRes = vkWaitForFences(dev, 1, &fence, VK_TRUE, kUploadTimeoutNs);
         if (waitRes != VK_SUCCESS) {
-            std::cerr << "[VkUI] vkWaitForFences(staging upload) failed: "
-                      << static_cast<int>(waitRes) << " (timeout or device lost)\n";
+            ZEKIT_LOGE("render",
+                "vkWaitForFences(staging upload) failed: %d (timeout or device lost)",
+                static_cast<int>(waitRes));
 
             vkDeviceWaitIdle(dev);
         }

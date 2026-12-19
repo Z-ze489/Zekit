@@ -2,6 +2,7 @@
 #include "pch.h"
 
 #include "ZeSoftSurface.h"
+#include "include/ZeLog.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -272,10 +273,10 @@ namespace Rhi {
                     static bool reported = false;
                     if (!reported) {
                         reported = true;
-                        std::fprintf(stderr,
-                            "[Zekit] 软件渲染：本窗口是 %d 位色，只支持 24/32 位 TrueColor。\n"
-                            "        这条兜底路径需要一个能直接收 32bpp ZPixmap 的窗口。\n",
-                            attr.depth);
+                        ZEKIT_LOGW("render",
+                            "software rendering: window is %d-bit color; only 24/32-bit "
+                            "TrueColor is supported (this fallback path needs a window "
+                            "that accepts 32bpp ZPixmap)", attr.depth);
                     }
                     return false;
                 }

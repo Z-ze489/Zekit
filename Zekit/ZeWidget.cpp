@@ -18,6 +18,7 @@
 #include "include/ZeWidget.h"
 #include "include/ZeTooltip.h"
 #include "include/Zekit.h"
+#include "include/ZeLog.h"
 #include "include/ZeLayoutBase.h"
 #include "ZeLayoutInternal.h"
 #include "ZePaintCache.h"
@@ -149,22 +150,14 @@ namespace Kit {
         std::string key = std::string(typeid(*this).name()) + "::" + what;
         if (!reported.insert(key).second) return;
 
-        char buf[1024];
-        std::snprintf(buf, sizeof(buf),
-            "[Zekit] 访问了已移动的控件：%s::%s()\n"
-            "        这个对象是**移动构造的源对象**（值已被搬进别处），它是个空壳。\n"
-            "        最常见的成因：在控件挂载前捕获了它的引用 ——\n"
-            "            a.SetOnClick([&a]{ a.Text(); });  // &a 会在 return a 时失效\n"
-            "        正解：用统一协议的回调写法，self 由库在分发时注入、永远指向树里实体：\n"
-            "            a.SetOnClick([](Kit::Widget& self){ Kit::As<Kit::Button>(self).Text(); });\n"
-            "            // 发件人恒为 Widget&，具体接口用 Kit::As<T> 取回 —— 见 ZeSelfAction.h\n",
+        ZEKIT_LOGE("widget",
+            "%s::%s() called on a moved-from widget: this object is the source of a move "
+            "and is now a hollow shell. Common cause: capturing a widget reference before "
+            "mounting it, e.g. a.SetOnClick([&a]{ a.Text(); }); (&a dangles after return a). "
+            "Fix: use the sender-parameter callback, e.g. "
+            "a.SetOnClick([](Kit::Widget& self){ Kit::As<Kit::Button>(self).Text(); }); "
+            "(see ZeSelfAction.h)",
             typeid(*this).name(), what);
-
-#if defined(_WIN32)
-        OutputDebugStringA(buf);
-#endif
-        std::fputs(buf, stderr);
-        std::fflush(stderr);
 #else
         (void)what;
 #endif
@@ -516,21 +509,14 @@ namespace Kit {
                                 std::string(childType ? childType : "?");
         if (!reported.insert(key).second) return;
 
-        std::string msg = "[Zekit] 布局警告：";
-        msg += (hostType ? hostType : "?");
-        msg += " 不是布局容器（Widget 派生），却装入了子控件 ";
-        msg += (childType ? childType : "?");
-        msg += "\n"
-               "         → 该子项不会被排版：几何停在 0×0，界面上看不到它（编译器不会报错）。\n"
-               "         → 基类请换成 Kit::Panel（推荐），或 LayoutBase 一支的布局容器：\n"
-               "           Kit::VBoxLayout / Kit::HBoxLayout / Kit::FlowLayout / Kit::GridLayout / Kit::ScrollView。\n"
-               "         → 若本控件确实自己管排版，这条提示可忽略（用 AddWidgetUnchecked 表达该意图）。\n";
-
-#if defined(_WIN32)
-        OutputDebugStringA(msg.c_str());
-#endif
-        std::fputs(msg.c_str(), stderr);
-        std::fflush(stderr);
+        ZEKIT_LOGW("layout",
+            "%s is not a layout container (derived from Widget) but has child %s: the child "
+            "will not be laid out (geometry stays 0x0 and it is invisible, with no compiler "
+            "error). Derive from Kit::Panel (recommended) or a LayoutBase container "
+            "(Kit::VBoxLayout / Kit::HBoxLayout / Kit::FlowLayout / Kit::GridLayout / "
+            "Kit::ScrollView). If this widget manages layout itself, ignore this hint "
+            "(AddWidgetUnchecked expresses that intent) — printed once",
+            hostType ? hostType : "?", childType ? childType : "?");
     }
 
     void Widget::destroyChild(Widget& child) {
@@ -593,13 +579,11 @@ namespace Kit {
                 if (st != 0) { std::free(demangled); demangled = nullptr; }
 #endif
                 const char* typeName = demangled ? demangled : typeid(*this).name();
-                char buf[512];
-                std::snprintf(buf, sizeof(buf),
-                    "[Zekit] %s 的 SetPosition 在布局容器内会被排版结果覆盖：位置由父布局决定，"
-                    "SetPosition 仅对非布局容器（绝对定位）有效（此提示只打印一次）\n",
+                ZEKIT_LOGW("layout",
+                    "%s SetPosition is overridden by the parent layout container: position is "
+                    "managed by the parent layout; SetPosition is only effective in non-layout "
+                    "(absolute) containers — printed once",
                     typeName);
-                std::fputs(buf, stderr);
-                std::fflush(stderr);
                 if (demangled) std::free(demangled);
             }
         }

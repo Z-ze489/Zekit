@@ -234,11 +234,12 @@ namespace Kit {
         // Do NOT call on a Widget-derived class (no layout, children stay 0x0);
         template<class T>
         [[deprecated(
-            "Kit::Widget 不排版子项：DoLayout() 是 Kit::LayoutBase 的能力，"
-            "派生自 Widget 的容器里子项不会有几何（停在 0x0 → 界面一片空白，编译器不会报错）。"
-            "写复合控件/容器请把基类换成 Kit::Panel（推荐）或 LayoutBase 一支的布局容器"
-            "(Kit::VBoxLayout / Kit::HBoxLayout / Kit::FlowLayout / Kit::GridLayout / Kit::ScrollView)；"
-            "确知自己在自管排版时才用 AddWidgetUnchecked。")]]
+            "Kit::Widget does not lay out children: DoLayout() belongs to Kit::LayoutBase. "
+            "Children of a Widget-derived container get no geometry (stay 0x0, invisible UI, "
+            "no compiler error). For compound widgets/containers derive from Kit::Panel "
+            "(recommended) or a LayoutBase container (Kit::VBoxLayout / Kit::HBoxLayout / "
+            "Kit::FlowLayout / Kit::GridLayout / Kit::ScrollView); use AddWidgetUnchecked "
+            "only when the widget manages layout itself.")]]
         T& AddWidget(T&& w) {
             return addWidgetValue(std::forward<T>(w));
         }
@@ -1193,7 +1194,7 @@ namespace Kit {
 #if defined(_DEBUG)
         // debug: a type mismatch surfaces immediately (assert, not UB); compiled out in release.
         T* p = dynamic_cast<T*>(&w);
-        assert(p && "Kit::As<T>: 目标类型与实际控件类型不符（挂错回调？）");
+        assert(p && "Kit::As<T>: target type does not match the actual widget type (wrong callback?)");
         return *p;
 #else
         return static_cast<T&>(w);
@@ -1207,7 +1208,7 @@ namespace Kit {
             "Kit::As<T>: T must derive from Kit::Widget");
 #if defined(_DEBUG)
         const T* p = dynamic_cast<const T*>(&w);
-        assert(p && "Kit::As<T>: 目标类型与实际控件类型不符（挂错回调？）");
+        assert(p && "Kit::As<T>: target type does not match the actual widget type (wrong callback?)");
         return *p;
 #else
         return static_cast<const T&>(w);
