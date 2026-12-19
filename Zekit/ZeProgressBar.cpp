@@ -114,6 +114,51 @@ namespace Kit {
         RequestWindowRedraw();
     }
 
+    void ProgressBar::SetIndeterminate(bool on) {
+        if (indeterminate_ == on) return;
+        indeterminate_ = on;
+        indetElapsedMs_ = 0.0f;
+        indetLastMs_ = -1;
+        markStyled();
+        RequestWindowRedraw();
+    }
+
+    bool ProgressBar::wantsAnimationFrame() const {
+        if (indeterminate_) {
+            if (!isVisible()) return false;
+            const Window* w = window();
+            return w && w->isWindowActive();
+        }
+        return animating_;
+    }
+
+    float ProgressBar::indeterminateEase() const {
+        constexpr float kPeriodMs = 1200.0f;
+        float p = std::fmod(indetElapsedMs_, kPeriodMs) / kPeriodMs;
+        if (p < 0.0f) p += 1.0f;
+        // Cubic ease-in-out: zero velocity at both ends, mirrors symmetry at 0.5.
+        if (p < 0.5f) return 4.0f * p * p * p;
+        const float q = -2.0f * p + 2.0f;
+        return 1.0f - q * q * q * 0.5f;
+    }
+
+    void ProgressBar::advanceIndeterminate() const {
+        if (!indeterminate_) return;
+        Window* w = window();
+        if (!w || !isVisible() || !w->isWindowActive()) {
+            indetLastMs_ = -1;
+            return;
+        }
+        const long long now = detail::NowMs();
+        if (indetLastMs_ < 0) indetLastMs_ = now;
+        long long dt = now - indetLastMs_;
+        if (dt < 0) dt = 0;
+        if (dt > 200) dt = 200;
+        indetLastMs_ = now;
+        indetElapsedMs_ = std::fmod(indetElapsedMs_ + static_cast<float>(dt), 1200.0f);
+        w->RequestFrameWake(16);
+    }
+
     float ProgressBar::percent() const { return progress() * 100.0f; }
 
     void ProgressBar::SetDraggable(bool on) {
@@ -328,7 +373,8 @@ namespace Kit {
     }
 
     void ProgressBar::paintContent(FrameCollector& fc) const {
-        stepAnimation();
+        if (!indeterminate_) stepAnimation();
+        advanceIndeterminate();
 
         const float x = this->x() + box_.padding.left;
         const float y = this->y() + box_.padding.top;
@@ -338,23 +384,56 @@ namespace Kit {
 
         const float k = progress();
         // disabled 整体淡出（默认 0.45，theme.disabledOpacity 可配置）；normal 状态倍率 1，不入栈。
+        // 不确定态禁用时按 0.55 透明度绘制（theme.disabledContentOpacity）。
+        const float disabledMul = indeterminate_
+            ? fc.GetTheme().disabledContentOpacity
+            : fc.GetTheme().disabledOpacity;
         const FrameCollector::OpacityGuard disabledFade(fc,
-            isEnabled() ? 1.0f : fc.GetTheme().disabledOpacity);
+            isEnabled() ? 1.0f : disabledMul);
 
-        if (!isVertical()) {
-            drawutil::PaintRoundedRect(fc, x, y, w, h, drawutil::CapsuleRadius(w, h), trackColor_);
-
-            const float fw = w * k;
-            drawutil::PaintRoundedRect(fc, x, y, fw, h, drawutil::CapsuleRadius(fw, h), fillColor_);
-        } else {
-            drawutil::PaintRoundedRect(fc, x, y, w, h, drawutil::CapsuleRadius(w, h), trackColor_);
-
-            const float fh = h * k;
-            drawutil::PaintRoundedRect(fc, x, y + (h - fh), w, fh, drawutil::CapsuleRadius(w, fh), fillColor_);
+        // Focus ring: a 2px primary ring around the track, independent of whether the thumb is shown.
+        // Disabled widgets never draw the ring. The track content is inset by the ring width so the ring stays visible.
+        const bool focusRing = isEnabled() && hasFocus();
+        const float ringW = focusRing ? std::min(2.0f, std::min(w, h) * 0.5f) : 0.0f;
+        float cx = x, cy = y, cw = w, ch = h;
+        if (focusRing) {
+            drawutil::PaintRoundedRect(fc, x, y, w, h,
+                drawutil::CapsuleRadius(w, h), fc.GetTheme().primary);
+            cx += ringW; cy += ringW;
+            cw -= ringW * 2.0f; ch -= ringW * 2.0f;
+            if (cw <= 0.0f || ch <= 0.0f) return;
         }
 
-        if (draggable_ && showThumb_) {
-            const float thin = isVertical() ? w : h;
+        if (!isVertical()) {
+            drawutil::PaintRoundedRect(fc, cx, cy, cw, ch, drawutil::CapsuleRadius(cw, ch), trackColor_);
+
+            if (indeterminate_) {
+                const float seg = cw * 0.30f;
+                const float travel = std::max(0.0f, cw - seg);
+                const float sx = cx + travel * indeterminateEase();
+                const float r = std::min(drawutil::CapsuleRadius(cw, ch), seg * 0.5f);
+                drawutil::PaintRoundedRect(fc, sx, cy, seg, ch, r, fillColor_);
+            } else {
+                const float fw = cw * k;
+                drawutil::PaintRoundedRect(fc, cx, cy, fw, ch, drawutil::CapsuleRadius(fw, ch), fillColor_);
+            }
+        } else {
+            drawutil::PaintRoundedRect(fc, cx, cy, cw, ch, drawutil::CapsuleRadius(cw, ch), trackColor_);
+
+            if (indeterminate_) {
+                const float seg = ch * 0.30f;
+                const float travel = std::max(0.0f, ch - seg);
+                const float sy = cy + (ch - seg) - travel * indeterminateEase();
+                const float r = std::min(drawutil::CapsuleRadius(cw, ch), seg * 0.5f);
+                drawutil::PaintRoundedRect(fc, cx, sy, cw, seg, r, fillColor_);
+            } else {
+                const float fh = ch * k;
+                drawutil::PaintRoundedRect(fc, cx, cy + (ch - fh), cw, fh, drawutil::CapsuleRadius(cw, fh), fillColor_);
+            }
+        }
+
+        if (draggable_ && showThumb_ && !indeterminate_) {
+            const float thin = isVertical() ? cw : ch;
             float d = (thumbSize_ > 0.0f) ? thumbSize_
                                           : std::max(8.0f, thin - 4.0f);
             d = std::min(d, std::max(thin, 8.0f));
@@ -362,11 +441,11 @@ namespace Kit {
                 const float r = d * 0.5f;
                 float tx, ty;
                 if (isVertical()) {
-                    tx = x + (w - d) * 0.5f;
-                    ty = y + h - h * k - r;
+                    tx = cx + (cw - d) * 0.5f;
+                    ty = cy + ch - ch * k - r;
                 } else {
-                    tx = x + w * k - r;
-                    ty = y + (h - d) * 0.5f;
+                    tx = cx + cw * k - r;
+                    ty = cy + (ch - d) * 0.5f;
                 }
 
                 const WidgetState st = dragging_ ? WidgetState::Pressed : currentState();
@@ -386,6 +465,8 @@ namespace Kit {
             }
         }
 
+        // In indeterminate mode the numeric label is hidden (no value text).
+        if (indeterminate_) return;
         if (!showText_ || textFormat_.empty()) return;
 
         const FontDesc& font = font_;
@@ -396,8 +477,8 @@ namespace Kit {
         const TextMetrics tm = fc.MeasureText(text, font);
         if (tm.width <= 0.0f && tm.height <= 0.0f) return;
 
-        const float tx = x + (w - tm.width) * 0.5f;
-        const float top = y + (h - tm.height) * 0.5f;
+        const float tx = cx + (cw - tm.width) * 0.5f;
+        const float top = cy + (ch - tm.height) * 0.5f;
         fc.AddText(text, font, tx, top + tm.ascent, textColor_);
     }
 }
