@@ -991,6 +991,11 @@ namespace Kit {
 		// one O(node count) traversal, low-frequency only.
 		void invalidateAllPaint();
 
+		// Built-in canvas surface support (internal, reached through WindowAccess).
+		void prepareBuiltinCanvasSurface(Rhi::Api api, Rhi::Gpu gpu);
+		void setBuiltinCanvasSource(Widget* root, float originX, float originY, const Color4f& clear);
+		void clearBuiltinCanvasSource();
+
 		// Takes over the widget handed to AddWidget(T&&): attach to table + setOwner + store.
 		// Implementation in Zekit.cpp; storage lives in Impl, an incomplete type here.
 		void adoptTop(std::unique_ptr<Widget> p);
@@ -1147,6 +1152,16 @@ namespace Kit {
 		static void RequestHoverResync(Window& w) { w.requestHoverResync(); }
 		static void ScheduleLayoutChanged(Window& w, LayoutBase& lb) { w.scheduleLayoutChanged(lb); }
 		static void RemoveLayoutChanged(Window& w, LayoutBase& lb) { w.removeLayoutChanged(lb); }
+
+		// Built-in canvas surface internal bridge.
+		static void PrepareBuiltinCanvasSurface(Window& w, Rhi::Api api, Rhi::Gpu gpu) {
+			w.prepareBuiltinCanvasSurface(api, gpu);
+		}
+		static void SetBuiltinCanvasSource(Window& w, Widget* root, float ox, float oy,
+			const Color4f& clear) {
+			w.setBuiltinCanvasSource(root, ox, oy, clear);
+		}
+		static void ClearBuiltinCanvasSource(Window& w) { w.clearBuiltinCanvasSource(); }
 	};
 
 	// =====================================================================

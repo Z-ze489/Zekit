@@ -507,6 +507,13 @@ namespace Kit {
 
         std::vector<Widget*> m_widgets;
 
+        // Built-in canvas surface: optional paint source owned by this window's caller.
+        // When set, RenderFrame collects this subtree instead of m_widgets, translated into surface-local coordinates.
+        Widget*     m_canvasRoot = nullptr;
+        float       m_canvasOriginX = 0.0f;
+        float       m_canvasOriginY = 0.0f;
+        Color4f     m_canvasClear{ 0.0f, 0.0f, 0.0f, 1.0f };
+
         bool m_sawNativeSurface = false;
 
         // —— 布局传播去抖（L3）：帧前统一触发的布局回调队列 ——
@@ -521,6 +528,7 @@ namespace Kit {
         std::vector<std::unique_ptr<Window>> m_childWindows;
 
         FrameCollector       m_collector;
+        FrameCollector       m_canvasCollector;
 
         FrameCollector       m_recorder;
         std::atomic<Widget*> m_paintingWidget{ nullptr };
@@ -1716,6 +1724,7 @@ namespace Kit {
                 && PaintDirtyEpochNow() == m_lastPaintDirtyEpoch  // 无控件缓存被标脏（悬停/按压等 MarkDirty）
                 && PaintAllEpochNow() == m_lastPaintAllEpoch      // 无全量重绘请求（主题/RequestRedraw 等）
                 && m_native->RenderScale() == m_lastPaintRenderScale
+                && !m_canvasRoot
                 && !m_hoverStale;
 
             if (canEarlySkip) {
@@ -2025,6 +2034,75 @@ namespace Kit {
                 if (clip) fc.PopClip();
             };
 
+            if (m_canvasRoot) {
+                Widget* srcRoot = m_canvasRoot;
+                FrameCollector& sfc = m_canvasCollector;
+                sfc.Clear();
+                sfc.SetFontRenderer(&m_fontRenderer);
+                sfc.SetImageStore(&m_imageStore);
+                sfc.SetTheme(&m_theme);
+                sfc.PushClip(m_canvasOriginX, m_canvasOriginY,
+                             static_cast<float>(W), static_cast<float>(H));
+
+                std::vector<OverlayRoot> canvasOverlays;
+                auto paintCanvasTree = [&](auto&& self, Widget* w, bool overlayPass,
+                                           bool ancestorFade) -> void {
+                    if (!w) return;
+                    if (!w->isVisible()) return;
+                    ++paintedNodes;
+
+                    const bool animating = w->wantsAnimationFrame();
+                    if (animating) ++animatingNodes;
+
+                    const bool fadeActive = ancestorFade ||
+                        (!w->isEnabled() && w->fadesWhenDisabled());
+                    const float fadeMul = fadeActive ? m_theme.disabledContentOpacity : 1.0f;
+
+                    if (!w->children().empty()) {
+                        if (auto* lb = dynamic_cast<LayoutBase*>(w))
+                            lb->EnsureLayout();
+                    }
+
+                    const bool onTop = w->paintsOnTop();
+                    if (!overlayPass && onTop) {
+                        canvasOverlays.push_back({ w, fadeActive });
+                        return;
+                    }
+
+                    if (fadeMul < 1.0f) sfc.PushOpacity(fadeMul);
+                    if (w == srcRoot) {
+                        if (auto* cv = dynamic_cast<CanvasView*>(w))
+                            cv->PaintSurface(sfc);
+                        else
+                            w->Paint(sfc);
+                    } else {
+                        w->Paint(sfc);
+                    }
+                    if (fadeMul < 1.0f) sfc.PopOpacity();
+
+                    float cx = 0.0f, cy = 0.0f, cw = 0.0f, ch = 0.0f;
+                    const bool clip = w->clipChildrenRect(cx, cy, cw, ch);
+                    if (clip) sfc.PushClip(cx, cy, cw, ch);
+                    const std::size_t kidCount = w->children().size();
+                    for (std::size_t i = 0; i < kidCount; ++i) {
+                        const std::vector<Widget*>& kids = w->children();
+                        if (i >= kids.size()) break;
+                        self(self, kids[i], overlayPass, fadeActive);
+                    }
+                    if (clip) sfc.PopClip();
+                };
+
+                paintCanvasTree(paintCanvasTree, srcRoot, false, false);
+                const std::vector<OverlayRoot> canvasOverlaysCopy = canvasOverlays;
+                for (const OverlayRoot& r : canvasOverlaysCopy)
+                    paintCanvasTree(paintCanvasTree, r.w, true, r.ancestorFade);
+
+                sfc.PopClip();
+                fc.AppendTranslated(sfc, -m_canvasOriginX, -m_canvasOriginY);
+            }
+
+            // The built-in canvas window may also carry its own widget tree (the same tree an
+            // external renderer receives); paint it after the host widget subtree into the same surface.
             for (Widget* w : m_widgets)
                 paintTree(paintTree, w, false, false);
             const std::vector<OverlayRoot> overlayRootsCopy = overlayRoots;
@@ -2075,6 +2153,7 @@ namespace Kit {
                 && W == m_lastPaintW && H == m_lastPaintH    // 尺寸与上一帧实际绘制一致
                 && fc.Vertices().size() == m_lastDrawVertCount // 顶点流规模与上一帧一致（防隐藏/移除漏检）
                 && m_frameRequests.load(std::memory_order_relaxed) == 0 // 帧内无新的重绘请求
+                && !m_canvasRoot                                  // 内建画布表面每帧重建子树显示列表
                 && !m_redrawPending.load(std::memory_order_acquire);    // 无待处理的重绘请求
 
             if (canSkipFrame) {
@@ -2127,7 +2206,9 @@ namespace Kit {
             }
             m_lastSwapSent = SwapIntervalForThisFrame();
             m_renderBackend->SetSwapInterval(m_lastSwapSent);
-            m_lastDrawOk = m_renderBackend->DrawFrame(fc, W, H, canvas.r, canvas.g, canvas.b);
+            const Color4f clearCol = m_canvasRoot ? m_canvasClear : canvas;
+            m_lastDrawOk = m_renderBackend->DrawFrame(fc, W, H,
+                                                      clearCol.r, clearCol.g, clearCol.b);
             if (m_lastDrawOk) {
                 m_lastDrawVertCount = fc.Vertices().size();
                 // 记录本帧绘制所依据的缓存依赖状态（取绘制前的 env / fontScale，绘制中若发生
@@ -3994,6 +4075,31 @@ namespace Kit {
         if (IsClosed()) return;
         if (m_impl->m_emulated) return;
         m_impl->m_native->SetTopmost(on);
+    }
+
+    void Window::prepareBuiltinCanvasSurface(Rhi::Api api, Rhi::Gpu gpu) {
+        if (!m_impl) return;
+        if (m_impl->m_renderBackend) return;
+        m_impl->m_api = api;
+        m_impl->m_gpu = gpu;
+    }
+
+    void Window::setBuiltinCanvasSource(Widget* root, float originX, float originY,
+                                        const Color4f& clear) {
+        if (!m_impl) return;
+        m_impl->m_canvasRoot = root;
+        m_impl->m_canvasOriginX = originX;
+        m_impl->m_canvasOriginY = originY;
+        m_impl->m_canvasClear = clear;
+        if (!root) return;
+        m_impl->m_forceDraw = true;
+        m_impl->m_redrawPending.store(true, std::memory_order_release);
+        if (m_impl->m_native && !m_impl->m_native->IsClosed())
+            m_impl->m_native->RequestRedraw();
+    }
+
+    void Window::clearBuiltinCanvasSource() {
+        if (m_impl) m_impl->m_canvasRoot = nullptr;
     }
 
     void Window::SetRenderEnabled(bool on) {

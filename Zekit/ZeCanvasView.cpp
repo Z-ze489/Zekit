@@ -72,6 +72,7 @@ namespace Kit {
         if (s.background.a > 0.0f)  bg_ = s.background;
         if (s.borderColor.a > 0.0f) border_ = s.borderColor;
         if (s.borderWidth >= 0.0f)  borderW_ = s.borderWidth;
+        updateBuiltinSurfaceSource();
         RequestWindowRedraw();
     }
 
@@ -138,8 +139,19 @@ namespace Kit {
         RequestWindowRedraw();
     }
 
+    void CanvasView::SetBuiltinRenderer(bool on) {
+        if (builtinRenderer_ == on) return;
+        builtinRenderer_ = on;
+
+        if (win_ && !win_->IsClosed()) {
+            releaseCanvas();
+        }
+        RequestWindowRedraw();
+    }
+
     void CanvasView::SetBackgroundColor(const Color4f& c) {
         bg_ = c;
+        updateBuiltinSurfaceSource();
         RequestWindowRedraw();
     }
 
@@ -147,6 +159,19 @@ namespace Kit {
         borderW_ = (width > 0.0f) ? width : 0.0f;
         border_ = c;
         RequestWindowRedraw();
+    }
+
+    void CanvasView::updateBuiltinSurfaceSource() {
+        if (!builtinRenderer_ || renderer_) return;
+        if (!win_ || win_->IsClosed()) return;
+        float ox = 0.0f, oy = 0.0f;
+        if (windowMode_ == CanvasWindowMode::Embedded) {
+            ox = static_cast<float>(lastX_);
+            oy = static_cast<float>(lastY_);
+        } else {
+            absoluteRect(ox, oy);
+        }
+        WindowAccess::SetBuiltinCanvasSource(*win_, this, ox, oy, bg_);
     }
 
     void CanvasView::absoluteRect(float& ax, float& ay) const {
@@ -215,6 +240,12 @@ namespace Kit {
                              "退回“整块交出去”模式。" << std::endl;
                 child->SetRenderEnabled(false);
             }
+        } else if (builtinRenderer_) {
+            Rhi::Api api = host->rendererApi();
+            if (api == Rhi::Api::External) api = Rhi::DefaultApi();
+            WindowAccess::PrepareBuiltinCanvasSurface(*child, api, host->gpuPreference());
+            WindowAccess::SetBuiltinCanvasSource(*child, this,
+                static_cast<float>(ix), static_cast<float>(iy), bg_);
         } else {
             child->SetRenderEnabled(false);
         }
@@ -251,7 +282,10 @@ namespace Kit {
     void CanvasView::releaseCanvas() {
         if (escHook_) escHook_->detach();
         gl_.reset();
-        if (win_) win_.reset();
+        if (win_) {
+            if (!win_->IsClosed()) WindowAccess::ClearBuiltinCanvasSource(*win_);
+            win_.reset();
+        }
         winHidden_ = false;
         lastX_ = lastY_ = lastW_ = lastH_ = 0;
     }
@@ -300,6 +334,7 @@ namespace Kit {
                          std::max(1, static_cast<int>(std::lround(w))),
                          std::max(1, static_cast<int>(std::lround(h))));
             if (!win_) return;
+            updateBuiltinSurfaceSource();
             tickFrame();
             return;
         }
@@ -314,6 +349,8 @@ namespace Kit {
             return;
         }
         if (winHidden_) { win_->Show(); winHidden_ = false; }
+
+        updateBuiltinSurfaceSource();
 
         int cw = 0, ch = 0;
         win_->GetClientSize(cw, ch);
@@ -420,10 +457,15 @@ namespace Kit {
         lastW_ = vw;
         lastH_ = vh;
 
+        updateBuiltinSurfaceSource();
+
         if (resized && onResized_) onResized_(*const_cast<CanvasView*>(this));
     }
 
-    CanvasView::~CanvasView() = default;
+    CanvasView::~CanvasView() {
+        if (win_ && !win_->IsClosed())
+            WindowAccess::ClearBuiltinCanvasSource(*win_);
+    }
     CanvasView::CanvasView(CanvasView&&) noexcept = default;
 
     bool CanvasView::CreateGLContext() {
@@ -549,7 +591,7 @@ namespace Kit {
         if (onFrame_) RequestWindowRedraw();
     }
 
-    void CanvasView::Paint(FrameCollector& fc) const {
+    void CanvasView::PaintSurface(FrameCollector& fc) const {
         const float w = width(), h = height();
         if (w <= 0.0f || h <= 0.0f) return;
 
@@ -562,6 +604,13 @@ namespace Kit {
             FillRect(fc, x(), y() + bw, bw, h - bw * 2.0f, border_);
             FillRect(fc, x() + w - bw, y() + bw, bw, h - bw * 2.0f, border_);
         }
+    }
+
+    void CanvasView::Paint(FrameCollector& fc) const {
+        const float w = width(), h = height();
+        if (w <= 0.0f || h <= 0.0f) return;
+
+        PaintSurface(fc);
 
         if (windowMode_ == CanvasWindowMode::Embedded) tickFrame();
     }

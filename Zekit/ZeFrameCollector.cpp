@@ -769,6 +769,42 @@ namespace Kit {
         currentClip_ = { 0, 0, 0, 0 };
     }
 
+    void FrameCollector::AppendTranslated(const FrameCollector& src, float dx, float dy) {
+        if (&src == this) return;
+        const uint32_t vBase = static_cast<uint32_t>(verts_.size());
+        const uint32_t iBase = static_cast<uint32_t>(idx_.size());
+
+        verts_.reserve(verts_.size() + src.Vertices().size());
+        for (UIVertex v : src.Vertices()) {
+            v.x += dx;
+            v.y += dy;
+            v.cx += dx;
+            v.cy += dy;
+            verts_.push_back(v);
+        }
+        idx_.reserve(idx_.size() + src.Indices().size());
+        for (uint32_t i : src.Indices()) idx_.push_back(vBase + i);
+
+        for (const Batch& b : src.Batches()) {
+            if (b.indexCount == 0) continue;
+            const uint32_t off = iBase + b.indexOffset;
+            if (!batches_.empty()) {
+                Batch& last = batches_.back();
+                if (last.texture == b.texture && last.isColor == b.isColor &&
+                    last.indexOffset + last.indexCount == off) {
+                    last.indexCount += b.indexCount;
+                    continue;
+                }
+            }
+            Batch nb;
+            nb.texture = b.texture;
+            nb.indexOffset = off;
+            nb.indexCount = b.indexCount;
+            nb.isColor = b.isColor;
+            batches_.push_back(nb);
+        }
+    }
+
     void FrameCollector::AppendFragment(const Fragment& f) {
         if (f.idx.empty()) return;
 

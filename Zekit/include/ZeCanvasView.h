@@ -167,6 +167,12 @@ namespace Kit {
         // Whether an external renderer is installed
         bool hasRenderer() const { return renderer_ != nullptr; }
 
+        // Built-in renderer: paints this canvas's own subtree onto its native surface with the library renderer.
+        // Off by default (nothing is drawn, the original behaviour). Ignored while an explicit external renderer is installed.
+        // Toggling rebuilds the canvas window (SetOnReady fires again).
+        void SetBuiltinRenderer(bool on);
+        bool isBuiltinRenderer() const { return builtinRenderer_; }
+
         // Canvas readiness / handles
 
         // Whether the child window has been created (true only after first frame)
@@ -226,6 +232,9 @@ namespace Kit {
         // viewport culling or zero-size culling, which would miss native window updates.
         void Paint(FrameCollector& fc) const override;
 
+        // Internal: draws the background/border only (used by the built-in surface; does not advance frame callbacks).
+        void PaintSurface(FrameCollector& fc) const;
+
         // Syncs this widget's geometry to the native window; the host calls it each frame, independent of Paint.
         // Idempotent: hides when invisible, zero-sized, or an ancestor is invisible; otherwise positions the window at the
         // intersection of its rect with every ancestor's clipChildrenRect(), hiding it when that intersection is empty.
@@ -262,6 +271,9 @@ namespace Kit {
         // Applies props that can only be sent at window creation (title / fullscreen)
         void applyStandaloneProps();
 
+        // Pushes the current origin/background to the built-in canvas surface (no-op unless active).
+        void updateBuiltinSurfaceSource();
+
         // Advances the per-frame callback (shared by Paint and syncStandaloneSurface)
         void tickFrame() const;
 
@@ -279,6 +291,8 @@ namespace Kit {
         // External renderer (see SetRenderer); null = default exclusive mode.
         // shared_ptr: one instance can serve multiple canvases and be kept externally for queries.
         std::shared_ptr<ICanvasRenderer> renderer_;
+        // Built-in renderer opt-in (see SetBuiltinRenderer); ignored while renderer_ is set.
+        bool builtinRenderer_ = false;
 
         // Last geometry pushed to the child window (debounce: compare only)
         mutable int lastX_ = 0;
