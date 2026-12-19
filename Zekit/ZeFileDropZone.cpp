@@ -2,8 +2,11 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <filesystem>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 #include "include/ZeFileDropZone.h"
@@ -21,12 +24,25 @@ namespace Kit {
             return s;
         }
 
+        std::string BaseNameLower(const std::string& path) {
+            const std::size_t slash = path.find_last_of("/\\");
+            const std::size_t start = (slash == std::string::npos) ? 0 : slash + 1;
+            return LowerAscii(path.substr(start));
+        }
+
         std::string ExtensionOf(const std::string& path) {
             const std::size_t slash = path.find_last_of("/\\");
+            const std::size_t baseStart = (slash == std::string::npos) ? 0 : slash + 1;
             const std::size_t dot = path.find_last_of('.');
-            if (dot == std::string::npos) return std::string();
-            if (slash != std::string::npos && dot < slash) return std::string();
+            if (dot == std::string::npos || dot <= baseStart) return std::string();
             return LowerAscii(path.substr(dot + 1));
+        }
+
+        bool IsDirectoryPath(const std::string& path) {
+            if (path.empty()) return false;
+            if (path.back() == '/' || path.back() == '\\') return true;
+            std::error_code ec;
+            return std::filesystem::is_directory(std::filesystem::path(path), ec);
         }
 
         std::string NormalizeExt(std::string e) {
@@ -110,10 +126,36 @@ namespace Kit {
 
         const float blockTop = cy + alignOffsetY(textStyle_.vAlign, ch - blockH);
 
-        const ColorSet mainCs = resolvedTextColors(currentState());
+        ColorSet mainCs = resolvedTextColors(currentState());
         ColorSet subCs = mainCs;
         subCs.text = subStyle_.colors.get(WidgetState::Normal).text;
         if (!isEnabled()) subCs.text = textStyle_.colors.get(WidgetState::Disabled).text;
+        if (dragActive_) {
+            // Switch to white only when the painted box is actually the opaque activeBack;
+            // otherwise white text on a missing/transparent background would be invisible.
+            const ColorSet boxCs = resolvedColors(currentState());
+            const Color4f wantBg = activeBox_.colors.get(WidgetState::Normal).background;
+            const float op = box_.opacity;
+            const bool bgIsActiveBack = wantBg.a > 0.0f
+                && std::fabs(boxCs.background.r - wantBg.r) < 1e-4f
+                && std::fabs(boxCs.background.g - wantBg.g) < 1e-4f
+                && std::fabs(boxCs.background.b - wantBg.b) < 1e-4f
+                && std::fabs(boxCs.background.a - wantBg.a * op) < 1e-4f;
+            if (bgIsActiveBack) {
+                // Drag-over uses a solid primary background, so both text lines switch to white;
+                // the sub-hint is kept one step weaker at 80% white.
+                mainCs.text = activeText_;
+                mainCs.decoration = activeText_;
+                if (op < 1.0f) {
+                    mainCs.text.a *= op;
+                    mainCs.decoration.a *= op;
+                }
+                subCs.text = activeText_;
+                subCs.decoration = activeText_;
+                subCs.text.a *= 0.8f;
+                if (op < 1.0f) subCs.text.a *= op;
+            }
+        }
 
         const auto paintBlock = [&](const std::vector<std::string_view>& lines,
             const std::vector<TextMetrics>& ms, const TextStyle& style,
@@ -195,11 +237,18 @@ namespace Kit {
     }
 
     void FileDropZone::SetSubHint(const std::string& sub) {
-        if (subHint_ == sub) return;
+        const bool changed = (subHint_ != sub);
         subHint_ = sub;
+        subHintAuto_ = false;
+        if (!changed) return;
         RefreshText();
         notifyLayoutInputChanged();
         RequestWindowRedraw();
+    }
+
+    void FileDropZone::SetEnabled(bool enabled) {
+        if (!enabled) SetDragActive(false, 0);
+        Label::SetEnabled(enabled);
     }
 
     void FileDropZone::SetOnFilesDropped(std::function<void(const std::vector<std::string>&)> cb) {
@@ -217,15 +266,23 @@ namespace Kit {
         exts.erase(std::remove(exts.begin(), exts.end(), std::string()), exts.end());
         if (extensions_ == exts) return;
         extensions_ = std::move(exts);
-        if (!extensions_.empty() && subHint_.empty()) {
-            std::string joined;
-            for (const std::string& e : extensions_) {
-                if (!joined.empty()) joined += " / ";
-                joined += "*." + e;
+        const std::string oldSub = subHint_;
+        if (subHintAuto_ || subHint_.empty()) {
+            if (!extensions_.empty()) {
+                std::string joined;
+                for (const std::string& e : extensions_) {
+                    if (!joined.empty()) joined += " / ";
+                    joined += "*." + e;
+                }
+                subHint_ = Kit::UiText(TextId::Supports, joined);
+                subHintAuto_ = true;
+            } else if (subHintAuto_) {
+                subHint_.clear();
+                subHintAuto_ = false;
             }
-            subHint_ = Kit::UiText(TextId::Supports, joined);
         }
         RefreshText();
+        if (subHint_ != oldSub) notifyLayoutInputChanged();
         RequestWindowRedraw();
     }
 
@@ -259,12 +316,19 @@ namespace Kit {
     const BoxStyle& FileDropZone::themeBox(const Theme& t) const { return t.fileDropZone.box; }
     const TextStyle& FileDropZone::themeText(const Theme& t) const { return t.fileDropZone.text; }
 
+    WidgetState FileDropZone::currentState() const {
+        if (!isEnabled()) return WidgetState::Disabled;
+        return WidgetState::Normal;
+    }
+
     void FileDropZone::ApplyTheme(const Theme& t) {
         TextWidget::ApplyTheme(t);
 
         savedBox_ = box_;
 
         activeBox_ = t.fileDropZone.activeBox;
+        activeBox_.colors.get(WidgetState::Normal).background = t.fileDropZone.activeBack;
+        activeBox_.colors.get(WidgetState::Normal).border = t.fileDropZone.activeBorder;
         activeText_ = t.fileDropZone.activeText;
         subStyle_ = t.fileDropZone.subText;
 
@@ -279,27 +343,21 @@ namespace Kit {
     }
 
     bool FileDropZone::AcceptsThese(const std::vector<std::string>& files) const {
-        if (files.empty()) return false;
-        if (extensions_.empty()) return true;
-        for (const std::string& f : files) {
-            const std::string ext = ExtensionOf(f);
-            if (ext.empty()) {
-                return true;
-            }
-            if (std::find(extensions_.begin(), extensions_.end(), ext) != extensions_.end())
-                return true;
-        }
-        return false;
+        return !Filter(files).empty();
     }
 
     std::vector<std::string> FileDropZone::Filter(const std::vector<std::string>& files) const {
         std::vector<std::string> out;
         for (const std::string& f : files) {
             if (!extensions_.empty()) {
-                const std::string ext = ExtensionOf(f);
-                if (!ext.empty() && std::find(extensions_.begin(), extensions_.end(), ext) == extensions_.end())
-                    continue;
-                if (ext.empty() && !acceptDirs_) {
+                if (IsDirectoryPath(f)) {
+                    if (!acceptDirs_) continue;
+                } else {
+                    const std::string ext = ExtensionOf(f);
+                    const bool matched = !ext.empty()
+                        ? std::find(extensions_.begin(), extensions_.end(), ext) != extensions_.end()
+                        : std::find(extensions_.begin(), extensions_.end(), BaseNameLower(f)) != extensions_.end();
+                    if (!matched) continue;
                 }
             }
             out.push_back(f);
@@ -319,15 +377,18 @@ namespace Kit {
     }
 
     bool FileDropZone::OnFileDragEnter(float, float, const std::vector<std::string>& files) {
-        if (!AcceptsThese(files)) {
+        if (!isEnabled()) return false;
+        const std::vector<std::string> accepted = Filter(files);
+        if (accepted.empty()) {
             SetDragActive(false, 0);
             return false;
         }
-        SetDragActive(true, static_cast<int>(Filter(files).size()));
+        SetDragActive(true, static_cast<int>(accepted.size()));
         return true;
     }
 
     bool FileDropZone::OnFileDragOver(float, float) {
+        if (!isEnabled()) return false;
         return dragActive_;
     }
 
@@ -336,8 +397,9 @@ namespace Kit {
     }
 
     bool FileDropZone::OnFileDrop(float, float, const std::vector<std::string>& files) {
+        if (!isEnabled()) return false;
         SetDragActive(false, 0);
-        std::vector<std::string> accepted = Filter(files);
+        const std::vector<std::string> accepted = Filter(files);
         if (accepted.empty()) return false;
         if (onDropped_) onDropped_(accepted);
         return true;

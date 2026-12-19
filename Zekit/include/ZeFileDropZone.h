@@ -45,7 +45,8 @@ namespace Kit {
 
         /// @brief Accepts only these extensions (case-insensitive; `".csv"` / `"csv"` / `"*"` all work)
         /// @param exts Empty array = accept any file (default)
-        /// Directories are not filtered by extension; use `SetAcceptDirectories` for that.
+        /// With a non-empty filter, directories and extensionless files are rejected unless explicitly
+        /// allowed (directories via `SetAcceptDirectories(true)`; extensionless names listed in `exts`).
         void SetExtensions(std::vector<std::string> exts);
         const std::vector<std::string>& extensions() const { return extensions_; }
 
@@ -53,6 +54,9 @@ namespace Kit {
         /// @note When a directory is dropped, `files` contains the directory path; the application decides whether to recurse.
         void SetAcceptDirectories(bool on);
         bool acceptsDirectories() const { return acceptDirs_; }
+
+        /// @brief Disabling clears any drag-active feedback; disabled zones ignore drag enter/over/drop.
+        void SetEnabled(bool enabled) override;
 
         // State query / appearance
 
@@ -79,6 +83,8 @@ namespace Kit {
         const BoxStyle& themeBox(const Theme& t) const override;
         /// @brief Default text style comes from the theme's fileDropZone section
         const TextStyle& themeText(const Theme& t) const override;
+        /// @brief Only rest / drag-active / disabled visuals exist; hover/press/focus do not swap colors.
+        WidgetState currentState() const override;
         /// @brief Re-injects the theme: base-class part plus drag-active box and sub-hint styles.
         void ApplyTheme(const Theme& t) override;
 
@@ -104,6 +110,7 @@ namespace Kit {
 
         std::string hint_;        /// < Main hint
         std::string subHint_;     /// < Sub hint (empty = not painted)
+        bool subHintAuto_ = false; /// < Whether subHint_ was generated from extensions (cleared with the filter)
 
         std::function<void(const std::vector<std::string>&)> onDropped_;
 
@@ -116,7 +123,7 @@ namespace Kit {
 
         // Drag-active appearance (from the theme, overridable by SetActive*)
         BoxStyle  activeBox_;                 /// < Drag-active box (border / background)
-        Color4f   activeText_{ 0.0f, 0.0f, 0.0f, 1.0f };  /// < Drag-active text color
+        Color4f   activeText_{ 1.0f, 1.0f, 1.0f, 1.0f };  /// < Drag-active text color
         TextStyle subStyle_;                  /// < Sub-hint text style (smaller and fainter)
         /// @brief Snapshot of the normal-state box (`box_` is swapped for activeBox_ while dragging,
         ///        restored on release / leave)
@@ -129,7 +136,7 @@ namespace Kit {
         bool overrideActiveText_ = false;
         bool overrideActiveBack_ = false;
         bool overrideActiveBorder_ = false;
-        Color4f activeTextOverride_{ 0.0f, 0.0f, 0.0f, 1.0f };   /// < Value recorded by SetActiveTextColor
+        Color4f activeTextOverride_{ 1.0f, 1.0f, 1.0f, 1.0f };   /// < Value recorded by SetActiveTextColor
         Color4f activeBackOverride_{ 0.0f, 0.0f, 0.0f, 0.0f };   /// < Value recorded by SetActiveBackColor
         Color4f activeBorderOverride_{ 0.0f, 0.0f, 0.0f, 0.0f }; /// < Value recorded by SetActiveBorderColor
     };

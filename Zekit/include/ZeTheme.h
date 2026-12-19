@@ -738,15 +738,17 @@ namespace Kit {
     };
 
     // File drop zone style (ZeFileDropZone.h).
-    // Two states: rest (`box` / `text` / `subText`) and drag-over (`activeBox` / `activeText`);
-    // drag-over uses the primary color, not a warning color.
+    // Two states: rest (`box` / `text` / `subText`) and drag-over (`activeBox` / `activeText` /
+    // `activeBack` / `activeBorder`); drag-over uses the primary color, not a warning color.
     // The sub-hint has its own TextStyle so theme authors can adjust it directly.
     struct FileDropZoneStyle {
         BoxStyle  box;        // Rest box: light background + 1px border + radius ("this is open ground")
         TextStyle text;       // Main hint
         TextStyle subText;    // Sub hint (smaller / fainter)
-        BoxStyle  activeBox;  // Drag-over box: primary border + light primary background
-        Color4f   activeText{ 0.0f, 0.0f, 0.0f, 1.0f };  // Drag-over text color (usually = primary)
+        BoxStyle  activeBox;  // Drag-over box (kept for compatibility; background/border follow activeBack/activeBorder)
+        Color4f   activeText{ 1.0f, 1.0f, 1.0f, 1.0f };      // Drag-over main text (#FFFFFF; sub-hint uses 80% white)
+        Color4f   activeBack = Color4f::FromHex(0x2563EB);   // Drag-over background (default primary)
+        Color4f   activeBorder = Color4f::FromHex(0x1E40AF); // Drag-over border (default primary, one step deeper)
     };
 
     // Code editor style (ZeCodeEditor.h); `box`/`text` inherit the `input` section in Derive.
@@ -2353,13 +2355,28 @@ namespace Kit {
 
             t.fileDropZone.activeBox = t.fileDropZone.box;
             t.fileDropZone.activeBox.border.style = BorderStyle::Solid;
-            t.fileDropZone.activeBox.colors.get(WidgetState::Normal).border = t.primary;
-            // 0.14 instead of 0.08: 8% is nearly invisible on a light background and users would think the drop zone did not respond.
-            // Drag-over is the only immediate feedback, so err on the visible side.
+            t.fileDropZone.activeText = Color4f::White();
+            t.fileDropZone.activeBack = t.primary;
+            t.fileDropZone.activeBorder = t.primaryPress;
+            // White text on the active background must stay readable (>= 4.5:1).
+            // Dark themes use a brighter primary, so step the background deeper when needed.
+            if (WcagContrast(t.fileDropZone.activeText, t.fileDropZone.activeBack) < 4.5f) {
+                const Color4f base = t.fileDropZone.activeBack;
+                const Color4f black{ 0.0f, 0.0f, 0.0f, 1.0f };
+                for (int i = 1; i <= 16; ++i) {
+                    const Color4f c = base.mix(black, static_cast<float>(i) / 16.0f);
+                    if (WcagContrast(t.fileDropZone.activeText, c) >= 4.5f) {
+                        t.fileDropZone.activeBack = c;
+                        break;
+                    }
+                }
+            }
+            if (WcagLuminance(t.fileDropZone.activeBorder) >= WcagLuminance(t.fileDropZone.activeBack))
+                t.fileDropZone.activeBorder = t.fileDropZone.activeBack.mix(
+                    Color4f{ 0.0f, 0.0f, 0.0f, 1.0f }, 0.25f);
+            t.fileDropZone.activeBox.colors.get(WidgetState::Normal).border = t.fileDropZone.activeBorder;
             for (int i = 0; i < 4; ++i) t.fileDropZone.activeBox.border.width[i] = 2.0f;
-            t.fileDropZone.activeBox.colors.get(WidgetState::Normal).background = {
-                t.primary.r, t.primary.g, t.primary.b, 0.14f };
-            t.fileDropZone.activeText = t.primary;
+            t.fileDropZone.activeBox.colors.get(WidgetState::Normal).background = t.fileDropZone.activeBack;
 
             // CodeEditor: box/font inherit the input section since both are typed-in boxes;
             // only alignment is pinned to top-left (code is not single-line).
