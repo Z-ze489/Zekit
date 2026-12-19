@@ -6,7 +6,7 @@
 #if !defined(_WIN32) && !defined(__linux__) && !defined(__ANDROID__) \
  && !defined(__OHOS__) && !defined(__APPLE__)
 
-#include <iostream>
+#include "include/ZeLog.h"
 
 namespace Rhi {
 
@@ -22,12 +22,11 @@ namespace Rhi {
             static bool reported = false;
             if (!reported) {
                 reported = true;
-                std::cerr
-                    << "[Zekit] render backend '" << ApiName(m_api)
-                    << "' is not implemented on this platform yet.\n"
-                       "        Only the message loop will run; nothing will be drawn.\n"
-                       "        Next step: implement it in ZeRenderBackend.cpp "
-                       "(see Rhi::CreateBackend).\n";
+                ZEKIT_LOGW("render",
+                    "render backend '%s' is not implemented on this platform yet; "
+                    "only the message loop will run and nothing will be drawn "
+                    "(implement it in ZeRenderBackend.cpp, see Rhi::CreateBackend)",
+                    ApiName(m_api));
             }
             return false;
         }

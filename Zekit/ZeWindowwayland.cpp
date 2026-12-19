@@ -314,7 +314,13 @@ namespace {
 
 	// ---------- error / log ----------
 	void OnWaylandLog(const char* fmt, va_list ap) {
-		std::vfprintf(stderr, fmt, ap);
+		if (!fmt) return;
+		char buf[1024];
+		std::vsnprintf(buf, sizeof buf, fmt, ap);
+		std::size_t len = std::strlen(buf);
+		while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r'))
+			buf[--len] = '\0';
+		if (len > 0) ZEKIT_LOGW("window", "wayland: %s", buf);
 	}
 
 	// ---------- SHM buffer (software fallback / initial configure) ----------
@@ -1017,13 +1023,13 @@ namespace Plat {
 			wl_display_roundtrip(s.dpy);
 
 			if (!s.compositor) {
-				std::cerr << "[Zekit] wl_compositor missing; cannot create surfaces\n";
+				ZEKIT_LOGE("window", "wl_compositor missing; cannot create surfaces");
 				wl_display_disconnect(s.dpy);
 				s.dpy = nullptr;
 				return false;
 			}
 			if (!s.wm_base) {
-				std::cerr << "[Zekit] xdg_wm_base missing; cannot create toplevel\n";
+				ZEKIT_LOGE("window", "xdg_wm_base missing; cannot create toplevel");
 				wl_display_disconnect(s.dpy);
 				s.dpy = nullptr;
 				return false;
@@ -1783,7 +1789,7 @@ namespace Plat {
 		// ---------- create surface ----------
 		m_impl->surface = wl_compositor_create_surface(s.compositor);
 		if (!m_impl->surface) {
-			std::cerr << "[Zekit] wl_compositor_create_surface failed\n";
+			ZEKIT_LOGE("window", "wl_compositor_create_surface failed");
 			CloseDisplayIfUnused();
 			return false;
 		}
@@ -1796,7 +1802,7 @@ namespace Plat {
 		if (isChild) {
 			// ---- Child: wl_subsurface, NO xdg_surface ----
 			if (!desc.parent) {
-				std::cerr << "[Zekit] child window without a parent surface\n";
+				ZEKIT_LOGE("window", "child window without a parent surface");
 				m_impl->DestroyNative();
 				return false;
 			}
@@ -1804,8 +1810,8 @@ namespace Plat {
 				// Not fatal for the app, but this window cannot exist: an
 				// invisible surface that still takes focus is worse than a
 				// clean failure, so refuse.
-				std::cerr << "[Zekit] wl_subcompositor missing; cannot create "
-					"an embedded child window\n";
+				ZEKIT_LOGE("window",
+					"wl_subcompositor missing; cannot create an embedded child window");
 				m_impl->DestroyNative();
 				return false;
 			}
@@ -1828,7 +1834,7 @@ namespace Plat {
 		}
 		else {
 			if (!s.wm_base) {
-				std::cerr << "[Zekit] xdg_wm_base missing; cannot create a window\n";
+				ZEKIT_LOGE("window", "xdg_wm_base missing; cannot create a window");
 				m_impl->DestroyNative();
 				return false;
 			}
@@ -1856,7 +1862,7 @@ namespace Plat {
 				}
 				if (!m_impl->parentXdg) {
 					// A popup with no resolvable parent has no legal role.
-					std::cerr << "[Zekit] popup window: parent has no xdg_surface\n";
+					ZEKIT_LOGE("window", "popup window: parent has no xdg_surface");
 					m_impl->DestroyNative();
 					return false;
 				}

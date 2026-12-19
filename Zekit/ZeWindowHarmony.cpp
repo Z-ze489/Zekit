@@ -5,6 +5,7 @@
 
 #include "ZeWindowHarmony.h"
 #include "ZeMobileWindow.h"
+#include "include/ZeLog.h"
 
 #include <ace/xcomponent/native_interface_xcomponent.h>
 #include <ace/xcomponent/native_xcomponent_key_event.h>
@@ -168,7 +169,7 @@ namespace Plat {
 		int pxW = static_cast<int>(rawW);
 		int pxH = static_cast<int>(rawH);
 		bool judgedVp = false;
-		const char* why = "（无标尺，按实测 px）";
+		const char* why = " (no ruler, using measured px)";
 
 		if (S->winPxW > 0 && S->winPxH > 0 && d > 0.01f) {
 			const double aw = static_cast<double>(rawW);
@@ -181,7 +182,7 @@ namespace Plat {
 			const double errA = std::abs(aw - winW) / winW + std::abs(ah - winH) / winH;
 			const double errB = std::abs(bw - winW) / winW + std::abs(bh - winH) / winH;
 			judgedVp = (errB < errA);
-			why = judgedVp ? "（更贴近窗口尺寸 ⇒ vp）" : "（更贴近窗口尺寸 ⇒ px）";
+			why = judgedVp ? " (closer to window size -> vp)" : " (closer to window size -> px)";
 		}
 		else if (S->screenPxW > 0 && S->screenPxH > 0 && d > 0.01f) {
 			const double asVpW = static_cast<double>(rawW) * static_cast<double>(d);
@@ -192,7 +193,7 @@ namespace Plat {
 
 			if (vpWouldOverflow) {
 				judgedVp = false;
-				why = "（raw×d 超过整屏 ⇒ 必是 px）";
+				why = " (raw*d exceeds full screen -> must be px)";
 			} else {
 				const double asPxArea = static_cast<double>(rawW) * static_cast<double>(rawH);
 				const double asVpArea = asPxArea * static_cast<double>(d) * static_cast<double>(d);
@@ -203,7 +204,7 @@ namespace Plat {
 				const double dVp = (asVpArea > screenArea) ? (asVpArea - screenArea)
 					: (screenArea - asVpArea);
 				judgedVp = (dVp < dPx);
-				why = judgedVp ? "（面积更近整屏 ⇒ vp）" : "（面积更近整屏 ⇒ px）";
+				why = judgedVp ? " (area closer to full screen -> vp)" : " (area closer to full screen -> px)";
 			}
 		}
 
@@ -217,18 +218,19 @@ namespace Plat {
 		S->clientVpW = static_cast<int>(static_cast<double>(pxW) / d + 0.5);
 		S->clientVpH = static_cast<int>(static_cast<double>(pxH) / d + 0.5);
 
-		std::fprintf(stderr,
-			"[Harmony] surface 尺寸：raw=%ux%u（判为 %s）%s→ 物理 %dx%d px，"
-			"逻辑 %dx%d vp，密度 %.3f，整屏 %dx%d px\n",
+		ZEKIT_LOGI("window",
+			"surface size: raw=%ux%u (judged %s)%s -> physical %dx%d px, "
+			"logical %dx%d vp, density %.3f, screen %dx%d px",
 			static_cast<unsigned>(rawW), static_cast<unsigned>(rawH),
-			judgedVp ? "vp（按文档口径）" : "px（实测口径）", why,
+			judgedVp ? "vp (documented convention)" : "px (measured convention)", why,
 			pxW, pxH, S->clientVpW, S->clientVpH,
 			static_cast<double>(d), S->screenPxW, S->screenPxH);
 
 		if (!S->densityKnown) {
-			std::fprintf(stderr,
-				"[Harmony] ⚠ 密度未知（ArkTS 的 display.densityPixels 没送到）——"
-				"逻辑尺寸会按 1.0 算，界面将整体放大、多半只剩左上角可见\n");
+			ZEKIT_LOGW("window",
+				"density unknown (ArkTS display.densityPixels was not delivered) -- "
+				"logical size will use 1.0, the UI will be scaled up and mostly "
+				"cropped to the top-left corner");
 		}
 	}
 
@@ -375,8 +377,8 @@ namespace Plat {
 		e.height = S->clientVpH;
 		S->Push(e);
 
-		std::fprintf(stderr,
-			"[Harmony] OnSurfaceCreated: window=%p  逻辑 %dx%d vp  密度 %.3f\n",
+		ZEKIT_LOGI("window",
+			"OnSurfaceCreated: window=%p logical=%dx%d vp density=%.3f",
 			window, S->clientVpW, S->clientVpH, static_cast<double>(Density()));
 
 		if (!S->appStarted) {
@@ -386,8 +388,9 @@ namespace Plat {
 
 			std::thread([] {
 				const int code = ::ZekitHarmonyAppMain();
-				std::fprintf(stderr,
-					"[Harmony] 应用主函数已返回（exit=%d）—— 请求 Ability 收尾\n", code);
+				ZEKIT_LOGI("window",
+					"application main returned (exit=%d) -- requesting Ability shutdown",
+					code);
 				JsCallAsync("app.quit");
 			}).detach();
 		}
@@ -420,7 +423,7 @@ namespace Plat {
 			S->Push(e);
 		}
 
-		std::fprintf(stderr, "[Harmony] OnSurfaceChanged: window=%p  逻辑 %dx%d vp\n",
+		ZEKIT_LOGI("window", "OnSurfaceChanged: window=%p logical=%dx%d vp",
 			window, S->clientVpW, S->clientVpH);
 	}
 
@@ -436,8 +439,8 @@ namespace Plat {
 		e.kind = MobileEventKind::SurfaceLost;
 		S->Push(e);
 
-		std::fprintf(stderr,
-			"[Harmony] OnSurfaceDestroyed —— 渲染后端将整条拆掉重建\n");
+		ZEKIT_LOGI("window",
+			"OnSurfaceDestroyed -- the render backend will be torn down and rebuilt");
 	}
 
 	bool TouchPointIsMouse(OH_NativeXComponent* comp, int32_t pointId, uint32_t index) {
@@ -479,12 +482,12 @@ namespace Plat {
 				OH_NATIVEXCOMPONENT_TOOL_TYPE_UNKNOWN;
 			const int toolOk = (OH_NativeXComponent_GetTouchPointToolType(
 				component, 0, &dbgTool) == OH_NATIVEXCOMPONENT_RESULT_SUCCESS) ? 1 : 0;
-			std::fprintf(stderr,
-				"[Harmony][输入] TOUCH type=%d id=%d x=%.1f y=%.1f "
-				"screenX=%.1f screenY=%.1f n=%u | src=%d(ok=%d) tool=%d(ok=%d) "
-				"mouseAlive=%d\n",
+			ZEKIT_LOGD("input",
+				"TOUCH type=%d id=%d x=%.1f y=%.1f screenX=%.1f screenY=%.1f n=%u "
+				"| src=%d(ok=%d) tool=%d(ok=%d) mouseAlive=%d",
 				static_cast<int>(te.type), static_cast<int>(te.id),
-				te.x, te.y, te.screenX, te.screenY,
+				static_cast<double>(te.x), static_cast<double>(te.y),
+				static_cast<double>(te.screenX), static_cast<double>(te.screenY),
 				static_cast<unsigned>(te.numPoints),
 				static_cast<int>(dbgSt), stOk, static_cast<int>(dbgTool), toolOk,
 				S->mouseChannelAlive ? 1 : 0);
@@ -546,10 +549,11 @@ namespace Plat {
 			return;
 		}
 
-		std::fprintf(stderr,
-			"[Harmony][输入] MOUSE action=%d x=%.1f y=%.1f screenX=%.1f screenY=%.1f "
-			"button=%d ts=%lld\n",
-			static_cast<int>(me.action), me.x, me.y, me.screenX, me.screenY,
+		ZEKIT_LOGD("input",
+			"MOUSE action=%d x=%.1f y=%.1f screenX=%.1f screenY=%.1f button=%d ts=%lld",
+			static_cast<int>(me.action),
+			static_cast<double>(me.x), static_cast<double>(me.y),
+			static_cast<double>(me.screenX), static_cast<double>(me.screenY),
 			static_cast<int>(me.button),
 			static_cast<long long>(me.timestamp));
 
@@ -774,8 +778,9 @@ namespace Plat {
 				0, 1, nullptr, nullptr, nullptr,
 				JsCallCb, &S->jsCall) != napi_ok) {
 				S->jsCall = nullptr;
-				std::fprintf(stderr, "[Harmony] 建立 ArkTS 桥失败 —— "
-					"软键盘/系统栏/剪贴板/安全区将按\"未实现\"降级\n");
+				ZEKIT_LOGW("app",
+					"failed to create ArkTS bridge -- soft keyboard/system bars/clipboard/"
+					"safe area degrade to \"unsupported\"");
 			}
 			return undef;
 		}
@@ -935,9 +940,9 @@ namespace Plat {
 			napi_value exportInstance = nullptr;
 			if (napi_get_named_property(env, exports, OH_NATIVE_XCOMPONENT_OBJ,
 				&exportInstance) != napi_ok || !exportInstance) {
-				std::fprintf(stderr,
-					"[Harmony] 模块导出里没有 %s —— XComponent 绑定失败\n"
-					"        （检查 ArkTS 侧 XComponent 的 libraryname 是否等于本模块名）\n",
+				ZEKIT_LOGE("app",
+					"module export has no %s -- XComponent binding failed (check that the "
+					"ArkTS XComponent libraryname equals this module name)",
 					OH_NATIVE_XCOMPONENT_OBJ);
 				return exports;
 			}
@@ -945,8 +950,9 @@ namespace Plat {
 			OH_NativeXComponent* comp = nullptr;
 			if (napi_unwrap(env, exportInstance,
 				reinterpret_cast<void**>(&comp)) != napi_ok || !comp) {
-				std::fprintf(stderr, "[Harmony] napi_unwrap 没拿到 "
-					"OH_NativeXComponent —— 漏了这一步就会是空指针\n");
+				ZEKIT_LOGE("app",
+					"napi_unwrap did not return OH_NativeXComponent -- skipping this step "
+					"leaves a null pointer");
 				return exports;
 			}
 
@@ -964,17 +970,20 @@ namespace Plat {
 			mcb.DispatchHoverEvent = DispatchHoverEvent;
 			if (OH_NativeXComponent_RegisterMouseEventCallback(comp, &mcb)
 			    != OH_NATIVEXCOMPONENT_RESULT_SUCCESS) {
-				std::fprintf(stderr,
-					"[Harmony] 鼠标回调注册失败 —— 鼠标事件将按触摸通道处理\n");
+				ZEKIT_LOGW("input",
+					"mouse callback registration failed -- mouse events will go through "
+					"the touch path");
 			} else {
-				std::fprintf(stderr,
-					"[Harmony] 鼠标回调注册**成功** —— 鼠标事件应走 DispatchMouseEvent\n");
+				ZEKIT_LOGI("input",
+					"mouse callback registered successfully -- mouse events use "
+					"DispatchMouseEvent");
 			}
 
 			if (OH_NativeXComponent_RegisterKeyEventCallback(comp, OnKeyEventThunk)
 			    != OH_NATIVEXCOMPONENT_RESULT_SUCCESS) {
-				std::fprintf(stderr,
-					"[Harmony] 物理键盘回调注册失败 —— 外接键盘将不可用\n");
+				ZEKIT_LOGW("input",
+					"physical keyboard callback registration failed -- external keyboards "
+					"will not work");
 			}
 
 			OH_NativeXComponent_RegisterFocusEventCallback(comp, OnFocusGainedThunk);
@@ -984,8 +993,8 @@ namespace Plat {
 			uint64_t idLen = sizeof(id);
 			if (OH_NativeXComponent_GetXComponentId(comp, id, &idLen)
 			    == OH_NATIVEXCOMPONENT_RESULT_SUCCESS) {
-				std::fprintf(stderr,
-					"[Harmony] NAPI 就绪：XComponent id=\"%s\" —— 等 OnSurfaceCreated\n", id);
+				ZEKIT_LOGI("window",
+					"NAPI ready: XComponent id=\"%s\" -- waiting for OnSurfaceCreated", id);
 			}
 			return exports;
 		}
@@ -1012,10 +1021,11 @@ namespace Plat {
 					S = &s_orphan;
 				}
 				if (!g_session) {
-					std::fprintf(stderr,
-						"[Zekit] 鸿蒙后端在宿主之前被创建 —— 窗口永远不会出现。\n"
-						"        请用 ZEKIT_APP_ENTRY 定义入口（见 <ZekitApp.h>）；\n"
-						"        它会在 XComponent 的 surface 就绪后由库在独立线程上调。\n");
+					ZEKIT_LOGE("window",
+						"Harmony backend created before the host -- the window will never "
+						"appear. Define the entry with ZEKIT_APP_ENTRY (see <ZekitApp.h>); "
+						"the library calls it on a separate thread after the XComponent "
+						"surface is ready.");
 				}
 			}
 
@@ -1166,11 +1176,10 @@ namespace Plat {
 }
 
 extern "C" __attribute__((weak)) int ZekitHarmonyAppMain() {
-	std::fprintf(stderr,
-		"[Zekit] 没有找到应用入口 ZekitHarmonyAppMain —— 页面会停在"
-		"\"surface 已就绪但什么都没画\"。\n"
-		"        请在应用里用 ZEKIT_APP_ENTRY(名字){ ... } 定义入口"
-		"（见 <ZekitApp.h>）。\n");
+	ZEKIT_LOGE("app",
+		"application entry ZekitHarmonyAppMain not found -- the page will stay at "
+		"\"surface ready but nothing drawn\". Define the entry with "
+		"ZEKIT_APP_ENTRY(name){ ... } in the application (see <ZekitApp.h>).");
 	return 1;
 }
 

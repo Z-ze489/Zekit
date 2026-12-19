@@ -618,13 +618,15 @@ namespace Plat {
 				m_dropTarget = target;
 				return;
 			}
-			std::cerr << "[Zekit/drop] RegisterDragDrop 失败 HRESULT=0x"
-				<< std::hex << static_cast<unsigned long>(hr) << std::dec
-				<< "（退回 WM_DROPFILES：只有 Drop、没有 Enter/Over）\n";
+			ZEKIT_LOGW("input",
+				"RegisterDragDrop failed HRESULT=0x%lX (falling back to WM_DROPFILES: "
+				"drop only, no Enter/Over)",
+				static_cast<unsigned long>(hr));
 			target->Release();
 		}
 		else {
-			std::cerr << "[Zekit/drop] OLE 未初始化，只能用 WM_DROPFILES（只有 Drop）\n";
+			ZEKIT_LOGW("input",
+				"OLE not initialized; using WM_DROPFILES only (drop only)");
 		}
 
 		::DragAcceptFiles(m_hwnd, TRUE);
@@ -747,8 +749,9 @@ namespace Plat {
 
 		case WM_SIZE:
 			if (Plat::TraceFrame())
-				std::cerr << "[win32] WM_SIZE 触发重绘 " << LOWORD(lParam)
-				<< "x" << HIWORD(lParam) << "\n";
+				ZEKIT_LOGD("window", "WM_SIZE redraw %ux%u",
+					static_cast<unsigned>(LOWORD(lParam)),
+					static_cast<unsigned>(HIWORD(lParam)));
 			self->ReapplyRoundedRegion();
 			self->RequestRedraw();
 			return 0;
@@ -819,7 +822,7 @@ namespace Plat {
 
 		case WM_PAINT: {
 			if (Plat::TraceFrame())
-				std::cerr << "[win32] WM_PAINT 触发重绘\n";
+				ZEKIT_LOGD("window", "WM_PAINT redraw");
 			self->RequestRedraw();
 			PAINTSTRUCT ps{};
 			BeginPaint(hwnd, &ps);
@@ -1609,7 +1612,8 @@ namespace Plat {
 		if (!m_impl->m_oleReady) {
 			const HRESULT hr = ::OleInitialize(nullptr);
 			if (FAILED(hr)) {
-				ZEKIT_LOGW("filedialog", "文件对话框不可用：OLE 初始化失败 HRESULT=0x%lX",
+				ZEKIT_LOGW("file",
+					"file dialog unavailable: OLE initialization failed HRESULT=0x%lX",
 					static_cast<unsigned long>(hr));
 				return false;
 			}
@@ -1625,7 +1629,8 @@ namespace Plat {
 		HRESULT hr = ::CoCreateInstance(saving ? CLSID_FileSaveDialog : CLSID_FileOpenDialog,
 			nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg));
 		if (FAILED(hr) || !dlg) {
-			ZEKIT_LOGW("filedialog", "文件对话框不可用：CoCreateInstance 失败 HRESULT=0x%lX",
+			ZEKIT_LOGW("file",
+				"file dialog unavailable: CoCreateInstance failed HRESULT=0x%lX",
 				static_cast<unsigned long>(hr));
 			return false;
 		}
@@ -2172,7 +2177,7 @@ namespace Plat {
 			if (!hBig && hSmall) hBig = hSmall;
 			if (hBig && !hSmall) hSmall = hBig;
 			if (!hBig) {
-				ZEKIT_LOGW("win32", "[Zekit] SetIconFromFile: .ico 加载失败，已放弃");
+				ZEKIT_LOGW("window", "SetIconFromFile: failed to load .ico, giving up");
 				return;
 			}
 		}
@@ -2189,7 +2194,7 @@ namespace Plat {
 		}
 
 		if (!hBig) {
-			ZEKIT_LOGW("win32", "[Zekit] SetWindowIcon failed: unsupported file or missing");
+			ZEKIT_LOGW("window", "SetWindowIcon failed: unsupported file or missing");
 			return;
 		}
 		m_impl->SetIconsCore(hBig, hSmall);
@@ -2210,7 +2215,7 @@ namespace Plat {
 		HICON hSmall = static_cast<HICON>(LoadImageW(hInst, MAKEINTRESOURCEW(resId),
 			IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0));
 		if (!hBig && !hSmall) {
-			ZEKIT_LOGW("win32", "[Zekit] SetWindowIconFromResource failed: resource not found");
+			ZEKIT_LOGW("window", "SetWindowIconFromResource failed: resource not found");
 			return;
 		}
 		if (!hBig)   hBig = hSmall;
@@ -2308,8 +2313,9 @@ namespace Plat {
 				if (!SetClipboardData(CF_UNICODETEXT, h)) {
 					GlobalFree(h);
 					if (Plat::TraceClipboard())
-						std::cerr << "[Zekit/clip] SetClipboardData 失败（剪贴板已被别的程序占住？）"
-						<< "错误码 " << GetLastError() << "\n";
+						ZEKIT_LOGD("input",
+							"SetClipboardData failed (clipboard owned by another application?) "
+							"error=%lu", static_cast<unsigned long>(GetLastError()));
 				}
 			} else {
 				GlobalFree(h);

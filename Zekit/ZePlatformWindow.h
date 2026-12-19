@@ -10,6 +10,7 @@
 #include "include/ZeCapability.h"
 #include "include/ZeCursorKind.h"   // Kit::Cursor (SetMouseCursor's parameter; leaf enum)
 #include "include/ZeFileDialog.h"   // Kit::FileDialogDesc (file dialog request description; shared pure data)
+#include "include/ZeLog.h"
 
 // Plat — platform window abstraction: owns only the native window object (create/show/destroy/size-position/title/native message extraction).
 // Knows nothing about widgets, renderers, or themes;
@@ -708,7 +709,9 @@ namespace Plat {
 	inline bool TraceLifecycle() {
 		static const bool on = [] {
 			const char* v = std::getenv("ZEKIT_TRACE_LIFECYCLE");
-			return v && *v != '\0' && *v != '0';
+			const bool enabled = v && *v != '\0' && *v != '0';
+			if (enabled) Kit::Log::SetLevel(Kit::Log::Level::Debug);
+			return enabled;
 			}();
 		return on;
 	}
@@ -719,7 +722,9 @@ namespace Plat {
 	inline bool TraceClipboard() {
 		static const bool on = [] {
 			const char* v = std::getenv("ZEKIT_TRACE_CLIPBOARD");
-			return v && *v != '\0' && *v != '0';
+			const bool enabled = v && *v != '\0' && *v != '0';
+			if (enabled) Kit::Log::SetLevel(Kit::Log::Level::Debug);
+			return enabled;
 			}();
 		return on;
 	}
@@ -730,7 +735,9 @@ namespace Plat {
 	inline bool TraceTheme() {
 		static const bool on = [] {
 			const char* v = std::getenv("ZEKIT_TRACE_THEME");
-			return v && *v != '\0' && *v != '0';
+			const bool enabled = v && *v != '\0' && *v != '0';
+			if (enabled) Kit::Log::SetLevel(Kit::Log::Level::Debug);
+			return enabled;
 			}();
 		return on;
 	}
@@ -741,7 +748,9 @@ namespace Plat {
 	inline bool TraceFrame() {
 		static const bool on = [] {
 			const char* v = std::getenv("ZEKIT_TRACE_FRAME");
-			return v && *v != '\0' && *v != '0';
+			const bool enabled = v && *v != '\0' && *v != '0';
+			if (enabled) Kit::Log::SetLevel(Kit::Log::Level::Debug);
+			return enabled;
 			}();
 		return on;
 	}
@@ -752,7 +761,9 @@ namespace Plat {
 	inline bool TraceRedraw() {
 		static const bool on = [] {
 			const char* v = std::getenv("ZEKIT_TRACE_REDRAW");
-			return v && *v != '\0' && *v != '0';
+			const bool enabled = v && *v != '\0' && *v != '0';
+			if (enabled) Kit::Log::SetLevel(Kit::Log::Level::Debug);
+			return enabled;
 			}();
 		return on;
 	}
@@ -763,7 +774,9 @@ namespace Plat {
 	inline bool TraceTooltip() {
 		static const bool on = [] {
 			const char* v = std::getenv("ZEKIT_TRACE_TOOLTIP");
-			return v && *v != '\0' && *v != '0';
+			const bool enabled = v && *v != '\0' && *v != '0';
+			if (enabled) Kit::Log::SetLevel(Kit::Log::Level::Debug);
+			return enabled;
 			}();
 		return on;
 	}

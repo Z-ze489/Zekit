@@ -21,11 +21,11 @@ namespace Rhi {
     }
 
     static_assert(sizeof(Kit::CanvasVertex) == sizeof(Kit::UIVertex),
-        "CanvasVertex 与 UIVertex 必须同尺寸（公开接口是零拷贝视图，不能错位）");
-    static_assert(offsetof(Kit::CanvasVertex, x) == offsetof(Kit::UIVertex, x), "布局不一致：x");
-    static_assert(offsetof(Kit::CanvasVertex, u) == offsetof(Kit::UIVertex, u), "布局不一致：u");
-    static_assert(offsetof(Kit::CanvasVertex, cx) == offsetof(Kit::UIVertex, cx), "布局不一致：cx");
-    static_assert(offsetof(Kit::CanvasVertex, rad) == offsetof(Kit::UIVertex, rad), "布局不一致：rad");
+        "CanvasVertex and UIVertex must have the same size (public interface is a zero-copy view)");
+    static_assert(offsetof(Kit::CanvasVertex, x) == offsetof(Kit::UIVertex, x), "layout mismatch: x");
+    static_assert(offsetof(Kit::CanvasVertex, u) == offsetof(Kit::UIVertex, u), "layout mismatch: u");
+    static_assert(offsetof(Kit::CanvasVertex, cx) == offsetof(Kit::UIVertex, cx), "layout mismatch: cx");
+    static_assert(offsetof(Kit::CanvasVertex, rad) == offsetof(Kit::UIVertex, rad), "layout mismatch: rad");
 
     std::uint32_t ExternalBackend::Sink::CreateGray(int w, int h,
                                                     const std::uint8_t* pixels, int pitch) {

@@ -2,6 +2,7 @@
 #include "pch.h"
 
 #include "ZePlatformWindow.h"
+#include "include/ZeLog.h"
 
 #if defined(_WIN32)
 
@@ -48,10 +49,6 @@ namespace {
 
 	}
 
-	void Note(const wchar_t* msg) {
-		::OutputDebugStringW(msg);
-	}
-
 }
 
 namespace Plat {
@@ -62,7 +59,8 @@ namespace Plat {
 		if (!OwnsConsoleAlone()) return false;
 
 		::ShowWindow(console, SW_HIDE);
-		Note(L"[Zekit] 已隐藏本进程独占的控制台窗口（设 ZEKIT_CONSOLE=1 可保留）。\n");
+		ZEKIT_LOGI("console",
+			"hid the console window owned solely by this process (set ZEKIT_CONSOLE=1 to keep it)");
 		return true;
 	}
 
@@ -84,7 +82,8 @@ namespace Plat {
 		if (const HWND console = ::GetConsoleWindow())
 			::SetWindowPos(console, HWND_BOTTOM, 0, 0, 0, 0,
 				SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-		Note(L"[Zekit] ZEKIT_CONSOLE=1：已为本进程分配控制台（stdout / stderr 已接入）。\n");
+		ZEKIT_LOGI("console",
+			"ZEKIT_CONSOLE=1: allocated a console for this process (stdout/stderr attached)");
 		return true;
 	}
 

@@ -8,6 +8,7 @@
 #endif
 
 #include <cstdio>
+#include "include/ZeLog.h"
 #include <cstdlib>
 #include <string>
 
@@ -104,14 +105,14 @@ namespace Vk {
 				return false;
 			}
 			if (TraceOn())
-				std::fprintf(stderr, "[Zekit/trace] Vulkan loader 已加载：%s\n", lib);
+				ZEKIT_LOGD("render", "Vulkan loader loaded: %s", lib);
 		}
 
 		::vkGetInstanceProcAddr = reinterpret_cast<PFN_vkGetInstanceProcAddr>(
 			FindSymbol(g_lib, "vkGetInstanceProcAddr"));
 		if (!::vkGetInstanceProcAddr) {
 			g_error = std::string("'") + lib +
-				"' does not export vkGetInstanceProcAddr (不是 Vulkan loader？)";
+				"' does not export vkGetInstanceProcAddr (not a Vulkan loader?)";
 			return false;
 		}
 

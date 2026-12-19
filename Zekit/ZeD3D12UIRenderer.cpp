@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "ZeD3D12UIRenderer.h"
 #include "ZeFrameCollector.h"
+#include "include/ZeLog.h"
 
 #include <d3dcompiler.h>
 
@@ -156,7 +157,7 @@ float4 PSMain(VSOutput input) : SV_Target
         if (m_pipeline) return true;
 
         if (!ctx.isReady()) {
-            std::cerr << "[DxUI] D3D12Context is not ready; cannot create the UI renderer\n";
+            ZEKIT_LOGE("render", "D3D12Context is not ready; cannot create the UI renderer");
             return false;
         }
 
@@ -173,7 +174,7 @@ float4 PSMain(VSOutput input) : SV_Target
             createFrameBuffers();
         }
         catch (const std::exception& e) {
-            std::cerr << "[DxUI] Init failed: " << e.what() << "\n";
+            ZEKIT_LOGE("render", "Init failed: %s", e.what());
             Shutdown();
             return false;
         }
@@ -182,7 +183,7 @@ float4 PSMain(VSOutput input) : SV_Target
             const uint8_t white[4] = { 255, 255, 255, 255 };
             m_dummyTex = uploadTexture(1, 1, white, 4, DXGI_FORMAT_R8G8B8A8_UNORM, 4, false);
             if (m_dummyTex == 0) {
-                std::cerr << "[DxUI] failed to create the dummy texture\n";
+                ZEKIT_LOGE("render", "failed to create the dummy texture");
                 Shutdown();
                 return false;
             }
@@ -266,7 +267,7 @@ float4 PSMain(VSOutput input) : SV_Target
             std::string msg = "D3D12SerializeRootSignature failed: ";
             if (err) msg.append(static_cast<const char*>(err->GetBufferPointer()),
                                 err->GetBufferSize());
-            std::cerr << "[DxUI] " << msg << "\n";
+            ZEKIT_LOGE("render", "%s", msg.c_str());
             return false;
         }
 
@@ -274,7 +275,7 @@ float4 PSMain(VSOutput input) : SV_Target
             0, sig->GetBufferPointer(), sig->GetBufferSize(),
             IID_PPV_ARGS(&m_rootSignature));
         if (FAILED(hr)) {
-            std::cerr << "[DxUI] CreateRootSignature failed\n";
+            ZEKIT_LOGE("render", "CreateRootSignature failed");
             return false;
         }
         return true;
@@ -288,7 +289,7 @@ float4 PSMain(VSOutput input) : SV_Target
             ps = compileShader("PSMain", "ps_5_0");
         }
         catch (const std::exception& e) {
-            std::cerr << "[DxUI] " << e.what() << "\n";
+            ZEKIT_LOGE("render", "%s", e.what());
             return false;
         }
 
@@ -349,8 +350,8 @@ float4 PSMain(VSOutput input) : SV_Target
         const HRESULT hr = m_ctx->device()->CreateGraphicsPipelineState(
             &pso, IID_PPV_ARGS(&m_pipeline));
         if (FAILED(hr)) {
-            std::cerr << "[DxUI] CreateGraphicsPipelineState failed, hr = 0x"
-                      << std::hex << static_cast<unsigned>(hr) << std::dec << "\n";
+            ZEKIT_LOGE("render", "CreateGraphicsPipelineState failed, hr = 0x%08X",
+                static_cast<unsigned>(hr));
             return false;
         }
         m_pipelineFormat  = rtvFormat;
@@ -369,7 +370,7 @@ float4 PSMain(VSOutput input) : SV_Target
         const HRESULT hr = m_ctx->device()->CreateDescriptorHeap(
             &desc, IID_PPV_ARGS(&m_samplerHeap));
         if (FAILED(hr)) {
-            std::cerr << "[DxUI] CreateDescriptorHeap(Sampler) failed\n";
+            ZEKIT_LOGE("render", "CreateDescriptorHeap(Sampler) failed");
             return false;
         }
         m_samplerDescriptorSize = m_ctx->device()->GetDescriptorHandleIncrementSize(
@@ -404,7 +405,7 @@ float4 PSMain(VSOutput input) : SV_Target
         const HRESULT hr = m_ctx->device()->CreateDescriptorHeap(
             &desc, IID_PPV_ARGS(&m_srvHeap));
         if (FAILED(hr)) {
-            std::cerr << "[DxUI] CreateDescriptorHeap(SRV) failed\n";
+            ZEKIT_LOGE("render", "CreateDescriptorHeap(SRV) failed");
             return false;
         }
 
@@ -483,7 +484,7 @@ float4 PSMain(VSOutput input) : SV_Target
             if (fb.vboMapped) { fb.vbo->Unmap(0, nullptr); fb.vboMapped = nullptr; }
             fb.vbo.Reset();
             if (!createUploadBuffer(m_ctx->device(), cap, &fb.vbo, &fb.vboMapped, &fb.vboGpu)) {
-                std::cerr << "[DxUI] failed to grow the vertex buffer\n";
+                ZEKIT_LOGE("render", "failed to grow the vertex buffer");
                 return false;
             }
             fb.vboCap = cap;
@@ -495,7 +496,7 @@ float4 PSMain(VSOutput input) : SV_Target
             if (fb.iboMapped) { fb.ibo->Unmap(0, nullptr); fb.iboMapped = nullptr; }
             fb.ibo.Reset();
             if (!createUploadBuffer(m_ctx->device(), cap, &fb.ibo, &fb.iboMapped, &fb.iboGpu)) {
-                std::cerr << "[DxUI] failed to grow the index buffer\n";
+                ZEKIT_LOGE("render", "failed to grow the index buffer");
                 return false;
             }
             fb.iboCap = cap;
@@ -567,7 +568,7 @@ float4 PSMain(VSOutput input) : SV_Target
                 &heap, D3D12_HEAP_FLAG_NONE, &rd,
                 D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&tex));
             if (FAILED(hr)) {
-                std::cerr << "[DxUI] CreateCommittedResource(Texture) failed\n";
+                ZEKIT_LOGE("render", "CreateCommittedResource(Texture) failed");
                 return 0;
             }
         }
@@ -584,7 +585,7 @@ float4 PSMain(VSOutput input) : SV_Target
         uint8_t* uploadMapped = nullptr;
         D3D12_GPU_VIRTUAL_ADDRESS uploadGpu = 0;
         if (!createUploadBuffer(device, totalBytes, &upload, &uploadMapped, &uploadGpu)) {
-            std::cerr << "[DxUI] failed to create the texture upload buffer\n";
+            ZEKIT_LOGE("render", "failed to create the texture upload buffer");
             return 0;
         }
 
@@ -628,8 +629,9 @@ float4 PSMain(VSOutput input) : SV_Target
         const UINT slot = allocSlot();
         if (slot == UINT_MAX) {
             if (!m_overflowWarned) {
-                std::cerr << "[DxUI] texture heap exhausted (" << kMaxTextures
-                          << "); further textures will be rejected\n";
+                ZEKIT_LOGW("render",
+                    "texture heap exhausted (%u); further textures will be rejected",
+                    static_cast<unsigned>(kMaxTextures));
                 m_overflowWarned = true;
             }
             return 0;
@@ -705,14 +707,14 @@ float4 PSMain(VSOutput input) : SV_Target
         Microsoft::WRL::ComPtr<ID3D12CommandAllocator> alloc;
         if (FAILED(device->CreateCommandAllocator(
             D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&alloc)))) {
-            std::cerr << "[DxUI] runOneShot: CreateCommandAllocator failed\n";
+            ZEKIT_LOGE("render", "runOneShot: CreateCommandAllocator failed");
             return;
         }
 
         Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> list;
         if (FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
             alloc.Get(), nullptr, IID_PPV_ARGS(&list)))) {
-            std::cerr << "[DxUI] runOneShot: CreateCommandList failed\n";
+            ZEKIT_LOGE("render", "runOneShot: CreateCommandList failed");
             return;
         }
 
@@ -735,8 +737,8 @@ float4 PSMain(VSOutput input) : SV_Target
             if (!createPipeline(m_ctx->swapchainFormat())) return 0;
         }
         if (frame.frameSlot >= m_frames.size()) {
-            std::cerr << "[DxUI] Draw: frameSlot out of range ("
-                      << frame.frameSlot << " >= " << m_frames.size() << ")\n";
+            ZEKIT_LOGE("render", "Draw: frameSlot out of range (%u >= %zu)",
+                static_cast<unsigned>(frame.frameSlot), m_frames.size());
             return 0;
         }
 

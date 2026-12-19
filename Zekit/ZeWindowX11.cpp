@@ -245,8 +245,9 @@ namespace {
 			if (rc != Success || !data) {
 				if (data) XFree(data);
 				if (Plat::TraceTheme())
-					std::cerr << "[Zekit/theme] XSETTINGS：窗口=0x" << std::hex << mgr
-					<< std::dec << " 读不到属性（设置守护没在跑？）\n";
+					ZEKIT_LOGD("theme",
+						"XSETTINGS: window=0x%lx property unreadable (settings daemon not running?)",
+						static_cast<unsigned long>(mgr));
 				return 0;
 			}
 
@@ -257,12 +258,13 @@ namespace {
 				WalkXSettings(data, nitems, verdict, themeDark, count);
 			const XsVerdict out = (verdict != 0) ? verdict : (themeDark ? +1 : 0);
 			if (Plat::TraceTheme())
-				std::cerr << "[Zekit/theme] XSETTINGS：窗口=0x" << std::hex << mgr << std::dec
-				<< " 字节=" << nitems << " 条数=" << count
-				<< (ok ? "" : "（形状不合法 → 整份丢弃）")
-				<< " → " << (verdict > 0 ? "深色" : verdict < 0 ? "浅色"
-					: themeDark ? "仅主题名带 dark（弱信号）→ 深色" : "没表态")
-				<< "\n";
+				ZEKIT_LOGD("theme",
+					"XSETTINGS: window=0x%lx bytes=%lu items=%u%s -> %s",
+					static_cast<unsigned long>(mgr), nitems, count,
+					ok ? "" : " (invalid shape -> discarded)",
+					verdict > 0 ? "dark" : verdict < 0 ? "light"
+					: themeDark ? "theme name contains dark (weak signal) -> dark"
+					: "no verdict");
 			XFree(data);
 			return out;
 		}
@@ -272,31 +274,36 @@ namespace {
 			if (!s.dpy || !s.xsSettingsAtom) return false;
 
 			if (Plat::TraceTheme())
-				std::cerr << "[Zekit/theme] WatchXSettings：dpy=" << static_cast<const void*>(s.dpy)
-				<< " fd=" << XConnectionNumber(s.dpy)
-				<< " root=0x" << std::hex << static_cast<unsigned long>(DefaultRootWindow(s.dpy))
-				<< std::dec << " 缓存 xsWindow=0x" << std::hex << s.xsWindow << std::dec << "\n";
+				ZEKIT_LOGD("theme",
+					"WatchXSettings dpy=%p fd=%d root=0x%lx cached xsWindow=0x%lx",
+					static_cast<const void*>(s.dpy), XConnectionNumber(s.dpy),
+					static_cast<unsigned long>(DefaultRootWindow(s.dpy)),
+					static_cast<unsigned long>(s.xsWindow));
 
 			XSelectInput(s.dpy, DefaultRootWindow(s.dpy), PropertyChangeMask);
 
 			if (s.xsWindow && s.xsOnDpy == s.dpy) {
 				if (Plat::TraceTheme())
-					std::cerr << "[Zekit/theme] WatchXSettings：本连接已订阅过 0x"
-					<< std::hex << s.xsWindow << std::dec << "，跳过重复订阅\n";
+					ZEKIT_LOGD("theme",
+						"WatchXSettings: already subscribed on this connection to 0x%lx, "
+						"skipping duplicate", static_cast<unsigned long>(s.xsWindow));
 				return true;
 			}
 			if (s.xsWindow) {
 				if (Plat::TraceTheme())
-					std::cerr << "[Zekit/theme] WatchXSettings：缓存窗口 0x" << std::hex << s.xsWindow
-					<< std::dec << " 是**上一条连接**上订的 → 在本连接上重新订阅\n";
+					ZEKIT_LOGD("theme",
+						"WatchXSettings: cached window 0x%lx was subscribed on the previous "
+						"connection -> re-subscribing on this connection",
+						static_cast<unsigned long>(s.xsWindow));
 				s.xsWindow = 0;
 				s.xsOnDpy = nullptr;
 			}
 			const ::Window mgr = FindXSettingsWindow(s.dpy);
 			if (!mgr) {
 				if (Plat::TraceTheme())
-					std::cerr << "[Zekit/theme] 没有 XSETTINGS 管理器"
-					"（裸 X / 无桌面设置守护）→ 深浅判读只能靠 GTK_THEME / settings.ini\n";
+					ZEKIT_LOGD("theme",
+						"no XSETTINGS manager (bare X / no desktop settings daemon) -> "
+						"dark/light detection relies on GTK_THEME / settings.ini");
 				return false;
 			}
 			XSelectInput(s.dpy, mgr, PropertyChangeMask);
@@ -306,20 +313,22 @@ namespace {
 				XSync(s.dpy, False);
 				XWindowAttributes wa{};
 				if (XGetWindowAttributes(s.dpy, mgr, &wa))
-					std::cerr << "[Zekit/theme] 订阅校验：mgr=0x" << std::hex << mgr
-					<< " your_event_mask=0x" << static_cast<unsigned long>(wa.your_event_mask)
-					<< " 期望含 PropertyChangeMask(0x400000)="
-					<< ((wa.your_event_mask & PropertyChangeMask) ? "有" : "**没有**")
-					<< std::dec << " map_state=" << static_cast<int>(wa.map_state)
-					<< " depth=" << wa.depth << "\n";
+					ZEKIT_LOGD("theme",
+						"subscribe check: mgr=0x%lx your_event_mask=0x%lx "
+						"hasPropertyChangeMask(0x400000)=%s map_state=%d depth=%d",
+						static_cast<unsigned long>(mgr),
+						static_cast<unsigned long>(wa.your_event_mask),
+						(wa.your_event_mask & PropertyChangeMask) ? "yes" : "no",
+						static_cast<int>(wa.map_state), wa.depth);
 				else
-					std::cerr << "[Zekit/theme] 订阅校验：XGetWindowAttributes(0x" << std::hex << mgr
-					<< std::dec << ") 失败（窗口不存在？）\n";
+					ZEKIT_LOGD("theme",
+						"subscribe check: XGetWindowAttributes(0x%lx) failed (window gone?)",
+						static_cast<unsigned long>(mgr));
 			}
 			if (Plat::TraceTheme())
-				std::cerr << "[Zekit/theme] 已订阅 XSETTINGS 管理器窗口 0x"
-				<< std::hex << mgr << std::dec
-				<< "（PropertyChangeMask，等 _XSETTINGS_SETTINGS 变化）\n";
+				ZEKIT_LOGD("theme",
+					"subscribed to XSETTINGS manager window 0x%lx (PropertyChangeMask, "
+					"watching _XSETTINGS_SETTINGS changes)", static_cast<unsigned long>(mgr));
 			return true;
 		}
 
@@ -342,14 +351,14 @@ namespace {
 			static bool warned = false;
 			if (warned) return;
 			warned = true;
-			std::cerr << "[Zekit] " << what
-				<< "：当前 X 服务上没有 EWMH 窗口管理器"
-				"（根窗口 _NET_SUPPORTING_WM_CHECK 为空）。\n"
-				"        X11 的最小化 / 最大化 / 置顶 / 尺寸约束都是**发给 WM 的请求**"
-				"（WM_CHANGE_STATE / _NET_WM_STATE / WM_NORMAL_HINTS），"
-				"没有 WM 就没人处理 —— 这不是库坏了。\n"
-				"        常见于：裸 X / Xvfb / 只带合成器不带 WM 的容器（如 WSLg）；"
-				"完整的桌面会话（GNOME / KDE / Xfce）不会有这条。\n";
+			ZEKIT_LOGW("window",
+				"%s: no EWMH window manager on the current X server (root "
+				"_NET_SUPPORTING_WM_CHECK is empty). X11 minimize/maximize/topmost/size "
+				"constraints are requests sent to the WM (WM_CHANGE_STATE / _NET_WM_STATE / "
+				"WM_NORMAL_HINTS); without a WM nobody handles them -- this is not a library "
+				"failure. Common on bare X / Xvfb / containers with only a compositor and no "
+				"WM (e.g. WSLg); full desktop sessions (GNOME / KDE / Xfce) do not hit this.",
+				what);
 		}
 	}
 
@@ -362,9 +371,8 @@ namespace {
 	int OnXError(Display* dpy, XErrorEvent* e) {
 		char text[256] = {};
 		XGetErrorText(dpy, e->error_code, text, sizeof(text));
-		std::cerr << "[Zekit] X11 error: " << text
-			<< " (request " << static_cast<int>(e->request_code)
-			<< ", minor " << static_cast<int>(e->minor_code) << ")\n";
+		ZEKIT_LOGW("window", "X11 error: %s (request %d, minor %d)", text,
+			static_cast<int>(e->request_code), static_cast<int>(e->minor_code));
 		return 0;
 	}
 
@@ -471,8 +479,9 @@ namespace {
 		if (const char* cur = std::setlocale(LC_CTYPE, nullptr)) {
 			if (std::strcmp(cur, "C") == 0 || std::strcmp(cur, "POSIX") == 0) {
 				if (!std::setlocale(LC_ALL, "")) {
-					std::cerr << "[Zekit] setlocale(LC_ALL, \"\") failed; "
-					             "the input method may not produce non-ASCII text.\n";
+					ZEKIT_LOGW("window",
+						"setlocale(LC_ALL, \"\") failed; the input method may not produce "
+						"non-ASCII text");
 				}
 			}
 		}
@@ -481,9 +490,10 @@ namespace {
 		const auto tIm = std::chrono::steady_clock::now();
 		s.im = XOpenIM(dpy, nullptr, nullptr, nullptr);
 		if (Plat::TraceLifecycle()) {
-			std::cerr << "[Zekit/trace] XOpenIM " << (s.im ? "成功" : "失败")
-				<< "，耗时 " << std::chrono::duration_cast<std::chrono::milliseconds>(
-					std::chrono::steady_clock::now() - tIm).count() << "ms\n";
+			ZEKIT_LOGD("input", "XOpenIM %s, took %lldms",
+				s.im ? "succeeded" : "failed",
+				static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(
+					std::chrono::steady_clock::now() - tIm).count()));
 		}
 		return s.im;
 	}
@@ -719,8 +729,8 @@ namespace {
 		XFlush(dpy);
 
 		if (Plat::TraceLifecycle())
-			std::cerr << "[Zekit] _NET_WM_ICON ← " << label << "  " << w << "x" << h
-			<< "（已写入 " << data.size() << " 个 CARDINAL）\n";
+			ZEKIT_LOGD("window", "_NET_WM_ICON <- %s %dx%d (%zu CARDINALs written)",
+				label.c_str(), w, h, data.size());
 	}
 
 }
@@ -1343,12 +1353,13 @@ namespace Plat {
 			XS().quitHost = host;
 
 			if (TraceLifecycle())
-				std::cerr << "[Zekit/trace] NativeGone：原生窗口 " << xid
-				<< " 销毁（refs 剩 " << XS().refs << "）→ 回调宿主\n";
+				ZEKIT_LOGD("window",
+					"NativeGone: native window 0x%lx destroyed (refs left %d) -> notify host",
+					static_cast<unsigned long>(xid), XS().refs);
 			if (host) host->OnNativeClosed();
 			if (TraceLifecycle())
-				std::cerr << "[Zekit/trace] NativeGone：宿主已回调，quitPending="
-				<< XS().quitPending << "\n";
+				ZEKIT_LOGD("window", "NativeGone: host notified, quitPending=%d",
+					XS().quitPending ? 1 : 0);
 			CloseDisplayIfUnused();
 		}
 
@@ -1643,7 +1654,7 @@ namespace Plat {
 		X11State& s = XS();
 
 		if (Plat::TraceTheme())
-			std::cerr << "[Zekit/theme] ← 收到 XSETTINGS 变化通知，重新判读\n";
+			ZEKIT_LOGD("theme", "received XSETTINGS change notification, re-evaluating");
 
 		const ::Window mgr = FindXSettingsWindow(m_dpy);
 		if (mgr != s.xsWindow) {
@@ -1651,8 +1662,8 @@ namespace Plat {
 			s.xsOnDpy = mgr ? m_dpy : nullptr;
 			if (mgr) XSelectInput(m_dpy, mgr, PropertyChangeMask);
 			if (Plat::TraceTheme())
-				std::cerr << "[Zekit/theme] XSETTINGS 管理器换人了：0x"
-				<< std::hex << mgr << std::dec << "\n";
+				ZEKIT_LOGD("theme", "XSETTINGS manager changed: 0x%lx",
+					static_cast<unsigned long>(mgr));
 		}
 
 		const XsVerdict v = ReadXSettingsDark(m_dpy, mgr);
@@ -1888,18 +1899,21 @@ namespace Plat {
 
 		case ClientMessage:
 			if (TraceLifecycle())
-				std::cerr << "[Zekit/trace] 收到 ClientMessage type=" << (unsigned long)ev.xclient.message_type
-				<< " data0=" << (unsigned long)ev.xclient.data.l[0]
-				<< "（WM_PROTOCOLS=" << (unsigned long)XS().wmProtocols
-				<< " WM_DELETE_WINDOW=" << (unsigned long)XS().wmDeleteWindow << "）\n";
+				ZEKIT_LOGD("window",
+					"ClientMessage type=%lu data0=%lu (WM_PROTOCOLS=%lu WM_DELETE_WINDOW=%lu)",
+					static_cast<unsigned long>(ev.xclient.message_type),
+					static_cast<unsigned long>(ev.xclient.data.l[0]),
+					static_cast<unsigned long>(XS().wmProtocols),
+					static_cast<unsigned long>(XS().wmDeleteWindow));
 			if (ev.xclient.message_type == XS().wmProtocols &&
 				static_cast<Atom>(ev.xclient.data.l[0]) == XS().wmDeleteWindow) {
 				Event e;
 				e.kind = EventKind::Close;
 				const bool blocked = Emit(e);
 				if (TraceLifecycle())
-					std::cerr << "[Zekit/trace] Close 事件：Kit "
-					<< (blocked ? "拦下（关闭按钮不可用）" : "放行 → 销毁原生窗口") << "\n";
+					ZEKIT_LOGD("window", "Close event: Kit %s",
+						blocked ? "blocked (close button disabled)"
+						        : "allowed -> destroying native window");
 				if (blocked) break;
 				DestroyNative();
 			}
@@ -1923,7 +1937,8 @@ namespace Plat {
 
 		case DestroyNotify:
 			if (TraceLifecycle())
-				std::cerr << "[Zekit/trace] 收到 DestroyNotify xid=" << ev.xdestroywindow.window << "\n";
+				ZEKIT_LOGD("window", "DestroyNotify xid=0x%lx",
+					static_cast<unsigned long>(ev.xdestroywindow.window));
 			if (ev.xdestroywindow.window) NativeGone(ev.xdestroywindow.window);
 			break;
 
@@ -1933,7 +1948,7 @@ namespace Plat {
 
 		case SelectionClear:
 			if (TraceClipboard())
-				std::cerr << "[Zekit/clip] 失去 CLIPBOARD 所有权（另一个程序接手）\n";
+				ZEKIT_LOGD("input", "lost CLIPBOARD ownership (another application took over)");
 			m_clipboardOwns = false;
 			m_clipboardText.clear();
 			break;
@@ -2015,10 +2030,10 @@ namespace Plat {
 		}
 
 		if (trace)
-			std::cerr << "[Zekit/clip] 应答 SelectionRequest：target="
-			<< (unsigned long)req.target
-			<< (resp.property ? " → 已给出数据" : " → 拒绝（不支持该格式/已失去所有权）")
-			<< "\n";
+			ZEKIT_LOGD("input", "answering SelectionRequest: target=%lu -> %s",
+				static_cast<unsigned long>(req.target),
+				resp.property ? "data provided"
+				              : "refused (unsupported format / ownership lost)");
 
 		resp.display = m_dpy;
 		XSendEvent(m_dpy, req.requestor, False, 0, reinterpret_cast<XEvent*>(&resp));
@@ -2129,11 +2144,11 @@ namespace Plat {
 			m_dndActive = false;
 			m_dndSource = 0;
 			if (TraceLifecycle())
-				std::cerr << "[Zekit/trace] XDND Enter：源不带 text/uri-list，拒收\n";
+				ZEKIT_LOGD("input", "XDND Enter: source has no text/uri-list, rejected");
 			return;
 		}
 		if (TraceLifecycle())
-			std::cerr << "[Zekit/trace] XDND Enter：已挂 XdndAware，正在换 text/uri-list\n";
+			ZEKIT_LOGD("input", "XDND Enter: XdndAware set, requesting text/uri-list");
 
 		XDeleteProperty(dpy, m_win, XS().xdndProp);
 		XConvertSelection(dpy, XS().xdndSelection, XS().textUriList,
@@ -2161,7 +2176,7 @@ namespace Plat {
 	void X11Window::Impl::HandleXdndLeave() {
 		if (!m_dndActive) return;
 		if (TraceLifecycle())
-			std::cerr << "[Zekit/trace] XDND Leave\n";
+			ZEKIT_LOGD("input", "XDND Leave");
 		if (m_dndEnterSent) EmitFileEvent(EventKind::FileDragLeave, m_dndX, m_dndY);
 		m_dndActive = false;
 		m_dndEnterSent = false;
@@ -2174,7 +2189,7 @@ namespace Plat {
 		if (!m_dndActive) return;
 
 		if (TraceLifecycle())
-			std::cerr << "[Zekit/trace] XDND Drop：文件数=" << m_dndFiles.size() << "\n";
+			ZEKIT_LOGD("input", "XDND Drop: files=%zu", m_dndFiles.size());
 		if (!m_dndFiles.empty())
 			EmitFileEvent(EventKind::FileDrop, m_dndX, m_dndY, m_dndFiles);
 		else if (m_dndEnterSent)
@@ -2220,7 +2235,7 @@ namespace Plat {
 
 		if (!m_dndActive) return;
 		if (TraceLifecycle())
-			std::cerr << "[Zekit/trace] XDND Selection：换到 " << files.size() << " 个文件\n";
+			ZEKIT_LOGD("input", "XDND Selection: received %zu files", files.size());
 		m_dndFiles = std::move(files);
 
 		if (m_dndEnterSent) EmitFileEvent(EventKind::FileDragEnter, m_dndX, m_dndY, m_dndFiles);
@@ -2282,10 +2297,10 @@ namespace Plat {
 		XFlush(dpy);
 
 		if (TraceClipboard())
-			std::cerr << "[Zekit/clip] 写入剪贴板 " << m_impl->m_clipboardText.size()
-			<< " 字节，"
-			<< (m_impl->m_clipboardOwns ? "已取得 CLIPBOARD 所有权" : "**未取得所有权**（被拒）")
-			<< "\n";
+			ZEKIT_LOGD("input", "clipboard write %zu bytes, %s",
+				m_impl->m_clipboardText.size(),
+				m_impl->m_clipboardOwns ? "acquired CLIPBOARD ownership"
+				                        : "did NOT acquire ownership (refused)");
 	}
 
 	std::string X11Window::GetClipboardText() {
@@ -2318,7 +2333,7 @@ namespace Plat {
 					gotNotify = true;
 
 					if (ev.xselection.property == 0L) {
-						if (trace) std::cerr << "[Zekit/clip] 所有者拒绝提供文本\n";
+						if (trace) ZEKIT_LOGD("input", "clipboard owner refused to provide text");
 						return std::string();
 					}
 
@@ -2347,7 +2362,7 @@ namespace Plat {
 					}
 
 					if (trace)
-						std::cerr << "[Zekit/clip] 从所有者取到 " << out.size() << " 字节\n";
+						ZEKIT_LOGD("input", "read %zu bytes from clipboard owner", out.size());
 					return out;
 				}
 
@@ -2372,8 +2387,9 @@ namespace Plat {
 		}
 
 		if (trace && !gotNotify)
-			std::cerr << "[Zekit/clip] 等待所有者回应超时（" << kClipboardWaitMs
-			<< "ms，对端未响应）\n";
+			ZEKIT_LOGD("input",
+				"timed out waiting for clipboard owner response (%dms, peer unresponsive)",
+				kClipboardWaitMs);
 		return std::string();
 	}
 
@@ -2525,7 +2541,7 @@ namespace Plat {
 				static_cast<unsigned int>(cw), static_cast<unsigned int>(ch),
 				0, CopyFromParent, InputOutput, CopyFromParent, childMask, &cswa);
 			if (!cwin) {
-				std::cerr << "[Zekit] XCreateWindow(child) failed\n";
+				ZEKIT_LOGE("window", "XCreateWindow(child) failed");
 				CloseDisplayIfUnused();
 				return false;
 			}
@@ -2612,7 +2628,7 @@ namespace Plat {
 			static_cast<unsigned int>(w), static_cast<unsigned int>(h),
 			0, depth, InputOutput, vis, mask, &swa);
 		if (!win) {
-			std::cerr << "[Zekit] XCreateWindow failed\n";
+			ZEKIT_LOGE("window", "XCreateWindow failed");
 			CloseDisplayIfUnused();
 			return false;
 		}
@@ -2728,9 +2744,9 @@ namespace Plat {
 		if (!desc.iconPath.empty()) SetIconFromFile(desc.iconPath);
 
 		if (Plat::TraceLifecycle()) {
-			std::cerr << "[Zekit/trace] ⓪ 原生窗口建立（含 XIC）耗时 "
-				<< std::chrono::duration_cast<std::chrono::milliseconds>(
-					std::chrono::steady_clock::now() - tCreate).count() << "ms\n";
+			ZEKIT_LOGD("window", "native window created (incl. XIC) %lldms",
+				static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(
+					std::chrono::steady_clock::now() - tCreate).count()));
 		}
 
 		XFlush(dpy);
@@ -2789,8 +2805,9 @@ namespace Plat {
 		                static_cast<short>(std::lround(lineBottom)) };
 
 		if (Plat::TraceLifecycle()) {
-			std::cerr << "[Zekit/trace] 输入法锚点 -> (" << spot.x << "," << spot.y
-				<< ")（行顶 " << static_cast<int>(std::lround(lineTop)) << "）\n";
+			ZEKIT_LOGD("input", "IME anchor -> (%d,%d) (line top %d)",
+				static_cast<int>(spot.x), static_cast<int>(spot.y),
+				static_cast<int>(std::lround(lineTop)));
 		}
 
 		XVaNestedList preedit = XVaCreateNestedList(0, XNSpotLocation, &spot, NULL);
@@ -2803,8 +2820,9 @@ namespace Plat {
 			static bool warned = false;
 			if (!warned) {
 				warned = true;
-				std::cerr << "[Zekit] XSetICValues(XNSpotLocation) failed: "
-					<< failed << "; the IME candidate window may not follow the caret.\n";
+				ZEKIT_LOGW("input",
+					"XSetICValues(XNSpotLocation) failed: %s; the IME candidate window "
+					"may not follow the caret", failed);
 			}
 			XFree(failed);
 			return;
@@ -2894,8 +2912,9 @@ namespace Plat {
 			Event e;
 			e.kind = EventKind::Quit;
 			if (TraceLifecycle())
-				std::cerr << "[Zekit/trace] PollEvent：投递 Quit（exitCode=" << m_impl->m_exitCode
-				<< "）→ " << (XS().quitHost ? "宿主" : "**没有宿主，事件将被丢弃**") << "\n";
+				ZEKIT_LOGD("window", "PollEvent: delivering Quit (exitCode=%d) -> %s",
+					m_impl->m_exitCode,
+					XS().quitHost ? "host" : "no host, event will be dropped");
 			IWindowHost* target = XS().quitHost;
 			XS().quitHost = nullptr;
 			if (target) target->OnPlatformEvent(e);
@@ -2929,25 +2948,26 @@ namespace Plat {
 			ev.xany.window != 0 &&
 			ev.xany.window != DefaultRootWindow(dpy) &&
 			XS().windows.find(ev.xany.window) == XS().windows.end())
-			std::cerr << "[Zekit/theme] ★外来事件 type=" << ev.type
-			<< " window=0x" << std::hex << ev.xany.window << std::dec
-			<< "（XFilterEvent 之前）\n";
+			ZEKIT_LOGD("theme",
+				"foreign event type=%d window=0x%lx (before XFilterEvent)",
+				ev.type, static_cast<unsigned long>(ev.xany.window));
 
 		if (XFilterEvent(&ev, ev.xany.window)) {
 			if (Plat::TraceTheme())
-				std::cerr << "[Zekit/theme] ✗ XFilterEvent 吃掉了一条 type=" << ev.type
-				<< " window=0x" << std::hex << ev.xany.window << std::dec << "\n";
+				ZEKIT_LOGD("theme", "XFilterEvent consumed event type=%d window=0x%lx",
+					ev.type, static_cast<unsigned long>(ev.xany.window));
 			return true;
 		}
 
 		if (Plat::TraceTheme() && ev.type == PropertyNotify)
-			std::cerr << "[Zekit/theme] PollEvent 收到 PropertyNotify window=0x"
-			<< std::hex << ev.xproperty.window << std::dec
-			<< " atom=" << static_cast<unsigned long>(ev.xproperty.atom)
-			<< "  (xsWindow=0x" << std::hex << XS().xsWindow << std::dec
-			<< " xsSettings=" << static_cast<unsigned long>(XS().xsSettingsAtom)
-			<< " root=0x" << std::hex << static_cast<unsigned long>(DefaultRootWindow(dpy))
-			<< std::dec << ")\n";
+			ZEKIT_LOGD("theme",
+				"PollEvent got PropertyNotify window=0x%lx atom=%lu "
+				"(xsWindow=0x%lx xsSettings=%lu root=0x%lx)",
+				static_cast<unsigned long>(ev.xproperty.window),
+				static_cast<unsigned long>(ev.xproperty.atom),
+				static_cast<unsigned long>(XS().xsWindow),
+				static_cast<unsigned long>(XS().xsSettingsAtom),
+				static_cast<unsigned long>(DefaultRootWindow(dpy)));
 
 		auto it = XS().windows.find(ev.xany.window);
 		if (it != XS().windows.end()) {
@@ -3010,8 +3030,7 @@ namespace Plat {
 
 		const int r = ::select(nfds, &rfds, nullptr, nullptr, ptv);
 		if (r < 0 && errno != EINTR) {
-			std::cerr << "[Zekit] select on X connection failed: "
-				<< std::strerror(errno) << "\n";
+			ZEKIT_LOGW("window", "select on X connection failed: %s", std::strerror(errno));
 			return;
 		}
 
@@ -3243,8 +3262,9 @@ namespace Plat {
 
 	void X11Window::RequestQuit(int exitCode) {
 		if (TraceLifecycle())
-			std::cerr << "[Zekit/trace] RequestQuit(exitCode=" << exitCode
-			<< ") → 置 quitPending，等 PollEvent 投递\n";
+			ZEKIT_LOGD("window",
+				"RequestQuit(exitCode=%d) -> set quitPending, waiting for PollEvent",
+				exitCode);
 		XS().exitCode = exitCode;
 		XS().quitPending = true;
 	}
@@ -3279,8 +3299,9 @@ namespace Plat {
 		XFlush(m_impl->m_dpy);
 
 		if (TraceLifecycle())
-			std::cerr << "[Zekit/trace] StartWindowDrag：已向 WM 发 _NET_WM_MOVERESIZE"
-			"（root=" << rx << "," << ry << "，本客户端指针抓取已放开）\n";
+			ZEKIT_LOGD("window",
+				"StartWindowDrag: sent _NET_WM_MOVERESIZE to WM (root=%d,%d, "
+				"client pointer grab released)", rx, ry);
 	}
 
 	bool X11Window::IsMouseButtonDown(MouseButton b) const {
@@ -3305,22 +3326,23 @@ namespace Plat {
 		if (const char* theme = std::getenv("GTK_THEME")) {
 			if (std::strstr(theme, "dark") || std::strstr(theme, "Dark")) {
 				if (Plat::TraceTheme())
-					std::cerr << "[Zekit/theme] 判据 ① GTK_THEME=" << theme << " → 深色\n";
+					ZEKIT_LOGD("theme", "criterion 1: GTK_THEME=%s -> dark", theme);
 				return true;
 			}
 		}
 
 		if (const XsVerdict v = ReadXSettingsDark(XS().dpy, XS().xsWindow)) {
 			if (Plat::TraceTheme())
-				std::cerr << "[Zekit/theme] 判据 ② XSETTINGS → "
-				<< (v > 0 ? "深色" : "浅色") << "\n";
+				ZEKIT_LOGD("theme", "criterion 2: XSETTINGS -> %s",
+					v > 0 ? "dark" : "light");
 			return v > 0;
 		}
 
 		const char* home = std::getenv("HOME");
 		if (!home) {
 			if (Plat::TraceTheme())
-				std::cerr << "[Zekit/theme] 判据 ③ 没有 HOME，settings.ini 无从读起\n";
+				ZEKIT_LOGD("theme",
+					"criterion 3: HOME not set, cannot read settings.ini");
 			return false;
 		}
 
@@ -3343,16 +3365,17 @@ namespace Plat {
 				const bool dark = (*eq == '1' || *eq == 't' || *eq == 'T' ||
 					*eq == 'y' || *eq == 'Y');
 				if (Plat::TraceTheme())
-					std::cerr << "[Zekit/theme] 判据 ③ " << path << " → "
-					<< (dark ? "深色" : "浅色") << "\n";
+					ZEKIT_LOGD("theme", "criterion 3: %s -> %s",
+						path.c_str(), dark ? "dark" : "light");
 				return dark;
 			}
 			std::fclose(f);
 		}
 		if (Plat::TraceTheme())
-			std::cerr << "[Zekit/theme] 三级判据都没表态 → 按浅色。"
-			"（无 XSETTINGS 守护 / 无 settings.ini / 无 GTK_THEME 时是常态；"
-			"可用 GTK_THEME=Adwaita:dark 强制深色来单独验证换肤链路）\n";
+			ZEKIT_LOGD("theme",
+				"all three criteria were silent -> using light (normal when there is no "
+				"XSETTINGS daemon / settings.ini / GTK_THEME; set GTK_THEME=Adwaita:dark "
+				"to force dark and test the theme-switch path alone)");
 		return false;
 	}
 
@@ -3579,9 +3602,12 @@ namespace Plat {
 			static bool warned = false;
 			if (!warned) {
 				warned = true;
-				std::cerr << "[Zekit] 逐像素透明没生效：这扇窗口不是用 32 位 ARGB visual 建的"
-				             "（多半是本机没有合成器，或窗口在建窗时没有声明 perPixelTransparent）。"
-				             "浮层会退回宿主自绘 —— 功能正常，只是压不住别的窗口。\n";
+				ZEKIT_LOGW("window",
+					"per-pixel transparency did not take effect: this window was not created "
+					"with a 32-bit ARGB visual (usually no compositor running, or the window "
+					"was not created with perPixelTransparent declared). Overlays fall back to "
+					"host-side drawing -- functionality works, they just cannot stack above "
+					"other windows");
 			}
 		}
 	}
@@ -3650,10 +3676,12 @@ namespace Plat {
 				? static_cast<Kit::Window*>(m_impl->m_host->hostKitWindow())
 				: nullptr;
 			if (!hostWin) {
-				ZEKIT_LOGW("filedialog", "文件对话框不可用：宿主窗口不可用，无法打开内建文件对话框");
+				ZEKIT_LOGW("file",
+					"file dialog unavailable: host window unavailable, cannot open the "
+					"built-in file dialog");
 				return false;
 			}
-			ZEKIT_LOGI("filedialog", "using built-in file dialog backend");
+			ZEKIT_LOGI("file", "using built-in file dialog backend");
 			return Kit::BuiltinFileDialog::Show(*hostWin, desc, out);
 		}
 
@@ -3679,7 +3707,8 @@ namespace Plat {
 		const std::string zenity = which("zenity");
 		const std::string kdialog = which("kdialog");
 		if (zenity.empty() && kdialog.empty()) {
-			std::cerr << "[Zekit] 文件对话框不可用：系统里没有 zenity / kdialog\n";
+			ZEKIT_LOGW("file",
+				"file dialog unavailable: neither zenity nor kdialog is installed");
 			return false;
 		}
 
@@ -3897,8 +3926,8 @@ namespace Plat {
 		Kit::Bitmap bmp;
 		std::string err;
 		if (!Kit::ImageDecoder::DecodeFile(utf8Path, opts, bmp, &err) || bmp.empty()) {
-			std::cerr << "[Zekit] SetWindowIcon failed: " << utf8Path
-				<< " (" << (err.empty() ? "unknown" : err.c_str()) << ")\n";
+			ZEKIT_LOGW("window", "SetWindowIcon failed: %s (%s)", utf8Path.c_str(),
+				err.empty() ? "unknown" : err.c_str());
 			return;
 		}
 
@@ -3911,8 +3940,9 @@ namespace Plat {
 
 		const Kit::EmbeddedResource res = Kit::FindEmbeddedResource(resId);
 		if (!res) {
-			std::cerr << "[Zekit] SetWindowIconFromResource(" << resId << ") 失败："
-				<< "该 ID 未登记（非 Windows 平台请先 Kit::RegisterEmbeddedResource）\n";
+			ZEKIT_LOGW("window",
+				"SetWindowIconFromResource(%d) failed: ID not registered (on non-Windows "
+				"platforms call Kit::RegisterEmbeddedResource first)", resId);
 			return;
 		}
 
@@ -3922,8 +3952,8 @@ namespace Plat {
 		std::string err;
 		if (!Kit::ImageDecoder::Decode(static_cast<const unsigned char*>(res.data), res.size,
 		                           opts, bmp, &err) || bmp.empty()) {
-			std::cerr << "[Zekit] SetWindowIconFromResource(" << resId << ") 解码失败"
-				<< " (" << (err.empty() ? "unknown" : err.c_str()) << ")\n";
+			ZEKIT_LOGW("window", "SetWindowIconFromResource(%d) decode failed (%s)",
+				resId, err.empty() ? "unknown" : err.c_str());
 			return;
 		}
 

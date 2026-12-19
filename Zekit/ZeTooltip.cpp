@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "include/ZeTooltip.h"
+#include "include/ZeLog.h"
 #include "include/Zekit.h"
 #include "include/ZeOverlayWindow.h"
 
@@ -626,7 +627,7 @@ namespace Kit {
                 const float t = static_cast<float>(now - shownAtMs_) / static_cast<float>(fadeMs_);
                 fade_ = std::clamp(t, 0.0f, 1.0f);
                 if (Plat::TraceTooltip())
-                    std::cerr << "[Zekit/tooltip] fade → " << fade_ << "\n";
+                    ZEKIT_LOGD("widget", "tooltip fade -> %g", static_cast<double>(fade_));
                 if (fade_ < 1.0f) {
                     if (Window* w = window()) w->RequestFrameWake(16);
                 }
@@ -929,18 +930,22 @@ namespace Kit {
         const float gx = g0.x - baseX;
         const float gy = g0.y - baseY;
 
-        if (Plat::TraceTooltip())
-            std::cerr << "[Zekit/tooltip] paint  " << (localPopup ? "popup" : "host  ")
-            << " fade=" << fade_ << " visible=" << visible_
-            << " bubble=" << g0.w << "x" << g0.h
-            << " origin=(" << baseX << "," << baseY << ")"
-            << " local=(" << gx << "," << gy << ")"
-            << " arrow=(" << g0.arrowX << "," << g0.arrowY << ")"
-            << " carrier=" << (overlay_ && overlay_->nativeWindow()
-                    ? std::to_string(overlay_->nativeWindow()->width()) + "x"
-                      + std::to_string(overlay_->nativeWindow()->height())
-                    : std::string("?"))
-            << "\n";
+        if (Plat::TraceTooltip()) {
+            const std::string carrier = (overlay_ && overlay_->nativeWindow())
+                ? std::to_string(overlay_->nativeWindow()->width()) + "x"
+                  + std::to_string(overlay_->nativeWindow()->height())
+                : std::string("?");
+            ZEKIT_LOGD("widget",
+                "tooltip paint %s fade=%g visible=%d bubble=%gx%g origin=(%g,%g) "
+                "local=(%g,%g) arrow=(%g,%g) carrier=%s",
+                localPopup ? "popup" : "host",
+                static_cast<double>(fade_), visible_ ? 1 : 0,
+                static_cast<double>(g0.w), static_cast<double>(g0.h),
+                static_cast<double>(baseX), static_cast<double>(baseY),
+                static_cast<double>(gx), static_cast<double>(gy),
+                static_cast<double>(g0.arrowX), static_cast<double>(g0.arrowY),
+                carrier.c_str());
+        }
 
         fc.ResetClip();
 
@@ -1294,12 +1299,12 @@ namespace Kit {
         shownAtMs_ = detail::NowMs() - fadeMs_;
         overlay_->SetClickThrough(true);
         if (Plat::TraceTooltip())
-            std::cerr << "[Zekit/tooltip] t=" << detail::NowMs()
-            << " showPopup fade=" << fade_
-            << " popup=" << pw << "x" << ph << "@" << px << "," << py
-            << " perPixelTransparent="
-            << ((overlay_->nativeWindow() && overlay_->nativeWindow()->IsPerPixelTransparent()) ? 1 : 0)
-            << "\n";
+            ZEKIT_LOGD("widget",
+                "tooltip t=%lld showPopup fade=%g popup=%gx%g@%g,%g perPixelTransparent=%d",
+                static_cast<long long>(detail::NowMs()),
+                static_cast<double>(fade_), static_cast<double>(pw), static_cast<double>(ph),
+                static_cast<double>(px), static_cast<double>(py),
+                (overlay_->nativeWindow() && overlay_->nativeWindow()->IsPerPixelTransparent()) ? 1 : 0);
         overlay_->Show(px, py, pw, ph);
     }
 

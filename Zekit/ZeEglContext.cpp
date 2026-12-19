@@ -11,6 +11,7 @@
 #endif
 
 #include "ZeEglContext.h"
+#include "include/ZeLog.h"
 
 #include <algorithm>
 #include <climits>
@@ -60,7 +61,7 @@ namespace {
         if (!h) {
             g_eglError = std::string("EGL library '") + lib +
                 "' not found (install: sudo apt install libegl1). "
-                "没有它 OpenGL 也建不起来 —— 两个后端都会失败。";
+                "without it OpenGL cannot start either -- both backends will fail.";
             return false;
         }
 
@@ -90,7 +91,7 @@ namespace {
 
         if (const char* v = std::getenv("ZEKIT_TRACE_LIFECYCLE"))
             if (*v && *v != '0')
-                std::fprintf(stderr, "[Zekit/trace] EGL 已加载：%s\n", lib);
+                ZEKIT_LOGD("gl", "EGL loaded: %s", lib);
         return true;
     }
 }
@@ -214,29 +215,29 @@ namespace GL {
                                               bool setBuffersGeometry) {
         if (IsValid()) return true;
         if (!nativeWindow) {
-            std::cerr << "[EGL] " << platformTag << ": 窗口为空\n";
+            ZEKIT_LOGE("gl", "%s: window is null", platformTag);
             return false;
         }
 
         if (!LoadEgl()) {
-            std::cerr << "[EGL] " << g_eglError << "\n";
+            ZEKIT_LOGE("gl", "%s: %s", platformTag, g_eglError.c_str());
             return false;
         }
         m_deviceInfo = {};
 
         auto Fail = [this, platformTag](const char* what) {
-            std::cerr << "[EGL] " << platformTag << ": " << what << " (EGL error 0x"
-                << std::hex << eglGetError() << std::dec << ")\n";
+            ZEKIT_LOGE("gl", "%s: %s (EGL error 0x%x)", platformTag, what,
+                static_cast<unsigned>(eglGetError()));
             Destroy();
             return false;
         };
 
         EGLDisplay dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-        if (dpy == EGL_NO_DISPLAY) return Fail("eglGetDisplay(EGL_DEFAULT_DISPLAY) 失败");
+        if (dpy == EGL_NO_DISPLAY) return Fail("eglGetDisplay(EGL_DEFAULT_DISPLAY) failed");
 
         EGLint mj = 0, mn = 0;
-        if (!eglInitialize(dpy, &mj, &mn)) return Fail("eglInitialize 失败");
-        if (!eglBindAPI(EGL_OPENGL_ES_API)) return Fail("eglBindAPI(EGL_OPENGL_ES_API) 失败");
+        if (!eglInitialize(dpy, &mj, &mn)) return Fail("eglInitialize failed");
+        if (!eglBindAPI(EGL_OPENGL_ES_API)) return Fail("eglBindAPI(EGL_OPENGL_ES_API) failed");
 
         const EGLint cfgAttrs[] = {
             EGL_SURFACE_TYPE,    EGL_WINDOW_BIT,
@@ -252,11 +253,11 @@ namespace GL {
         EGLConfig cfg = nullptr;
         EGLint    nc  = 0;
         if (!eglChooseConfig(dpy, cfgAttrs, &cfg, 1, &nc) || nc == 0)
-            return Fail("eglChooseConfig 找不到 GLES3 窗口 config");
+            return Fail("eglChooseConfig found no GLES3 window config");
 
         const EGLint ctxAttrs[] = { EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE };
         EGLContext ctx = eglCreateContext(dpy, cfg, EGL_NO_CONTEXT, ctxAttrs);
-        if (ctx == EGL_NO_CONTEXT) return Fail("eglCreateContext(GLES3) 失败");
+        if (ctx == EGL_NO_CONTEXT) return Fail("eglCreateContext(GLES3) failed");
 
         if (setBuffersGeometry) {
 #if defined(__ANDROID__)
@@ -269,8 +270,8 @@ namespace GL {
 
         EGLSurface surf = eglCreateWindowSurface(dpy, cfg,
             (EGLNativeWindowType)nativeWindow, nullptr);
-        if (surf == EGL_NO_SURFACE) return Fail("eglCreateWindowSurface 失败");
-        if (!eglMakeCurrent(dpy, surf, surf, ctx)) return Fail("eglMakeCurrent 失败");
+        if (surf == EGL_NO_SURFACE) return Fail("eglCreateWindowSurface failed");
+        if (!eglMakeCurrent(dpy, surf, surf, ctx)) return Fail("eglMakeCurrent failed");
 
         m_dpy    = dpy;
         m_surf   = surf;
@@ -289,9 +290,8 @@ namespace GL {
         m_deviceInfo.isDiscrete = false;
         m_deviceInfo.valid = true;
 
-        std::cerr << "[EGL] " << platformTag << ": GLES" << mj << "." << mn
-                  << "  renderer=" << str(GL_RENDERER)
-                  << "  version=" << str(GL_VERSION) << "\n";
+        ZEKIT_LOGI("gl", "%s: GLES%d.%d renderer=%s version=%s", platformTag,
+            static_cast<int>(mj), static_cast<int>(mn), str(GL_RENDERER), str(GL_VERSION));
         return true;
     }
 
@@ -323,12 +323,12 @@ namespace GL {
                             Rhi::Gpu gpu, unsigned long nativeVisualId) {
         if (IsValid()) return true;
         if (!x11Display || xid == 0) {
-            std::cerr << "[EGL] Create: missing X11 display or window id\n";
+            ZEKIT_LOGE("gl", "Create: missing X11 display or window id");
             return false;
         }
 
         if (!LoadEgl()) {
-            std::cerr << "[EGL] " << g_eglError << "\n";
+            ZEKIT_LOGE("gl", "%s", g_eglError.c_str());
             return false;
         }
 
@@ -337,8 +337,8 @@ namespace GL {
         ApplyPrimeOffloadEnv(gpu);
 
         auto Fail = [this](const char* what) {
-            std::cerr << "[EGL] " << what << " (EGL error 0x"
-                << std::hex << eglGetError() << std::dec << ")\n";
+            ZEKIT_LOGE("gl", "%s (EGL error 0x%x)", what,
+                static_cast<unsigned>(eglGetError()));
             Destroy();
             return false;
         };
@@ -371,9 +371,11 @@ namespace GL {
                     }
                 }
                 if (!matched) {
-                    std::cerr << "[EGL] 没有与窗口 visual(0x" << std::hex << nativeVisualId
-                        << std::dec << ") 匹配的 EGLConfig —— 这个窗口是 32 位 ARGB 的"
-                           "（逐像素透明浮层），本机驱动不支持给它建 GL 表面。\n";
+                    ZEKIT_LOGE("gl",
+                        "no EGLConfig matches window visual(0x%lx): this window uses a "
+                        "32-bit ARGB visual (per-pixel transparent overlay) and this "
+                        "driver cannot create a GL surface for it",
+                        static_cast<unsigned long>(nativeVisualId));
                     return false;
                 }
             }
@@ -427,9 +429,9 @@ namespace GL {
             if (!prepare(dpy)) return Fail("no EGL config for window surface + OpenGL");
 
             if (gpu == Rhi::Gpu::Discrete) {
-                std::cerr << "[EGL] no GPU can present to an X11 window through "
-                             "EGL_PLATFORM_DEVICE_EXT on this driver; trying the "
-                             "platform-default display instead.\n";
+                ZEKIT_LOGW("gl",
+                    "no GPU can present to an X11 window through EGL_PLATFORM_DEVICE_EXT "
+                    "on this driver; trying the platform-default display instead");
             }
         }
 
@@ -489,14 +491,16 @@ namespace GL {
         m_deviceInfo.valid = true;
 
         if (gpu == Rhi::Gpu::Discrete && !m_deviceInfo.isDiscrete) {
-            std::cerr << "[EGL] Gpu::Discrete requested but the actual GL renderer is '"
-                << m_deviceInfo.name << "' (not a discrete GPU).\n"
-                   "      本类已经在创建前设过 __NV_PRIME_RENDER_OFFLOAD=1 了，也就是说\n"
-                   "      PRIME 卸载这条路没能把独显带出来。常见原因：\n"
-                   "        · 这台机器没有 NVIDIA 独显，或驱动没装好（nvidia-smi 看一下）\n"
-                   "        · X 屏不是 NVIDIA 驱动的 —— 混合本上需要先配好 PRIME 卸载\n"
-                   "        · 用 Rhi::Api::Vulkan 代替：那里的 per-GPU 选择由库内精确完成，\n"
-                   "          不依赖任何环境变量或驱动配置（那也是本库的默认后端）\n";
+            ZEKIT_LOGE("gl",
+                "Gpu::Discrete requested but the actual GL renderer is '%s' "
+                "(not a discrete GPU). __NV_PRIME_RENDER_OFFLOAD=1 was already set "
+                "before creation, so PRIME offload did not expose the discrete GPU. "
+                "Common causes: no NVIDIA discrete GPU or driver missing (check nvidia-smi); "
+                "the X screen is not driven by NVIDIA (hybrid laptops need PRIME offload "
+                "configured); or use Rhi::Api::Vulkan instead, where per-GPU selection is "
+                "done precisely by the library without environment variables or driver "
+                "configuration (also the library's default backend)",
+                m_deviceInfo.name);
             Destroy();
             return false;
         }
@@ -539,21 +543,22 @@ namespace GL {
                                    Rhi::Gpu gpu) {
         if (IsValid()) return true;
         if (!waylandDisplay || !waylandSurface || width <= 0 || height <= 0) {
-            std::cerr << "[EGL] CreateWayland: missing wl_display / wl_surface / size\n";
+            ZEKIT_LOGE("gl", "CreateWayland: missing wl_display / wl_surface / size");
             return false;
         }
-        if (!LoadEgl()) { std::cerr << "[EGL] " << g_eglError << "\n"; return false; }
+        if (!LoadEgl()) { ZEKIT_LOGE("gl", "%s", g_eglError.c_str()); return false; }
         auto& fns = WlEgl();
         if (!fns.Load()) {
-            std::cerr << "[EGL] wl_egl_window / eglCreatePlatformWindowSurfaceEXT "
-                         "unavailable (install libwayland-egl-backend-dev + a Mesa EGL driver)\n";
+            ZEKIT_LOGE("gl",
+                "wl_egl_window / eglCreatePlatformWindowSurfaceEXT unavailable "
+                "(install libwayland-egl-backend-dev + a Mesa EGL driver)");
             return false;
         }
 
         m_deviceInfo = {};
         auto Fail = [this](const char* what) {
-            std::cerr << "[EGL] " << what << " (EGL error 0x"
-                      << std::hex << eglGetError() << std::dec << ")\n";
+            ZEKIT_LOGE("gl", "%s (EGL error 0x%x)", what,
+                static_cast<unsigned>(eglGetError()));
             Destroy();
             return false;
         };
@@ -643,14 +648,14 @@ namespace GL {
         if (!share.m_dpy || !share.m_config) return false;
 
         if (!LoadEgl()) {
-            std::cerr << "[EGL] " << g_eglError << "\n";
+            ZEKIT_LOGE("gl", "%s", g_eglError.c_str());
             return false;
         }
         m_deviceInfo = {};
 
         auto Fail = [this](const char* what) {
-            std::cerr << "[EGL] " << what << " (EGL error 0x"
-                << std::hex << eglGetError() << std::dec << ")\n";
+            ZEKIT_LOGE("gl", "%s (EGL error 0x%x)", what,
+                static_cast<unsigned>(eglGetError()));
             Destroy();
             return false;
         };
@@ -749,9 +754,8 @@ namespace GL {
         if (ok != EGL_TRUE) {
             static std::atomic<int> logged{ 0 };
             if (logged.fetch_add(1) < 5)
-                std::cerr << "[Zekit/EGL] eglSwapBuffers 失败 err=0x"
-                    << std::hex << pEglGetError() << std::dec
-                    << "（surf=" << m_surf << "）\n";
+                ZEKIT_LOGD("gl", "eglSwapBuffers failed err=0x%x (surf=%p)",
+                    static_cast<unsigned>(pEglGetError()), m_surf);
         }
     }
 

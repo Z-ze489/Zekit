@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "ZeFontRenderer.h"
 #include "ZeFreeTypeWrapper.h"
+#include "include/ZeLog.h"
 
 #include <algorithm>
 #include <cmath>
@@ -88,7 +89,7 @@ namespace Kit {
 
         faces_ = ftw::createDefaultFontFaces(defPx);
         if (faces_.empty()) {
-            std::cerr << "[FontRenderer] no usable font found.\n";
+            ZEKIT_LOGE("font", "no usable font found");
             return false;
         }
 

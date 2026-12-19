@@ -61,8 +61,7 @@ namespace Rhi {
                 int pw = 0, ph = 0;
                 if (Plat::HarmonySurfaceSize(pw, ph)) m_ctx.setClientSize(pw, ph);
                 m_ctx.setUiSize(width, height);
-            } catch (const std::exception& e) {
-                ZEKIT_LOGI("render", "Vulkan unavailable (%s), falling back to OpenGL", e.what());
+            } catch (const std::exception&) {
                 m_ctx.cleanup();
                 return false;
             }
@@ -73,9 +72,9 @@ namespace Rhi {
                 return false;
             }
             if (trace)
-                std::cerr << "[Zekit/trace] ⑤ UI 渲染器（着色器/管线）"
-                << std::chrono::duration_cast<std::chrono::milliseconds>(
-                    std::chrono::steady_clock::now() - tCtx).count() << "ms\n";
+                ZEKIT_LOGD("render", "UI renderer init (shaders/pipeline) %lldms",
+                    static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - tCtx).count()));
 
             m_ctx.setFrameRecorder([this](const Vk::VulkanContext::FrameInfo& fi) {
                 m_ui.Draw(*m_pendingFrame, fi);

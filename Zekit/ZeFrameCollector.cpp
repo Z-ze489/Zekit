@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "ZeFrameCollector.h"
 #include "ZeImageStore.h"
+#include "include/ZeLog.h"
 
 #include <algorithm>
 #include <cmath>
@@ -287,8 +288,9 @@ namespace Kit {
             const int m = static_cast<int>(geo.mode);
             if (m >= 0 && m < 8 && !warned[m]) {
                 warned[m] = true;
-                std::cerr << "[Zekit] AddGeometry: unsupported DrawMode (" << m
-                    << "); only Triangles is accepted -- primitive skipped (printed once)\n";
+                ZEKIT_LOGD("paint",
+                    "AddGeometry: unsupported DrawMode (%d); only Triangles is accepted "
+                    "-- primitive skipped (printed once)", m);
             }
             return false;
         }
@@ -388,10 +390,15 @@ namespace Kit {
                 x0 = std::min(x0, v.x); x1 = std::max(x1, v.x);
                 y0 = std::min(y0, v.y); y1 = std::max(y1, v.y);
             }
-            std::fprintf(stderr,
-                "[shape] bbox=(%.1f,%.1f)-(%.1f,%.1f) verts=%zu color=(%.3f,%.3f,%.3f,%.3f) sdf=(%.1f,%.1f,%.1f,%.1f,%.1f)\n",
-                x0, y0, x1, y1, geo.vertices.size(),
-                color.r, color.g, color.b, color.a, cx, cy, hw, hh, rad);
+            ZEKIT_LOGD("paint",
+                "shape bbox=(%.1f,%.1f)-(%.1f,%.1f) verts=%zu "
+                "color=(%.3f,%.3f,%.3f,%.3f) sdf=(%.1f,%.1f,%.1f,%.1f,%.1f)",
+                static_cast<double>(x0), static_cast<double>(y0),
+                static_cast<double>(x1), static_cast<double>(y1), geo.vertices.size(),
+                static_cast<double>(color.r), static_cast<double>(color.g),
+                static_cast<double>(color.b), static_cast<double>(color.a),
+                static_cast<double>(cx), static_cast<double>(cy),
+                static_cast<double>(hw), static_cast<double>(hh), static_cast<double>(rad));
         }
 
         return AddGeometry(geo, color, cx, cy, hw, hh, rad);
@@ -552,9 +559,9 @@ namespace Kit {
             static bool warned = false;
             if (!warned) {
                 warned = true;
-                std::cerr << "[Zekit] AddImage: no image store injected this frame"
-                    << " (Window should call fc.SetImageStore(...) every frame)"
-                    << " -- image skipped (printed once)\n";
+                ZEKIT_LOGD("paint",
+                    "AddImage: no image store injected this frame (Window should call "
+                    "fc.SetImageStore(...) every frame) -- image skipped (printed once)");
             }
             return false;
         }
@@ -574,9 +581,9 @@ namespace Kit {
             static bool warned = false;
             if (!warned) {
                 warned = true;
-                std::cerr << "[Zekit] AddImageResource: no image store injected this frame"
-                    << " (Window should call fc.SetImageStore(...) every frame)"
-                    << " -- image skipped (printed once)\n";
+                ZEKIT_LOGD("paint",
+                    "AddImageResource: no image store injected this frame (Window should call "
+                    "fc.SetImageStore(...) every frame) -- image skipped (printed once)");
             }
             return false;
         }
@@ -659,9 +666,9 @@ namespace Kit {
             static bool warned = false;
             if (!warned) {
                 warned = true;
-                std::cerr << "[Zekit] ImageSize: no image store injected this frame"
-                    << " (Window should call fc.SetImageStore(...) every frame)"
-                    << " -- size unavailable (printed once)\n";
+                ZEKIT_LOGD("paint",
+                    "ImageSize: no image store injected this frame (Window should call "
+                    "fc.SetImageStore(...) every frame) -- size unavailable (printed once)");
             }
             return false;
         }

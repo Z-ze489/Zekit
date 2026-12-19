@@ -16,6 +16,7 @@
 #import "ZeMetalContext.h"
 
 #include "ZeFrameCollector.h"
+#include "include/ZeLog.h"
 
 #include <cstring>
 #include <cstdio>
@@ -44,9 +45,9 @@ namespace Mtl {
         int32_t isColor;
     };
     static_assert(sizeof(UIConstants) == 72,
-        "UIConstants 必须与 ZeUIShader.metal 里的结构体布局逐字节一致");
-    static_assert(offsetof(UIConstants, isTex) == 64, "isTex 必须在 offset 64");
-    static_assert(offsetof(UIConstants, isColor) == 68, "isColor 必须在 offset 68");
+        "UIConstants must match the struct layout in ZeUIShader.metal byte for byte");
+    static_assert(offsetof(UIConstants, isTex) == 64, "isTex must be at offset 64");
+    static_assert(offsetof(UIConstants, isColor) == 68, "isColor must be at offset 68");
 
     // =====================================================================
     //  Metal 的两个资源存储模式（Apple Silicon vs Intel Mac）
@@ -88,7 +89,7 @@ namespace Mtl {
 
         m_ctx = &ctx;
         if (!m_ctx->isReady()) {
-            std::cerr << "[MtlUI] MetalContext 未就绪；无法创建 UI 渲染器\n";
+            ZEKIT_LOGE("render", "MetalContext is not ready; cannot create the UI renderer");
             m_ctx = nullptr;
             return false;
         }
@@ -110,7 +111,7 @@ namespace Mtl {
         const uint8_t white[4] = { 255, 255, 255, 255 };
         m_dummyTex = CreateRGBA(1, 1, white, 4, /*bgra*/false);
         if (m_dummyTex == 0) {
-            std::cerr << "[MtlUI] 哑纹理创建失败\n";
+            ZEKIT_LOGE("render", "failed to create the dummy texture");
             Shutdown();
             return false;
         }
@@ -159,7 +160,9 @@ namespace Mtl {
         // 只在开发期（忘了把 .metal 加进 bundle）才走到这里。
         // ⚠️ 这条路**不能**用于 App Store 生产：`newLibraryWithSource:` 会显著拖慢启动，
         //    且需要把 .metal 源码作为资源打进包（.metal 会被视为脚本类资源，审核存疑）。
-        NSLog(@"[MtlUI] default.metallib 未找到（%@），退回运行时编译。", err);
+        ZEKIT_LOGW("render",
+            "default.metallib not found (%s); falling back to runtime compilation",
+            err ? [[err localizedDescription] UTF8String] : "unknown");
 
         // 源码以字符串字面量内嵌：这样即使 .metal 没进 bundle 也能跑起来，
         // 代价是本文件与 ZeUIShader.metal **必须手工保持一致**。
@@ -251,8 +254,9 @@ fragment float4 uiFragment(
         MTLCompileOptions* opts = [[MTLCompileOptions alloc] init];
         lib = [dev newLibraryWithSource:kSource options:opts error:&err];
         if (lib == nil) {
-            std::cerr << "[MtlUI] 在线编译着色器失败: "
-                      << (err ? [[err localizedDescription] UTF8String] : "unknown") << "\n";
+            const char* desc = err ? [[err localizedDescription] UTF8String] : "unknown";
+            ZEKIT_LOGE("render", "runtime shader compilation failed: %s",
+                desc ? desc : "(null)");
         }
         return lib;
     }
@@ -271,7 +275,7 @@ fragment float4 uiFragment(
         id<MTLFunction> vfn = [m_lib newFunctionWithName:@"uiVertex"];
         id<MTLFunction> ffn = [m_lib newFunctionWithName:@"uiFragment"];
         if (vfn == nil || ffn == nil) {
-            std::cerr << "[MtlUI] 着色器入口未找到（uiVertex / uiFragment）\n";
+            ZEKIT_LOGE("render", "shader entry points not found (uiVertex / uiFragment)");
             return false;
         }
 
@@ -309,8 +313,9 @@ fragment float4 uiFragment(
         NSError* err = nil;
         m_pipeline = [m_ctx->device() newRenderPipelineStateWithDescriptor:pd error:&err];
         if (m_pipeline == nil) {
-            std::cerr << "[MtlUI] 创建管线状态失败: "
-                      << (err ? [[err localizedDescription] UTF8String] : "unknown") << "\n";
+            const char* desc = err ? [[err localizedDescription] UTF8String] : "unknown";
+            ZEKIT_LOGE("render", "failed to create pipeline state: %s",
+                desc ? desc : "(null)");
             return false;
         }
 
@@ -343,7 +348,7 @@ fragment float4 uiFragment(
 
         m_sampler = [m_ctx->device() newSamplerStateWithDescriptor:sd];
         if (m_sampler == nil) {
-            std::cerr << "[MtlUI] 创建采样器失败\n";
+            ZEKIT_LOGE("render", "failed to create sampler");
             return false;
         }
         return true;
@@ -374,8 +379,8 @@ fragment float4 uiFragment(
         fb.vbo = [dev newBufferWithLength:vbCap options:kBufferStorage];
         fb.ibo = [dev newBufferWithLength:ibCap options:kBufferStorage];
         if (fb.vbo == nil || fb.ibo == nil) {
-            std::cerr << "[MtlUI] 分配顶点/索引缓冲失败 (vbo=" << vbCap
-                      << " ibo=" << ibCap << ")\n";
+            ZEKIT_LOGE("render", "failed to allocate vertex/index buffers (vbo=%u ibo=%u)",
+                static_cast<unsigned>(vbCap), static_cast<unsigned>(ibCap));
             destroyFrameBuffers(fb);
             return false;
         }
@@ -459,7 +464,7 @@ fragment float4 uiFragment(
         id<MTLDevice> dev = m_ctx->device();
         id<MTLTexture> tex = [dev newTextureWithDescriptor:td];
         if (tex == nil) {
-            std::cerr << "[MtlUI] 创建纹理失败 (" << w << "x" << h << ")\n";
+            ZEKIT_LOGE("render", "failed to create texture (%dx%d)", w, h);
             return 0;
         }
 
@@ -516,8 +521,9 @@ fragment float4 uiFragment(
             // 只报一次，避免刷屏。超出后字形会安静地不渲染（LayoutText 跳过 tex==0 的字形）
             if (!m_overflowWarned) {
                 m_overflowWarned = true;
-                std::cerr << "[MtlUI] 纹理槽位已达上限 (" << kMaxTextures
-                          << ")，后续纹理不再创建（该上字形图集了）\n";
+                ZEKIT_LOGW("render",
+                    "texture slot limit reached (%u); further textures will not be created "
+                    "(time for a glyph atlas)", static_cast<unsigned>(kMaxTextures));
             }
             return 0;
         }
@@ -596,8 +602,8 @@ fragment float4 uiFragment(
         if (frame.slot >= m_frames.size()) {
             // 越界 = 帧槽位表错位，属致命编程错误；静默返回 0 会把问题藏在
             // "画面突然空了"背后，这里明确报出来（与 Vk 版同一条纪律）。
-            std::cerr << "[MtlUI] Draw: 帧槽越界 (" << frame.slot
-                      << " >= " << m_frames.size() << ")\n";
+            ZEKIT_LOGE("render", "Draw: frameSlot out of range (%u >= %zu)",
+                static_cast<unsigned>(frame.slot), m_frames.size());
             return 0;
         }
 

@@ -3,9 +3,10 @@
 // Design:
 //   - Namespace Kit::Log; no third-party dependency and no reliance on the
 //     global iostream state.
-//   - Compile-time level limit ZEKIT_LOG_LEVEL (default Info). Calls above the
-//     limit are compiled out completely: arguments are not evaluated and their
-//     format/message strings do not enter the binary.
+//   - Compile-time level limit ZEKIT_LOG_LEVEL (default Debug, so opt-in
+//     ZEKIT_TRACE_* diagnostics remain usable; the runtime level defaults to
+//     Info). Calls above the limit are compiled out completely: arguments are
+//     not evaluated and their format/message strings do not enter the binary.
 //   - printf-style macros (ZEKIT_LOGE / W / I / D / T) and stream helpers
 //     (Kit::Log::Warn(cat) << ...). Messages use a fixed stack buffer
 //     (1024 bytes); oversized messages are truncated and end with '…'.
@@ -31,7 +32,7 @@
 
 // 0 = Off, 1 = Error, 2 = Warn, 3 = Info, 4 = Debug, 5 = Trace
 #ifndef ZEKIT_LOG_LEVEL
-#define ZEKIT_LOG_LEVEL 3
+#define ZEKIT_LOG_LEVEL 4
 #endif
 
 namespace Kit {

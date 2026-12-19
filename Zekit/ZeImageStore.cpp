@@ -2,6 +2,7 @@
 #include "ZeImageStore.h"
 #include "include/ZeEmbeddedRes.h"
 #include "include/ZeImageDecoder.h"
+#include "include/ZeLog.h"
 
 #include <iostream>
 #include <string>
@@ -28,7 +29,7 @@ namespace Kit {
                                     bmp.data(), static_cast<int>(bmp.stride), false);
         }
         if (!tex) {
-            std::cerr << "[ImageStore] no texture sink; cannot upload: " << key << "\n";
+            ZEKIT_LOGE("image", "no texture sink; cannot upload: %s", key.c_str());
             byPath_[key] = 0;
             return 0;
         }
@@ -54,8 +55,8 @@ namespace Kit {
         Bitmap bmp;
         std::string err;
         if (!ImageDecoder::DecodeFile(key, opts, bmp, &err) || bmp.empty()) {
-            std::cerr << "[ImageStore] failed to load: " << key
-                      << " (" << (err.empty() ? "unknown" : err.c_str()) << ")\n";
+            ZEKIT_LOGW("image", "failed to load: %s (%s)", key.c_str(),
+                err.empty() ? "unknown" : err.c_str());
             byPath_[key] = 0;
             return 0;
         }
@@ -76,8 +77,8 @@ namespace Kit {
         Bitmap bmp;
         std::string err;
         if (!ImageDecoder::Decode(data, size, opts, bmp, &err) || bmp.empty()) {
-            std::cerr << "[ImageStore] failed to decode memory image: " << key
-                      << " (" << (err.empty() ? "unknown" : err.c_str()) << ")\n";
+            ZEKIT_LOGW("image", "failed to decode memory image: %s (%s)", key.c_str(),
+                err.empty() ? "unknown" : err.c_str());
             byPath_[key] = 0;
             return 0;
         }
@@ -113,8 +114,9 @@ namespace Kit {
         }
 
         if (!data || size == 0) {
-            std::cerr << "[ImageStore] embedded resource not found: " << resId
-                      << "（非 Windows 平台需要先 Kit::RegisterEmbeddedResource 登记）\n";
+            ZEKIT_LOGW("image",
+                "embedded resource not found: %d (on non-Windows platforms register it "
+                "first with Kit::RegisterEmbeddedResource)", resId);
             byPath_[key] = 0;
             return 0;
         }

@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "ZeD3D12Context.h"
+#include "include/ZeLog.h"
 
 #include <chrono>
 #include <cstdlib>
@@ -95,8 +96,10 @@ namespace Dx {
             v && *v != '\0' && *v != '0') {
             DXGI_ADAPTER_DESC1 d{};
             share.m_adapter->GetDesc1(&d);
-            std::cerr << "[Zekit/trace] D3D12 子窗口共享父窗口设备（不再建第二个设备），适配器="
-                      << "0x" << std::hex << d.VendorId << std::dec << "\n";
+            Kit::Log::SetLevel(Kit::Log::Level::Debug);
+            ZEKIT_LOGD("render",
+                "D3D12 child window shares the parent window device (no second device), "
+                "adapter vendor=0x%x", static_cast<unsigned>(d.VendorId));
         }
 
         try {
@@ -244,11 +247,12 @@ namespace Dx {
         const bool composition = (m_clearAlpha <= 0.0f) && (createDComp != nullptr);
 
         if (const char* v = std::getenv("ZEKIT_TRACE_SWAPCHAIN"); v && *v != '\0' && *v != '0') {
-            std::cerr << "[Zekit/swapchain] hwnd=" << m_hwnd
-                      << " " << m_width << "x" << m_height
-                      << " clearAlpha=" << m_clearAlpha
-                      << " composition=" << (composition ? 1 : 0)
-                      << " dcomp=" << (createDComp ? "yes" : "no") << "\n";
+            Kit::Log::SetLevel(Kit::Log::Level::Debug);
+            ZEKIT_LOGD("render",
+                "swapchain hwnd=%p %ux%u clearAlpha=%g composition=%d dcomp=%s",
+                static_cast<void*>(m_hwnd), static_cast<unsigned>(m_width),
+                static_cast<unsigned>(m_height), static_cast<double>(m_clearAlpha),
+                composition ? 1 : 0, createDComp ? "yes" : "no");
         }
 
         if (composition) {
@@ -390,7 +394,7 @@ namespace Dx {
                 &heap, D3D12_HEAP_FLAG_NONE, &rd,
                 D3D12_RESOURCE_STATE_RENDER_TARGET, &clear,
                 IID_PPV_ARGS(&m_msaaTarget)))) {
-            std::cerr << "[D3D12] MSAA target creation failed; falling back to 1 sample\n";
+            ZEKIT_LOGW("render", "MSAA target creation failed; falling back to 1 sample");
             m_msaaTarget.Reset();
             m_msaaCount = 1;
             return;
@@ -680,8 +684,7 @@ namespace Dx {
             const HRESULT hr = m_swapchain->Present(syncInterval, 0);
             if (FAILED(hr)) {
                 if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
-                    std::cerr << "[D3D12] device lost during Present: "
-                        << HResultName(hr) << std::endl;
+                    ZEKIT_LOGE("render", "device lost during Present: %s", HResultName(hr));
                     return false;
                 }
                 ThrowIfFailed(hr, "SwapChain::Present");
@@ -692,7 +695,7 @@ namespace Dx {
 
         }
         catch (const std::exception& e) {
-            std::cerr << "[D3D12] drawFrame failed: " << e.what() << std::endl;
+            ZEKIT_LOGE("render", "drawFrame failed: %s", e.what());
             if (m_commandList) {
                 m_commandList->Close();
             }
@@ -757,10 +760,11 @@ namespace Dx {
 
         if (trace) {
             const double t3 = nowMs();
-            std::cerr << "[D3D12/resize] " << cw << "x" << ch
-                << " | 等GPU " << (t1 - t0) << "ms"
-                << " | ResizeBuffers " << (t2 - t1) << "ms"
-                << " | 重取缓冲 " << (t3 - t2) << "ms\n";
+            Kit::Log::SetLevel(Kit::Log::Level::Debug);
+            ZEKIT_LOGD("render",
+                "resize %ux%u | waitGpu %gms | ResizeBuffers %gms | reacquire buffers %gms",
+                static_cast<unsigned>(cw), static_cast<unsigned>(ch),
+                t1 - t0, t2 - t1, t3 - t2);
         }
         return true;
     }
