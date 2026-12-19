@@ -81,3 +81,9 @@ private:
     Kit::Button*    langBtn_ = nullptr;
     bool dark_ = false;
 };
+
+// Application entry object used by main.cpp via ZEKIT_GUI_APP / ZEKIT_CONSOLE_APP.
+class GalleryApp {
+public:
+    int Run(int argc, char** argv);
+};
