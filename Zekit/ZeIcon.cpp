@@ -373,6 +373,12 @@ namespace Kit {
 
     }
 
+    void DrawIconGlyph(FrameCollector& fc, IconGlyph g, float cx, float cy,
+        float size, float stroke, const Color4f& c) {
+        const Color4f parts[Icon::PartSlotCount] = { c, c, c };
+        DrawGlyph(fc, g, cx, cy, size, stroke, c, parts);
+    }
+
     Icon::Icon(IconGlyph glyph)
         : glyph_(glyph) {
         ApplyTheme(Themes::Light());

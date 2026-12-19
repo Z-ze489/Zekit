@@ -75,6 +75,11 @@ namespace Kit {
     ///   ---------------------------------------------------------------
     /// Image icons (SetImage / SetImageFromResource) are tinted by SetImageTint instead.
 
+    /// @brief Paints a built-in glyph centered at (cx, cy). Stroke defaults to `stroke`, color to `c`.
+    /// @note All multi-color part slots fall back to `c` (single-color rendering).
+    void DrawIconGlyph(FrameCollector& fc, IconGlyph g, float cx, float cy,
+                       float size, float stroke, const Color4f& c);
+
     /// @brief Icon widget
     class Icon : public BoxWidget {
     public:
