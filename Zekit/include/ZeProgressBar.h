@@ -62,6 +62,22 @@ namespace Kit {
         /// @param k normalized progress; values outside `[0,1]` are clamped
         void SetProgress(float k);
 
+        // Indeterminate state (a moving highlight segment, no value mapping).
+
+        /// @brief Turns indeterminate mode on / off (off by default)
+        /// @param on true = a highlight segment sweeps along the track; false = back to determinate progress
+        /// @note While indeterminate, SetValue keeps updating the numeric value but does not change the look,
+        /// and the overlay text label is not drawn.
+        void SetIndeterminate(bool on);
+        /// @brief Whether it is currently in indeterminate mode (default false)
+        bool isIndeterminate() const { return indeterminate_; }
+
+        /// @brief Hides the widget; also pauses / resets the indeterminate clock
+        void SetVisible(bool visible) {
+            if (!visible) indetLastMs_ = -1;
+            Widget::SetVisible(visible);
+        }
+
         // Drag bar (optional interaction; off by default, then identical to a read-only progress bar).
         // Fill is always bar length x progress with no thumb travel reserved, so at 0%/100% half the thumb is clipped at the edge.
         // Call SetDraggable before handling mouse input; when on, the bar consumes the mouse.
@@ -144,8 +160,9 @@ namespace Kit {
         /// @brief Whether this widget needs the next frame right now (true while animating)
         /// @note Overrides `Widget::wantsAnimationFrame()`;
         /// under `DriveMode::OnDemand` it tells the host to keep scheduling frames until the slide finishes.
+        /// In indeterminate mode it is true only while the widget is visible and the window is active.
         /// @return false once the slide finishes, so the host falls back to zero CPU.
-        bool wantsAnimationFrame() const override { return animating_; }
+        bool wantsAnimationFrame() const override;
 
         // Orientation
 
@@ -239,6 +256,12 @@ namespace Kit {
         /// @note Called every frame by paintContent; if still animating after returning, RequestFrameWake continues frames.
         void stepAnimation() const;
 
+        /// @brief Advances the indeterminate sweep clock (only while visible and the window is active).
+        void advanceIndeterminate() const;
+
+        /// @brief Eased `[0,1]` sweep position for the current indeterminate elapsed time.
+        float indeterminateEase() const;
+
         /// @brief Snaps to the nearest step (returns as-is when step_ <= 0; ticks counted relative to `min`)
         float snapToStep(float v) const;
 
@@ -259,6 +282,9 @@ namespace Kit {
 
         float min_ = 0.0f;                            /// < lower bound
         float max_ = 100.0f;                          /// < upper bound
+        bool  indeterminate_ = false;                 /// < indeterminate sweep mode (off by default)
+        mutable float     indetElapsedMs_ = 0.0f;     /// < accumulated active-only elapsed time (period 1.2s)
+        mutable long long indetLastMs_ = -1;          /// < last active paint timestamp (-1 = not started / paused)
         /// Displayed value (during animation = interpolated). Marked mutable: the animation advances by time during
         /// rendering (inside the const paintContent) -- this is the library's existing form of "self-painted animation"
         /// (same as the ZeInputBox cursor blink: compute the next phase while painting and continue frames), not an
