@@ -253,7 +253,15 @@ endif()
 target_compile_features(zekit PUBLIC cxx_std_20)
 
 if(MSVC)
-    target_compile_options(zekit PRIVATE /utf-8 /MP)   # source files are UTF-8; /MP for parallel compiles
+    target_compile_options(zekit PRIVATE /MP)   # /MP for parallel compiles
+    # Both flags must reach downstream C++ TUs as well, because they include
+    # public headers that are UTF-8 (Chinese comments) and use C++20 __VA_OPT__
+    # in macros (ZeLog.h / ZeApp.h). Without them MSVC (CP936 default) emits
+    # C4819 and then mis-parses the headers; legacy preprocessor emits C5109
+    # and error C2146 on __VA_OPT__.
+    target_compile_options(zekit PUBLIC
+        $<$<COMPILE_LANGUAGE:CXX>:/utf-8>
+        $<$<COMPILE_LANGUAGE:CXX>:/Zc:preprocessor>)
 else()
     target_compile_options(zekit PRIVATE
         -Wall -Wextra -Wno-unknown-pragmas -Wno-unused-parameter)
