@@ -146,6 +146,8 @@ std::unique_ptr<RenderContext> RenderContext::Create(const NativeHandles& native
         vkOptions.gpu = options.gpu;
         vkOptions.vsync = options.vsync;
         vkOptions.transparent = options.transparent;
+        vkOptions.width = options.width;
+        vkOptions.height = options.height;
         void* nativeWindow = native.surface
             ? native.surface
             : reinterpret_cast<void*>(native.window);

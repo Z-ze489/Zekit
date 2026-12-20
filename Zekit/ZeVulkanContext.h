@@ -92,6 +92,12 @@ namespace Vk {
             m_uiH = (h > 0) ? static_cast<uint32_t>(h) : 0u;
         }
 
+        // Present mode policy used by the public wrapper: when set explicitly,
+        // vsync=true selects FIFO and vsync=false prefers IMMEDIATE/MAILBOX.
+        // When never called, the built-in backend keeps its original
+        // MAILBOX-first preference.
+        void setVsync(bool vsync) { m_vsyncExplicit = true; m_vsync = vsync; }
+
         // Sets the clear alpha (0 = transparent background, 1 = opaque; default 1).
         // Call before creating the swapchain: it picks compositeAlpha (POST_MULTIPLIED for transparency) and feeds the clear color alpha.
         // Changing it later only affects later frames' clear alpha, not compositeAlpha.
@@ -138,6 +144,40 @@ namespace Vk {
         // Fill this handle plus subpass 0 instead of VK_NULL_HANDLE + VkPipelineRenderingCreateInfo.
         // Depends only on the swapchain format, so a resize never invalidates it.
         VkRenderPass     renderPass() const { return m_renderPass; }
+
+        // ---- Narrow accessors for the public wrapper (external recording) ----
+        VkSwapchainKHR   swapchain() const { return m_swapchain; }
+        uint32_t         swapchainImageCount() const {
+            return static_cast<uint32_t>(m_swapImages.size());
+        }
+        VkImage          swapchainImage(uint32_t index) const {
+            return index < m_swapImages.size() ? m_swapImages[index] : VK_NULL_HANDLE;
+        }
+        VkImageView      swapchainImageView(uint32_t index) const {
+            return index < m_swapImageViews.size() ? m_swapImageViews[index] : VK_NULL_HANDLE;
+        }
+        VkCommandBuffer  slotCommandBuffer(uint32_t slot) const {
+            return slot < m_commandBuffers.size() ? m_commandBuffers[slot] : VK_NULL_HANDLE;
+        }
+        VkFence          slotFence(uint32_t slot) const {
+            return slot < m_inFlight.size() ? m_inFlight[slot] : VK_NULL_HANDLE;
+        }
+        VkSemaphore      slotImageAvailable(uint32_t slot) const {
+            return slot < m_imageAvailable.size() ? m_imageAvailable[slot] : VK_NULL_HANDLE;
+        }
+        VkSemaphore      imageRenderFinished(uint32_t index) const {
+            return index < m_renderFinished.size() ? m_renderFinished[index] : VK_NULL_HANDLE;
+        }
+        uint32_t         currentFrameSlot() const { return m_frameIndex; }
+        void             advanceFrameSlot() { m_frameIndex = (m_frameIndex + 1) % kFramesInFlight; }
+        void             collectRetiredFrames() { collectRetiredSwapchains(); }
+        // Recreates the swapchain if the client size tracked via setClientSize
+        // differs from the current extent. Returns false when the size is
+        // zero or recreation fails. May throw std::runtime_error.
+        bool             refreshSwapchainForSize();
+        // Forces a swapchain rebuild (used for OUT_OF_DATE); falls back to the
+        // current extent when no client size has been tracked.
+        bool             rebuildSwapchain();
 
     private:
         // ---- Steps 1-5 (implemented) ----
@@ -214,6 +254,10 @@ namespace Vk {
         // Clear alpha (0 = transparent background, 1 = opaque; see setClearAlpha).
         // createSwapchain picks compositeAlpha with it and recordClear uses it as the clear color alpha; keep both in sync.
         float        m_clearAlpha = 1.0f;
+
+        // Present-policy override for the public wrapper (see setVsync).
+        bool         m_vsync = true;
+        bool         m_vsyncExplicit = false;
 
         // True when the swapchain's compositeAlpha is not OPAQUE, i.e. per-pixel transparency really landed.
         // Assigned together with ci.compositeAlpha in initSwapchain, read by isPerPixelTransparent().

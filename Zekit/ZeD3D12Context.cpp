@@ -526,6 +526,102 @@ namespace Dx {
         m_width = m_height = 0;
     }
 
+    bool D3D12Context::beginExternalFrame(FrameInfo& out, uint64_t& fenceValue) {
+        if (!isReady()) return false;
+        try {
+            RECT rc{};
+            GetClientRect(m_hwnd, &rc);
+            const uint32_t cw = static_cast<uint32_t>(rc.right - rc.left);
+            const uint32_t ch = static_cast<uint32_t>(rc.bottom - rc.top);
+            if (cw == 0 || ch == 0) return false;
+            if (cw != m_width || ch != m_height) {
+                if (!recreateSwapchain()) return false;
+            }
+
+            if (m_fence->GetCompletedValue() < m_fenceValues[m_frameIndex]) {
+                ThrowIfFailed(
+                    m_fence->SetEventOnCompletion(m_fenceValues[m_frameIndex], m_fenceEvent),
+                    "Fence::SetEventOnCompletion(external)");
+                WaitForSingleObjectEx(m_fenceEvent, INFINITE, FALSE);
+            }
+
+            ThrowIfFailed(m_allocators[m_frameIndex]->Reset(), "Allocator::Reset(external)");
+            ThrowIfFailed(m_commandList->Reset(m_allocators[m_frameIndex].Get(), nullptr),
+                "CommandList::Reset(external)");
+
+            const uint32_t imageIndex = m_swapchain->GetCurrentBackBufferIndex();
+            out.cmd = m_commandList.Get();
+            out.allocator = m_allocators[m_frameIndex].Get();
+            out.imageIndex = imageIndex;
+            out.frameSlot = m_frameIndex;
+            out.width = m_width;
+            out.height = m_height;
+            out.format = m_swapFormat;
+            fenceValue = m_globalFenceValue + 1;
+            return true;
+        }
+        catch (const std::exception& e) {
+            ZEKIT_LOGE("render", "beginExternalFrame failed: %s", e.what());
+            return false;
+        }
+    }
+
+    bool D3D12Context::endExternalFrame(const FrameInfo& out, int syncInterval) {
+        if (!isReady() || !out.cmd || !out.allocator) return false;
+        if (out.frameSlot >= kFramesInFlight) return false;
+        try {
+            ThrowIfFailed(m_commandList->Close(), "CommandList::Close(external)");
+            ID3D12CommandList* lists[] = { out.cmd };
+            m_commandQueue->ExecuteCommandLists(1, lists);
+
+            const uint64_t signal = ++m_globalFenceValue;
+            m_fenceValues[out.frameSlot] = signal;
+            ThrowIfFailed(m_commandQueue->Signal(m_fence.Get(), signal),
+                "Queue::Signal(external)");
+
+            const int interval = (m_dcompDevice != nullptr) ? 1 : (syncInterval <= 0 ? 0 : 1);
+            const HRESULT hr = m_swapchain->Present(interval, 0);
+            if (FAILED(hr)) {
+                if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
+                    ZEKIT_LOGE("render", "device lost during Present: %s", HResultName(hr));
+                } else {
+                    ThrowIfFailed(hr, "SwapChain::Present(external)");
+                }
+                return false;
+            }
+            m_frameIndex = (m_frameIndex + 1) % kFramesInFlight;
+            return true;
+        }
+        catch (const std::exception& e) {
+            ZEKIT_LOGE("render", "endExternalFrame failed: %s", e.what());
+            if (m_commandList) m_commandList->Close();
+            return false;
+        }
+    }
+
+    uint64_t D3D12Context::signalQueue() {
+        if (!m_commandQueue || !m_fence) return 0;
+        try {
+            const uint64_t value = ++m_globalFenceValue;
+            ThrowIfFailed(m_commandQueue->Signal(m_fence.Get(), value), "Queue::Signal");
+            return value;
+        }
+        catch (const std::exception& e) {
+            ZEKIT_LOGE("render", "signalQueue failed: %s", e.what());
+            return 0;
+        }
+    }
+
+    bool D3D12Context::waitForFenceValue(uint64_t value, uint32_t timeoutMs) {
+        if (!m_fence || !m_fenceEvent) return false;
+        if (value == 0) return true;
+        if (m_fence->GetCompletedValue() >= value) return true;
+        if (timeoutMs == 0) return false;
+        if (FAILED(m_fence->SetEventOnCompletion(value, m_fenceEvent))) return false;
+        const DWORD wait = (timeoutMs == 0xFFFFFFFFu) ? INFINITE : static_cast<DWORD>(timeoutMs);
+        return WaitForSingleObjectEx(m_fenceEvent, wait, FALSE) == WAIT_OBJECT_0;
+    }
+
     D3D12_CPU_DESCRIPTOR_HANDLE D3D12Context::rtvFor(uint32_t imageIndex) const {
         D3D12_CPU_DESCRIPTOR_HANDLE h = m_rtvHeap->GetCPUDescriptorHandleForHeapStart();
         h.ptr += static_cast<SIZE_T>(imageIndex) * m_rtvDescriptorSize;

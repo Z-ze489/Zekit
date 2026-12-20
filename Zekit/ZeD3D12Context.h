@@ -103,6 +103,17 @@ namespace Dx {
         D3D12_CPU_DESCRIPTOR_HANDLE msaaRtv() const { return m_msaaRtv; }
         ID3D12Resource* msaaTarget() const { return m_msaaTarget.Get(); }
 
+        // ---- Narrow helpers for the public D3D12 wrapper (external recording) ----
+        // Waits the slot fence, resets the slot allocator and command list and
+        // fills out; the caller records into out.cmd and calls endExternalFrame.
+        // fenceValue receives the value signaled when this frame completes.
+        bool beginExternalFrame(FrameInfo& out, uint64_t& fenceValue);
+        // Closes out.cmd, executes it, signals the fence and presents.
+        bool endExternalFrame(const FrameInfo& out, int syncInterval);
+        // Queue-side fence helpers.
+        uint64_t signalQueue();
+        bool waitForFenceValue(uint64_t value, uint32_t timeoutMs = 0xFFFFFFFFu);
+
     private:
         // ---- Staged initialization
         void createFactory();

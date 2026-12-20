@@ -731,6 +731,17 @@ namespace Vk {
 
     VkPresentModeKHR VulkanContext::choosePresentMode(
         const std::vector<VkPresentModeKHR>& modes) const {
+        if (m_vsyncExplicit) {
+            if (m_vsync) {
+                for (VkPresentModeKHR m : modes)
+                    if (m == VK_PRESENT_MODE_FIFO_KHR) return VK_PRESENT_MODE_FIFO_KHR;
+                return VK_PRESENT_MODE_FIFO_KHR;
+            }
+            for (VkPresentModeKHR m : modes)
+                if (m == VK_PRESENT_MODE_IMMEDIATE_KHR) return VK_PRESENT_MODE_IMMEDIATE_KHR;
+            for (VkPresentModeKHR m : modes)
+                if (m == VK_PRESENT_MODE_MAILBOX_KHR) return VK_PRESENT_MODE_MAILBOX_KHR;
+        }
         for (VkPresentModeKHR m : modes)
             if (m == VK_PRESENT_MODE_MAILBOX_KHR) return VK_PRESENT_MODE_MAILBOX_KHR;
         return VK_PRESENT_MODE_FIFO_KHR;
@@ -1301,6 +1312,29 @@ namespace Vk {
         createFramebuffers();
         createRenderFinishedSemaphores();
         return true;
+    }
+
+    bool VulkanContext::refreshSwapchainForSize() {
+        if (!isReady()) return false;
+        uint32_t cw = 0, ch = 0;
+        if (!clientSize(cw, ch)) return true;   // no size tracked; keep current
+        if (cw == 0 || ch == 0) return false;   // minimized
+        if (cw == m_swapExtent.width && ch == m_swapExtent.height) return true;
+        return recreateSwapchain();
+    }
+
+    bool VulkanContext::rebuildSwapchain() {
+        if (m_device == VK_NULL_HANDLE) return false;
+        uint32_t cw = 0, ch = 0;
+        if (!clientSize(cw, ch)) {
+            cw = m_swapExtent.width;
+            ch = m_swapExtent.height;
+            if (cw == 0 || ch == 0) return false;
+            m_clientW = cw;
+            m_clientH = ch;
+        }
+        if (cw == 0 || ch == 0) return false;
+        return recreateSwapchain();
     }
 
     bool VulkanContext::checkValidationLayerSupport() const {

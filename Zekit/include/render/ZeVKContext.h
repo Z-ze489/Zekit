@@ -1,7 +1,7 @@
 #pragma once
-// Public Vulkan context. Stage 1 provides the complete public interface and
-// minimal handle typedefs (no Vulkan SDK required). The implementation is
-// scheduled for stage 2.
+// Public Vulkan context. Usable without a Vulkan SDK: only minimal handle
+// typedefs are included (see ZeVkHandles.h). The implementation composes the
+// internal Vulkan context and exposes the minimal device/swapchain/frame set.
 
 #include "ZeRenderConfig.h"
 #include "ZeRenderBackend.h"   // Rhi::DeviceInfo
@@ -17,22 +17,22 @@ public:
     static constexpr bool kSupported = (ZEKIT_RENDER_VULKAN != 0);
 
     struct Options {
-        int  gpu;         // -1 = auto, otherwise Rhi::Gpu value
-        bool vsync;
-        bool transparent;
-        Options() noexcept : gpu(-1), vsync(true), transparent(false) {}
+        int      gpu;         // -1 = auto, otherwise Rhi::Gpu value
+        bool     vsync;
+        bool     transparent;
+        uint32_t width;       // physical pixels; required on Wayland
+        uint32_t height;      // physical pixels; required on Wayland
+        Options() noexcept
+            : gpu(-1), vsync(true), transparent(false), width(0), height(0) {}
     };
 
-    struct Extent {
-        uint32_t width  = 0;
-        uint32_t height = 0;
-    };
+    using Extent = VkExtent2D;
 
     struct FrameInfo {
         uint32_t        imageIndex = 0;
         uint32_t        frameSlot  = 0;
-        uint32_t        format     = 0;   // VkFormat
-        Extent          extent{};
+        VkFormat        format     = static_cast<VkFormat>(0);
+        VkExtent2D      extent{};
         VkImage         image      = 0;
         VkImageView     view       = 0;
         VkCommandBuffer cmd        = 0;   // already begun, outside any render pass
@@ -43,7 +43,11 @@ public:
     VulkanContext(const VulkanContext&) = delete;
     VulkanContext& operator=(const VulkanContext&) = delete;
 
-    // Native window binding (instance / display / window / surface opaque handles).
+    // Native window binding: X11 = Display* + (void*)(uintptr_t)XID,
+    // Wayland = wl_display* + wl_surface*, Windows = HINSTANCE + HWND.
+    // Never throws; on failure returns false, sets status() = Failed and logs
+    // one error line (category "render"). Unsupported platforms return false
+    // with status() = Unsupported.
     bool Create(void* nativeDisplay, void* nativeWindow, const Options& options = Options{});
     void Resize(uint32_t pxWidth, uint32_t pxHeight);
     void Release();
@@ -56,8 +60,11 @@ public:
     VkQueue          presentQueue() const;
     VkSwapchainKHR   swapchain() const;
     uint32_t         imageCount() const;
-    Extent           extent() const;
-    uint32_t         format() const;
+    VkExtent2D       extent() const;
+    VkFormat         format() const;
+    // Command buffer owned by frame slot (0 .. framesInFlight()-1), reset and
+    // begun by AcquireNextImage/BeginFrame.
+    VkCommandBuffer  commandBuffer(uint32_t slot) const;
     Status           status() const;
     Rhi::DeviceInfo  deviceInfo() const;
 
