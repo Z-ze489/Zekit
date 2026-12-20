@@ -5,6 +5,7 @@
 #include "ZeActivationTracker.h"
 
 #include <Windows.h>
+#include <imm.h>
 #include <Shlwapi.h>
 #include <dwmapi.h>
 #include <shellapi.h>
@@ -17,6 +18,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <iostream>
 #include <string>
@@ -386,6 +388,43 @@ namespace Plat {
 		HCURSOR m_cursor = nullptr;
 
 		bool m_active = false;
+
+		// IME state driven by Kit focus changes (Widget::wantsIme()).
+		bool m_imeEnabled = true;
+		bool m_imeSpotValid = false;
+		float m_imeX = 0.0f;
+		float m_imeTop = 0.0f;
+		float m_imeBottom = 0.0f;
+
+		// Applies the cached caret anchor to the associated IME context.
+		// Client pixels -> screen coordinates: IMM composition/candidate
+		// positions use CFS_POINT in screen coordinates. Silent when no IME
+		// context is available (no IME installed or context disassociated).
+		void ApplyImeSpot() {
+			if (!m_hwnd || !m_imeEnabled || !m_imeSpotValid) return;
+			HIMC himc = ::ImmGetContext(m_hwnd);
+			if (!himc) return;
+
+			POINT pt{ static_cast<LONG>(std::lround(m_imeX)),
+			          static_cast<LONG>(std::lround(m_imeBottom)) };
+			if (!::ClientToScreen(m_hwnd, &pt)) {
+				::ImmReleaseContext(m_hwnd, himc);
+				return;
+			}
+
+			COMPOSITIONFORM cf{};
+			cf.dwStyle = CFS_POINT;
+			cf.ptCurrentPos = pt;
+			::ImmSetCompositionWindow(himc, &cf);
+
+			CANDIDATEFORM cand{};
+			cand.dwIndex = 0;
+			cand.dwStyle = CFS_POINT;
+			cand.ptCurrentPos = pt;
+			::ImmSetCandidateWindow(himc, &cand);
+
+			::ImmReleaseContext(m_hwnd, himc);
+		}
 
 		bool m_dark = false;
 
@@ -988,6 +1027,10 @@ namespace Plat {
 			return 0;
 
 		case WM_SETFOCUS:
+			// Re-apply the cached caret anchor after focus returns; the IME
+			// context association itself follows the focused Widget via
+			// SetImeEnabled (ImmAssociateContextEx).
+			self->ApplyImeSpot();
 			return 0;
 
 		case WM_ACTIVATE: {
@@ -1409,6 +1452,47 @@ namespace Plat {
 		if (!m_impl->m_hwnd) return;
 		POINT pt{ 0, 0 };
 		if (ClientToScreen(m_impl->m_hwnd, &pt)) { x = pt.x; y = pt.y; }
+	}
+
+	void Win32Window::SetImeSpot(float x, float lineTop, float lineBottom) {
+		if (!m_impl || !m_impl->m_hwnd) return;
+		// Same cache contract as X11: paint fires on every caret blink, skip
+		// unchanged anchors so we do not spam IMM on every frame.
+		if (m_impl->m_imeSpotValid &&
+			std::fabs(m_impl->m_imeX - x) < 0.5f &&
+			std::fabs(m_impl->m_imeTop - lineTop) < 0.5f &&
+			std::fabs(m_impl->m_imeBottom - lineBottom) < 0.5f) {
+			return;
+		}
+		m_impl->m_imeX = x;
+		m_impl->m_imeTop = lineTop;
+		m_impl->m_imeBottom = lineBottom;
+		m_impl->m_imeSpotValid = true;
+		// Cached while IME is disabled; applied by SetImeEnabled(true).
+		if (!m_impl->m_imeEnabled) return;
+		m_impl->ApplyImeSpot();
+	}
+
+	void Win32Window::SetImeEnabled(bool on) {
+		if (!m_impl) return;
+		if (m_impl->m_imeEnabled == on) return;
+		m_impl->m_imeEnabled = on;
+		HWND h = m_impl->m_hwnd;
+		if (!h) return;
+		if (on) {
+			// Re-associate the default IME context (no-op if already associated).
+			::ImmAssociateContextEx(h, nullptr, IACE_DEFAULT);
+			m_impl->ApplyImeSpot();
+		} else {
+			// Cancel an in-flight composition, then detach the IME context so
+			// the IME cannot pop a composition/candidate window for this window.
+			// Plain keyboard input still arrives through WM_CHAR -> OnCharInput.
+			if (HIMC himc = ::ImmGetContext(h)) {
+				::ImmNotifyIME(himc, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
+				::ImmReleaseContext(h, himc);
+			}
+			::ImmAssociateContextEx(h, nullptr, 0);
+		}
 	}
 
 	void Win32Window::GetFrameInsets(int& left, int& top, int& right, int& bottom) const {

@@ -141,6 +141,7 @@ namespace Kit {
         , tooltipTitle_(std::move(other.tooltipTitle_))
         , tooltipIcon_(std::move(other.tooltipIcon_))
         , focusable_(other.focusable_)
+        , imeEnabled_(other.imeEnabled_)
         , disabled_(other.disabled_)
         , styled_(other.styled_)
         , useGlobalStyle_(other.useGlobalStyle_)
@@ -202,6 +203,7 @@ namespace Kit {
         other.nativeSurface_ = false;
         other.cursor_ = Cursor::Arrow;
         other.focusable_ = false;
+        other.imeEnabled_ = true;
         other.focused_ = false;
         other.disabled_ = false;
         other.styled_ = false;
@@ -239,6 +241,77 @@ namespace Kit {
         }
 
         other.movedFrom_ = true;
+    }
+
+    void Widget::SetImeEnabled(bool enabled) {
+        if (rejectIfMovedFrom(__func__)) return;
+        if (imeEnabled_ == enabled) return;
+        imeEnabled_ = enabled;
+        // If this widget currently owns focus, push the new state to the platform
+        // IME context right away (otherwise the next focus change would apply it).
+        // Disabling also ends any inline composition so no stale preedit remains.
+        if (hasFocus()) {
+            if (!enabled) OnImeEndComposition();
+            if (Window* win = window()) win->syncPlatformIme();
+        }
+    }
+
+    bool Widget::isImeEnabled() const {
+        if (rejectIfMovedFrom(__func__)) return false;
+        return imeEnabled_;
+    }
+
+    bool Widget::wantsIme() const {
+        if (movedFrom_) return false;
+        // Editable widgets advertise themselves through WantsSoftKeyboard();
+        // non-editable widgets never turn the platform IME on.
+        return imeEnabled_ && !disabled_ && WantsSoftKeyboard();
+    }
+
+    bool Widget::OnImeCommitText(const std::string& text) {
+        // Default: keep the legacy single-character path alive for widgets that
+        // override OnImeChar but not OnImeCommitText. Decode UTF-8 code points
+        // and feed them one by one; stop as soon as one is consumed.
+        const auto* u = reinterpret_cast<const unsigned char*>(text.data());
+        const std::size_t n = text.size();
+        std::size_t i = 0;
+        bool handled = false;
+        while (i < n) {
+            const unsigned char c0 = u[i];
+            uint32_t cp = 0;
+            int extra = 0;
+            if (c0 < 0x80)                 { cp = c0;        extra = 0; }
+            else if ((c0 & 0xE0) == 0xC0)  { cp = c0 & 0x1F; extra = 1; }
+            else if ((c0 & 0xF0) == 0xE0)  { cp = c0 & 0x0F; extra = 2; }
+            else if ((c0 & 0xF8) == 0xF0)  { cp = c0 & 0x07; extra = 3; }
+            else { ++i; continue; }
+            if (i + static_cast<std::size_t>(extra) >= n) break;
+            bool ok = true;
+            for (int k = 1; k <= extra; ++k) {
+                if ((u[i + k] & 0xC0) != 0x80) { ok = false; break; }
+                cp = (cp << 6) | (u[i + k] & 0x3F);
+            }
+            i += static_cast<std::size_t>(extra) + 1;
+            if (!ok) continue;
+            // wchar_t is 16-bit on Windows and 32-bit elsewhere. Surrogate pairs
+            // are only reachable when wchar_t can hold them; the legacy OnImeChar
+            // contract is one UTF-16 code unit, so split astral code points.
+            const uint32_t v = cp;
+            if (v > 0xFFFF) {
+                const uint32_t t = v - 0x10000;
+                const wchar_t hi = static_cast<wchar_t>(0xD800 + (t >> 10));
+                const wchar_t lo = static_cast<wchar_t>(0xDC00 + (t & 0x3FF));
+                if (sizeof(wchar_t) > 2) {
+                    if (OnImeChar(static_cast<wchar_t>(v))) handled = true;
+                } else {
+                    if (OnImeChar(hi)) handled = true;
+                    if (OnImeChar(lo)) handled = true;
+                }
+            } else if (OnImeChar(static_cast<wchar_t>(v))) {
+                handled = true;
+            }
+        }
+        return handled;
     }
 
     void Widget::diagnoseMovedFrom(const char* what) const {

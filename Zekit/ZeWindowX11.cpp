@@ -832,6 +832,7 @@ namespace Plat {
 		::Window     m_win = 0;
 		int          m_screen = 0;
 		XIC          m_ic = nullptr;
+		bool         m_imeEnabled = true;   // Widget::wantsIme() state pushed by Kit
 		IWindowHost* m_host = nullptr;
 
 		std::string  m_clipboardText;
@@ -984,6 +985,41 @@ namespace Plat {
 		}
 		bool Emit(const Event& e) {
 			return m_host ? m_host->OnPlatformEvent(e) : false;
+		}
+
+		// Pushes the cached caret anchor to the focused XIC (XNSpotLocation).
+		// Silent when no XIM/XIC is available; logs at most one warning if the
+		// input method rejects the attribute.
+		void ApplyImeSpot() {
+			if (!m_ic || !m_imeEnabled || !m_spotValid) return;
+
+			XPoint spot = { static_cast<short>(std::lround(m_spotX)),
+			                static_cast<short>(std::lround(m_spotBottom)) };
+
+			if (Plat::TraceLifecycle()) {
+				ZEKIT_LOGD("input", "IME anchor -> (%d,%d) (line top %d)",
+					static_cast<int>(spot.x), static_cast<int>(spot.y),
+					static_cast<int>(std::lround(m_spotTop)));
+			}
+
+			XVaNestedList preedit = XVaCreateNestedList(0, XNSpotLocation, &spot, NULL);
+			if (!preedit) return;
+
+			char* failed = XSetICValues(m_ic, XNPreeditAttributes, preedit, NULL);
+			XFree(preedit);
+
+			if (failed) {
+				static bool warned = false;
+				if (!warned) {
+					warned = true;
+					ZEKIT_LOGW("input",
+						"XSetICValues(XNSpotLocation) failed: %s; the IME candidate window "
+						"may not follow the caret", failed);
+				}
+				XFree(failed);
+				return;
+			}
+			XFlush(m_dpy);
 		}
 
 		void SetUtf8Property(Atom prop, const std::string& utf8) {
@@ -1806,7 +1842,7 @@ namespace Plat {
 			if (ev.xfocus.detail == NotifyInferior) break;
 			if (ev.xfocus.mode == NotifyGrab || ev.xfocus.mode == NotifyUngrab ||
 				ev.xfocus.mode == NotifyWhileGrabbed) break;
-			if (m_ic) XSetICFocus(m_ic);
+			if (m_ic && m_imeEnabled) XSetICFocus(m_ic);
 			if (!m_active) {
 				m_active = true;
 				if (NoteWindowActivated() == ActivationEdge::Gained)
@@ -2425,7 +2461,10 @@ namespace Plat {
 
 		Status status = 0;
 		std::string text;
-		if (m_ic) {
+		// Only route key lookup through a focused, enabled XIC. When IME is
+		// disabled (or XIM is unavailable) use plain XLookupString so direct
+		// keyboard input still reaches OnCharInput.
+		if (m_ic && m_imeEnabled) {
 			char buf[512] = {};
 			int len = Xutf8LookupString(m_ic, &ke, buf, static_cast<int>(sizeof(buf) - 1),
 				nullptr, &status);
@@ -2450,8 +2489,14 @@ namespace Plat {
 
 		if ((ke.state & ControlMask) || (ke.state & Mod1Mask)) return;
 
+		// Decode into code points first: a multi-code-point or non-ASCII result
+		// from the XIC is an IME commit (e.g. "中文测试" in one lookup) and must
+		// arrive as one logical segment so the widget records a single undo step.
 		const auto* u = reinterpret_cast<const unsigned char*>(text.data());
 		const int n = static_cast<int>(text.size());
+		std::vector<uint32_t> cps;
+		cps.reserve(4);
+		bool nonAscii = false;
 		int i = 0;
 		while (i < n) {
 			const unsigned char c0 = u[i];
@@ -2471,13 +2516,26 @@ namespace Plat {
 			}
 			if (!ok) { ++i; continue; }
 			i += extra + 1;
+			if (cp > 0x7F) nonAscii = true;
+			cps.push_back(cp);
+		}
+		if (cps.empty()) return;
 
+		if (nonAscii || cps.size() > 1) {
 			Event ce;
-			ce.kind = EventKind::CharInput;
-			ce.codepoint = cp;
+			ce.kind = EventKind::ImeCommit;
+			ce.nativeData = reinterpret_cast<uintptr_t>(text.data());
+			ce.nativeData2 = text.size();
 			ce.mods = ModsFromState(ke.state);
 			Emit(ce);
+			return;
 		}
+
+		Event ce;
+		ce.kind = EventKind::CharInput;
+		ce.codepoint = cps[0];
+		ce.mods = ModsFromState(ke.state);
+		Emit(ce);
 	}
 
 	X11Window::X11Window() : m_impl(std::make_unique<Impl>()) {}
@@ -2779,8 +2837,10 @@ namespace Plat {
 	}
 
 	void X11Window::SetImeSpot(float x, float lineTop, float lineBottom) {
-		if (!m_impl->Alive() || !m_impl->m_ic) return;
+		if (!m_impl || !m_impl->Alive()) return;
 
+		// Cache even while no XIC / IME disabled so the first enabled paint
+		// (and every scroll / row / font change afterwards) reaches the IME.
 		if (m_impl->m_spotValid &&
 			std::fabs(m_impl->m_spotX - x) < 0.5f &&
 			std::fabs(m_impl->m_spotTop - lineTop) < 0.5f &&
@@ -2792,31 +2852,23 @@ namespace Plat {
 		m_impl->m_spotBottom = lineBottom;
 		m_impl->m_spotValid = true;
 
-		XPoint spot = { static_cast<short>(std::lround(x)),
-		                static_cast<short>(std::lround(lineBottom)) };
+		// Silent no-op when there is no XIM/XIC or the platform IME is disabled.
+		if (!m_impl->m_ic || !m_impl->m_imeEnabled) return;
+		m_impl->ApplyImeSpot();
+	}
 
-		if (Plat::TraceLifecycle()) {
-			ZEKIT_LOGD("input", "IME anchor -> (%d,%d) (line top %d)",
-				static_cast<int>(spot.x), static_cast<int>(spot.y),
-				static_cast<int>(std::lround(lineTop)));
-		}
-
-		XVaNestedList preedit = XVaCreateNestedList(0, XNSpotLocation, &spot, NULL);
-		if (!preedit) return;
-
-		char* failed = XSetICValues(m_impl->m_ic, XNPreeditAttributes, preedit, NULL);
-		XFree(preedit);
-
-		if (failed) {
-			static bool warned = false;
-			if (!warned) {
-				warned = true;
-				ZEKIT_LOGW("input",
-					"XSetICValues(XNSpotLocation) failed: %s; the IME candidate window "
-					"may not follow the caret", failed);
+	void X11Window::SetImeEnabled(bool on) {
+		if (!m_impl) return;
+		if (m_impl->m_imeEnabled == on) return;
+		m_impl->m_imeEnabled = on;
+		if (!m_impl->Alive() || !m_impl->m_ic) return;
+		if (on) {
+			if (m_impl->m_active) {
+				XSetICFocus(m_impl->m_ic);
+				m_impl->ApplyImeSpot();
 			}
-			XFree(failed);
-			return;
+		} else {
+			XUnsetICFocus(m_impl->m_ic);
 		}
 		XFlush(m_impl->m_dpy);
 	}

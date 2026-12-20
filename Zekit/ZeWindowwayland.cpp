@@ -522,6 +522,14 @@ namespace Plat {
 		// IME
 		zwp_text_input_v3* textInput = nullptr;
 		bool textInputActive = false;
+		// Widget::wantsIme() state pushed by Kit. When false, EnsureTextInput
+		// stays off and DisableTextInput is sent; plain keys still arrive via
+		// wl_keyboard -> EventKind::CharInput.
+		bool imeAllowed = true;
+		// Surface currently holds keyboard focus (KeyboardEnter .. KeyboardLeave).
+		bool keyboardFocused = false;
+		// zwp_text_input_v3 enter .. leave (compositor text-input focus).
+		bool textInputEntered = false;
 		float imeX = 0.0f, imeTop = 0.0f, imeBottom = 0.0f;
 		// Caret moved since the last push; SetImeSpot fires on every caret blink.
 		bool imeDirty = false;
@@ -878,7 +886,8 @@ namespace Plat {
 		// that commit. Enabling without committing leaves the IME silent.
 		void EnsureTextInput() {
 			WaylandState& s = WS();
-			if (!s.text_input_mgr || !s.seat) return;
+			if (!s.text_input_mgr || !s.seat) return;  // no text-input protocol: silent
+			if (!imeAllowed) return;
 			if (!textInput) {
 				textInput = zwp_text_input_manager_v3_get_text_input(
 					s.text_input_mgr, s.seat);
@@ -896,7 +905,10 @@ namespace Plat {
 				ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_NORMAL);
 			zwp_text_input_v3_commit(textInput);
 			textInputActive = true;
-			// Re-announce the caret: it may have been set before enable.
+			// Force a cursor-rectangle push on every (re)enable: the compositor
+			// drops cursor state when the text-input is disabled, so a cached
+			// unchanged spot must still be re-announced.
+			imeDirty = true;
 			PushImeCursor();
 		}
 
@@ -925,6 +937,16 @@ namespace Plat {
 				zwp_text_input_v3_commit(textInput);
 				textInputActive = false;
 			}
+			imeDirty = true;   // next enable re-announces the caret rectangle
+			const bool wasComposing = composing;
+			composing = false;
+			pendingPreeditSet = false;
+			pendingCommitSet = false;
+			pendingPreedit.clear();
+			pendingCommit.clear();
+			pendingDeleteBefore = 0;
+			pendingDeleteAfter = 0;
+			if (wasComposing) Emit(EventKind::ImeEnd);
 		}
 
 		void DestroyNative() {
@@ -1170,6 +1192,7 @@ namespace Plat {
 			auto* im = static_cast<WaylandWindow::Impl*>(data);
 			im->lastKeyboardSerial = serial;
 			WS().lastInputSerial = serial;
+			im->keyboardFocused = true;
 			if (!im->active) {
 				im->active = true;
 				if (NoteWindowActivated() == ActivationEdge::Gained)
@@ -1182,6 +1205,8 @@ namespace Plat {
 			wl_surface*) {
 			auto* im = static_cast<WaylandWindow::Impl*>(data);
 			im->lastKeyboardSerial = serial;
+			im->keyboardFocused = false;
+			im->textInputEntered = false;
 			if (im->active) {
 				im->active = false;
 				if (NoteWindowDeactivated() == ActivationEdge::Lost)
@@ -1529,11 +1554,15 @@ namespace Plat {
 		void TextInputEnter(void* data, zwp_text_input_v3*,
 			wl_surface* surface) {
 			auto* im = static_cast<WaylandWindow::Impl*>(data);
-			if (surface == im->surface) im->EnsureTextInput();
+			if (surface == im->surface) {
+				im->textInputEntered = true;
+				im->EnsureTextInput();
+			}
 		}
 
 		void TextInputLeave(void* data, zwp_text_input_v3*, wl_surface*) {
 			auto* im = static_cast<WaylandWindow::Impl*>(data);
+			im->textInputEntered = false;
 			im->DisableTextInput();
 		}
 
@@ -1574,30 +1603,26 @@ namespace Plat {
 				im->Emit(ke);
 			}
 
-			// 2) Committed text: real characters, one CharInput per codepoint,
-			// exactly like typed input so widgets need no IME awareness.
+			// 2) Committed text: one logical ImeCommit event carrying the whole
+			// UTF-8 string. The widget clears the inline preedit and inserts the
+			// segment as a single undo step (per-codepoint CharInput used to be
+			// dropped while the widget still flagged imeComposing_, and merged
+			// into neighboring typing in the undo history).
 			if (im->pendingCommitSet && !im->pendingCommit.empty()) {
-				const auto* u = reinterpret_cast<const unsigned char*>(
+				Event ce;
+				ce.kind = EventKind::ImeCommit;
+				ce.nativeData = reinterpret_cast<uintptr_t>(
 					im->pendingCommit.c_str());
-				const size_t n = im->pendingCommit.size();
-				size_t i = 0;
-				while (i < n) {
-					uint32_t cp = 0; int extra = 0;
-					const unsigned char c0 = u[i];
-					if (c0 < 0x80) { cp = c0; extra = 0; }
-					else if ((c0 & 0xE0) == 0xC0) { cp = c0 & 0x1F; extra = 1; }
-					else if ((c0 & 0xF0) == 0xE0) { cp = c0 & 0x0F; extra = 2; }
-					else if ((c0 & 0xF8) == 0xF0) { cp = c0 & 0x07; extra = 3; }
-					else { ++i; continue; }
-					if (i + extra >= n) break;
-					for (int k = 1; k <= extra; ++k)
-						cp = (cp << 6) | (u[i + k] & 0x3F);
-					i += extra + 1;
-					Event ce;
-					ce.kind = EventKind::CharInput;
-					ce.codepoint = cp;
-					im->Emit(ce);
-				}
+				ce.nativeData2 = im->pendingCommit.size();
+				im->Emit(ce);
+			}
+
+			// A commit finalizes any composition from the previous batch; end it
+			// before processing a possibly new preedit in this same batch.
+			if (im->composing && im->pendingCommitSet) {
+				im->composing = false;
+				Event ee; ee.kind = EventKind::ImeEnd;
+				im->Emit(ee);
 			}
 
 			// 3) Composition state, reported as a text delta so the widget can
@@ -2461,7 +2486,21 @@ namespace Plat {
 		m_impl->imeTop = top;
 		m_impl->imeBottom = bottom;
 		m_impl->imeDirty = true;
+		// PushImeCursor is a silent no-op when there is no text-input object
+		// or it is not currently enabled; the value stays cached for enable().
 		m_impl->PushImeCursor();
+	}
+
+	void WaylandWindow::SetImeEnabled(bool on) {
+		if (!m_impl) return;
+		if (m_impl->imeAllowed == on) return;
+		m_impl->imeAllowed = on;
+		if (!on) {
+			m_impl->DisableTextInput();
+			return;
+		}
+		if (m_impl->keyboardFocused || m_impl->textInputEntered)
+			m_impl->EnsureTextInput();
 	}
 
 	// ---------- clipboard ----------

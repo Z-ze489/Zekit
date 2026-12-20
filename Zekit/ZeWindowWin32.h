@@ -93,6 +93,14 @@ namespace Plat {
   /// @brief Enables / disables the window (Win32 = `EnableWindow`) -- the mechanism behind modal dialogs
 		void SetEnabled(bool on) override;
 
+		// ---- IME ----
+		// Caret line box in client pixels; converts to screen coordinates and
+		// pushes COMPOSITIONFORM/CANDIDATEFORM with CFS_POINT via IMM32.
+		void SetImeSpot(float x, float lineTop, float lineBottom) override;
+		// Associates/disassociates the default IME context with the HWND
+		// (ImmAssociateContextEx) according to Widget::wantsIme().
+		void SetImeEnabled(bool on) override;
+
   // System clipboard (CF_UNICODETEXT; see implementation notes in ZeWindowWin32.cpp).
 		std::string GetClipboardText() override;
 		void        SetClipboardText(const std::string& utf8) override;

@@ -110,6 +110,7 @@ namespace Plat {
 		void SetDarkTitleBar(bool dark) override;
 		void SetBackdropColor(unsigned int rgb) override;
 		void SetImeSpot(float x, float lineTop, float lineBottom) override;
+		void SetImeEnabled(bool on) override;
 
 		std::string GetClipboardText() override;
 		void        SetClipboardText(const std::string& utf8) override;

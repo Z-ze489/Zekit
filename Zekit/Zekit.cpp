@@ -1397,6 +1397,19 @@ namespace Kit {
                     if (f->OnImeChar(static_cast<wchar_t>(e.codepoint))) { frameAfterInput(); return true; }
                 return false;
 
+            case Plat::EventKind::ImeCommit: {
+                if (Widget* f = m_focused) {
+                    // Platform-private payload: UTF-8 bytes + byte length, valid only
+                    // during this dispatch (same convention as ImeCompose on non-Win32).
+                    const char* raw = reinterpret_cast<const char*>(e.nativeData);
+                    std::string text = raw
+                        ? std::string(raw, static_cast<size_t>(e.nativeData2))
+                        : std::string();
+                    if (f->OnImeCommitText(text)) { frameAfterInput(); return true; }
+                }
+                return false;
+            }
+
             case Plat::EventKind::SystemButtonGate: {
                 switch (e.systemButton) {
                 case Plat::SystemButton::Close:      return !m_closeBtnEnabled;
@@ -3923,6 +3936,10 @@ namespace Kit {
         m_impl->m_focused = w;
         if (w) w->setFocused(true);
 
+        // Focus changed: enable the platform IME only when the new focused widget
+        // is editable and has not opted out via SetImeEnabled(false).
+        syncPlatformIme();
+
         if (IsClosed()) return;
         RequestRedraw();
 
@@ -4050,6 +4067,13 @@ namespace Kit {
     void Window::reportImeSpot(float x, float lineTop, float lineBottom) {
         if (!m_impl || !m_impl->m_native) return;
         m_impl->m_native->SetImeSpot(x, lineTop, lineBottom);
+    }
+
+    void Window::syncPlatformIme() {
+        if (!m_impl || !m_impl->m_native) return;
+        Widget* f = m_impl->m_focused;
+        const bool on = f && f->wantsIme();
+        m_impl->m_native->SetImeEnabled(on);
     }
 
     std::string Window::GetClipboardText() const {

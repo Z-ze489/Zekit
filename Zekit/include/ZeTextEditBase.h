@@ -370,6 +370,9 @@ namespace Kit {
         // Editable widgets should pop the on-screen keyboard on focus (mobile); no-op on desktop
         bool WantsSoftKeyboard() const override { return true; }
 
+        // Read-only widgets do not want the IME (they reject all text input anyway).
+        bool wantsIme() const override;
+
         // IME (IMM32) overrides: draws the composition string and positions the candidate window.
         // OnImeCompositionText is the platform-neutral variant: the preedit
         // arrives already decoded as UTF-8, so no native IME API is touched.
@@ -378,6 +381,7 @@ namespace Kit {
         bool OnImeCompositionText(const std::string& text) override;
         bool OnImeEndComposition() override;
         bool OnImeChar(wchar_t ch) override;
+        bool OnImeCommitText(const std::string& text) override;
 
         // Paint-time caches for derived classes (geometry needed at keyboard time).
 
@@ -466,8 +470,10 @@ namespace Kit {
         void pushUndoState(bool coalesce, int coalesceKind = 1);
         // Restores a snapshot without touching the stacks; fires changed().
         void restoreUndoState(UndoSnapshot s);
-        // Internal insert with explicit coalescing flag (OnCharInput uses true, all others false).
-        void insertTextImpl(const std::string& utf8, bool coalesce);
+        // Internal insert with explicit coalescing flag and run kind
+        // (OnCharInput uses kind 1, IME character commits use kind 4 so they
+        // merge into one undo step per committed segment without merging into typing).
+        void insertTextImpl(const std::string& utf8, bool coalesce, int coalesceKind = 1);
         // Erases byte range [lo, hi) on character boundaries, recording one undo snapshot (optionally coalesced).
         void eraseRange(std::size_t lo, std::size_t hi, bool coalesce, int coalesceKind);
         // Word-wise caret movement (dir: -1 left / +1 right); select keeps the selection anchor.
@@ -479,8 +485,6 @@ namespace Kit {
         void trimUndoStack(std::vector<UndoSnapshot>& stack);
 
         // ---- IME internals ----
-        // Activates the IME context; call once on focus.
-        void activateIme();
         // Cancels an unfinished composition (on blur / deactivate / click)
         void cancelComposition();
         // Moves the IME candidate / composition window to the caret (client coordinates)

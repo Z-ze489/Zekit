@@ -552,13 +552,13 @@ namespace Kit {
         }
     }
 
-    void TextEditBase::insertTextImpl(const std::string& utf8, bool coalesce) {
+    void TextEditBase::insertTextImpl(const std::string& utf8, bool coalesce, int coalesceKind) {
         if (readOnly_) return;
         if (utf8.empty()) return;
         cancelVerticalPending();
         bool recorded = false;
         if (hasSelection()) {
-            pushUndoState(coalesce);
+            pushUndoState(coalesce, coalesceKind);
             recorded = true;
             deleteSelectionRaw();
         }
@@ -594,7 +594,7 @@ namespace Kit {
             }
         }
 
-        if (!recorded) pushUndoState(coalesce);
+        if (!recorded) pushUndoState(coalesce, coalesceKind);
         text_.insert(caret_, clean);
         caret_ += clean.size();
         selAnchor_ = caret_;
@@ -1480,7 +1480,8 @@ namespace Kit {
         breakTypingCoalesce();
         resetBlink();
         requestCaretVisible();
-        if (!readOnly_) activateIme();
+        // Platform IME enable/disable is driven by Window::syncPlatformIme()
+        // on every focus change, using Widget::wantsIme().
     }
 
     void TextEditBase::OnFocusOut() {
@@ -1528,19 +1529,6 @@ namespace Kit {
         return true;
     }
 
-    void TextEditBase::activateIme() {
-#ifdef _WIN32
-        Window* win = window();
-        HWND h = win ? static_cast<HWND>(win->hwnd()) : nullptr;
-        if (!h) return;
-        HIMC himc = ImmGetContext(h);
-        if (himc) {
-            ImmAssociateContext(h, himc);
-            ImmReleaseContext(h, himc);
-        }
-#endif
-    }
-
     void TextEditBase::cancelComposition() {
 #ifdef _WIN32
         Window* win = window();
@@ -1561,7 +1549,8 @@ namespace Kit {
     }
 
     bool TextEditBase::OnImeStartComposition() {
-        if (!hasFocus() || !isEnabled() || readOnly_) return false;
+        if (!hasFocus() || !isEnabled() || readOnly_ || !isImeEnabled()) return false;
+        breakTypingCoalesce();
         imeComposing_ = true;
         imeCompText_.clear();
         if (hasSelection()) deleteSelection();
@@ -1571,7 +1560,7 @@ namespace Kit {
 
     bool TextEditBase::OnImeComposition(uint32_t flags, uintptr_t lParam) {
         (void)lParam;
-        if (!hasFocus() || !isEnabled() || readOnly_) return true;
+        if (!hasFocus() || !isEnabled() || readOnly_ || !isImeEnabled()) return true;
 #ifdef _WIN32
         Window* win = window();
         HWND h = win ? static_cast<HWND>(win->hwnd()) : nullptr;
@@ -1621,6 +1610,13 @@ namespace Kit {
     }
 
     bool TextEditBase::OnImeEndComposition() {
+        breakTypingCoalesce();
+        if (!isImeEnabled()) {
+            imeComposing_ = false;
+            imeCompText_.clear();
+            RequestWindowRedraw();
+            return true;
+        }
         imeComposing_ = false;
         imeCompText_.clear();
         RequestWindowRedraw();
@@ -1630,7 +1626,7 @@ namespace Kit {
     // Platform-neutral preedit: shares imeCompText_ with the Windows path, which
     // is the state Paint draws as the inline composition.
     bool TextEditBase::OnImeCompositionText(const std::string& text) {
-        if (!hasFocus() || !isEnabled() || readOnly_) return true;
+        if (!hasFocus() || !isEnabled() || readOnly_ || !isImeEnabled()) return true;
 
         if (text.empty()) {
             // Composition cleared; ImeEnd from the platform layer resets the flag.
@@ -1644,12 +1640,38 @@ namespace Kit {
     }
 
     bool TextEditBase::OnImeChar(wchar_t ch) {
-        if (!hasFocus() || !isEnabled() || readOnly_) return false;
+        if (!hasFocus() || !isEnabled() || readOnly_ || !isImeEnabled()) return false;
         if (imeComposing_) return true;
 
         if (consumePendingImeChar(static_cast<char32_t>(ch))) return true;
 
-        insertText(Utf16ToUtf8(&ch, 1));
+        // Consecutive OnImeChar commits belong to the same IME segment: merge
+        // them into one undo step (kind 4), independent of adjacent typing (kind 1).
+        insertTextImpl(Utf16ToUtf8(&ch, 1), true, 4);
+        return true;
+    }
+
+    bool TextEditBase::wantsIme() const {
+        return Widget::wantsIme() && !readOnly_;
+    }
+
+    // Platform-neutral whole-string IME commit (X11/Wayland).
+    // The preedit is cleared first, then the whole committed string is inserted
+    // through the non-coalescing path: one cursor insertion, one undo snapshot,
+    // so Ctrl+Z undoes the entire committed segment in a single step even when
+    // typing happened right before it.
+    bool TextEditBase::OnImeCommitText(const std::string& text) {
+        if (!hasFocus() || !isEnabled() || readOnly_ || !isImeEnabled()) return true;
+
+        imeComposing_ = false;
+        imeCompText_.clear();
+        imePending_.clear();
+        imePendingMs_ = 0;
+        breakTypingCoalesce();
+
+        if (!text.empty())
+            insertText(text);
+        RequestWindowRedraw();
         return true;
     }
 
@@ -1752,39 +1774,13 @@ namespace Kit {
     }
 
     void TextEditBase::updateImeCaretRect() const {
-#ifdef _WIN32
         Window* win = window();
         if (!win || !win->isWindowActive()) return;
-        HWND h = static_cast<HWND>(win->hwnd());
-        if (!h) return;
-        HIMC himc = ImmGetContext(h);
-        if (!himc) return;
-
-        const LONG cxp = static_cast<LONG>(std::llround(caretPixelX_));
-        const LONG topY = static_cast<LONG>(std::llround(caretPixelY_));
-        const LONG botY = topY + static_cast<LONG>(std::max(caretLineH_, 1.0f));
-
-        COMPOSITIONFORM cf{};
-        cf.dwStyle = CFS_POINT;
-        cf.ptCurrentPos.x = cxp;
-        cf.ptCurrentPos.y = botY;
-        ImmSetCompositionWindow(himc, &cf);
-
-        RECT caretRC{ cxp, topY, cxp + 2, botY };
-        CANDIDATEFORM cand{};
-        cand.dwIndex = 0;
-        cand.dwStyle = CFS_EXCLUDE;
-        cand.ptCurrentPos.x = cxp;
-        cand.ptCurrentPos.y = botY;
-        cand.rcArea = caretRC;
-        ImmSetCandidateWindow(himc, &cand);
-
-        ImmReleaseContext(h, himc);
-#else
-        Window* win = window();
-        if (!win || !win->isWindowActive()) return;
+        // Platform-neutral: all platforms receive the caret line box in client
+        // pixels. X11 pushes XNSpotLocation, Wayland set_cursor_rectangle+commit,
+        // Win32 converts to screen coordinates for IMM and pushes composition /
+        // candidate window positions. When the host has no IME this is a silent no-op.
         win->reportImeSpot(caretPixelX_, caretPixelY_,
             caretPixelY_ + std::max(caretLineH_, 1.0f));
-#endif
     }
 }

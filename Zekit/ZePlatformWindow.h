@@ -86,6 +86,7 @@ namespace Plat {
 		ImeCompose,      // Composition string / candidates changed
 		ImeEnd,          // Composition ended
 		ImeChar,
+		ImeCommit,       // IME committed text: nativeData = UTF-8 bytes (not NUL-terminated), nativeData2 = byte count
 		ThemeChanged,    // System dark/light mode or other personalization changed
 		Close,           // System says "this window should close" (WM_CLOSE semantics)
 
@@ -545,6 +546,12 @@ namespace Plat {
 		virtual void SetImeSpot(float x, float lineTop, float lineBottom) {
 			(void)x; (void)lineTop; (void)lineBottom;
 		}
+
+		// Enables/disables this window's platform IME context for the focused widget.
+		// Called by Kit on widget focus changes (Widget::wantsIme(): editable + SetImeEnabled + enabled).
+		// Disabling must never block plain keyboard text input (CharInput still flows through OnCharInput).
+		// Platforms without a separate IME context ignore this silently; default no-op.
+		virtual void SetImeEnabled(bool on) { (void)on; }
 
 		// Shows/hides the on-screen IME (soft keyboard); default no-op, not in Cap::InputOnScreenKeyboard.
 		// Mobile: keyboard shrinks client area;

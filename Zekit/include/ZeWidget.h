@@ -830,6 +830,19 @@ namespace Kit {
         // Read once per focus change, not polled every frame.
         virtual bool WantsSoftKeyboard() const { return false; }
 
+        // Enables/disables the platform IME while this widget holds focus (default true).
+        // Only editable widgets (those whose WantsSoftKeyboard() is true, e.g. TextEditBase)
+        // actually request IME; non-editable widgets never enable it. Custom controls can
+        // opt out by calling SetImeEnabled(false).
+        // Takes effect immediately when the widget already has focus.
+        void SetImeEnabled(bool enabled);
+        // Whether this widget's IME opt-in flag is enabled (default true). Note: this is the
+        // user setting; the effective request is wantsIme().
+        bool isImeEnabled() const;
+        // Whether the window should keep the platform IME enabled while this widget is focused.
+        // Default: IME enabled flag && widget enabled && WantsSoftKeyboard().
+        virtual bool wantsIme() const;
+
         // Touch events (multi-touch) - mobile
         // Override only for multi-finger gestures;
         // single-finger taps are synthesized into mouse events, so overriding mouse callbacks suffices.
@@ -894,6 +907,13 @@ namespace Kit {
 
         // IME character commit (WM_IME_CHAR; used by IMEs without a composition flow). ch = UTF-16 code unit
         virtual bool OnImeChar(wchar_t ch) { (void)ch; return false; }
+
+        // IME committed text (UTF-8), committed as one logical segment (preedit cleared).
+        // Platform-neutral commit entry used by X11/Wayland, where a commit can carry a
+        // multi-character string that must be inserted as one undo step.
+        // The default decodes the UTF-8 and forwards each code point to OnImeChar so
+        // existing widgets that only implement OnImeChar keep working.
+        virtual bool OnImeCommitText(const std::string& text);
 
         // Makes this widget auto-fill the window client area (top-level widgets only);
         // on = true enables (default), false disables.
@@ -1311,6 +1331,7 @@ namespace Kit {
         std::string tooltipIcon_;                         // Tooltip icon path (optional)
 
         bool focusable_ = false;                          // Focus eligibility (SetFocusable; moves with value)
+        bool imeEnabled_ = true;                          // Widget::SetImeEnabled flag (default true; moves with value)
         bool focused_ = false;                            // Whether focus is held (only Window::setFocused writes it)
         bool disabled_ = false;                           // Disabled state (SetEnabled; user setting, moves with value)
         bool styled_ = false;                             // Whether the user Set a style (theme injection at attach defers to it; moves with value)

@@ -1025,6 +1025,11 @@ namespace Kit {
 		// Implementation in Zekit.cpp; storage lives in Impl, an incomplete type here.
 		void adoptTop(std::unique_ptr<Widget> p);
 
+		// Pushes the focused widget's IME wish (Widget::wantsIme()) to the platform
+		// window (enable/disable IME context). Called on focus changes and from
+		// Widget::SetImeEnabled when the widget already holds focus.
+		void syncPlatformIme();
+
 		// True after Close()/destruction (or while closing): widget-state edits stay allowed,
 		// but redraw/layout requests are dropped and new top-level widgets are rejected.
 		bool hostUnavailable() const;

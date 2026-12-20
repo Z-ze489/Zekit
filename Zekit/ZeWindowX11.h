@@ -93,6 +93,7 @@ namespace Plat {
 		void SetDarkTitleBar(bool dark) override;
 		void SetBackdropColor(unsigned int rgb) override;
 		void SetImeSpot(float x, float lineTop, float lineBottom) override;
+		void SetImeEnabled(bool on) override;
 
   // ---- Clipboard (X11 Selection protocol; see implementation notes in ZeWindowX11.cpp) ----
 		std::string GetClipboardText() override;
