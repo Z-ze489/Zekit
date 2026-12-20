@@ -382,34 +382,45 @@ namespace ftw {
             return 0;
         }
 
-        void ScanSystemFonts(std::vector<std::string>& out, std::size_t maxCount) {
-            struct Hit { int score; std::string path; };
-            std::vector<Hit> hits;
-            std::error_code ec;
-
-            for (const char* root : kFontScanRoots) {
-                if (!std::filesystem::is_directory(root, ec)) continue;
-
-                std::filesystem::recursive_directory_iterator it(
-                    root, std::filesystem::directory_options::skip_permission_denied, ec);
-                const std::filesystem::recursive_directory_iterator end;
-
-                for (; it != end; it.increment(ec)) {
-                    if (ec) { ec.clear(); continue; }
-                    const int score = ScoreFontFile(it->path());
-                    if (score > 0) hits.push_back({ score, it->path().string() });
+        const std::vector<std::string>& CachedSystemFonts() {
+            // The font directories do not change during a process lifetime;
+            // scanning them on every createDefaultFontFaces call is pure overhead
+            // (many MarkdownUI font sizes / DPI changes create face sets).
+            static const std::vector<std::string> kCached = [] {
+                struct Hit { int score; std::string path; };
+                std::vector<Hit> hits;
+                std::error_code ec;
+                for (const char* root : kFontScanRoots) {
+                    if (!std::filesystem::is_directory(root, ec)) continue;
+                    std::filesystem::recursive_directory_iterator it(
+                        root, std::filesystem::directory_options::skip_permission_denied, ec);
+                    const std::filesystem::recursive_directory_iterator end;
+                    for (; it != end; it.increment(ec)) {
+                        if (ec) { ec.clear(); continue; }
+                        const int score = ScoreFontFile(it->path());
+                        if (score > 0) hits.push_back({ score, it->path().string() });
+                    }
                 }
-            }
+                std::sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) {
+                    if (a.score != b.score) return a.score > b.score;
+                    return a.path < b.path;
+                });
+                std::vector<std::string> out;
+                for (const Hit& h : hits) {
+                    if (std::find(out.begin(), out.end(), h.path) == out.end())
+                        out.push_back(h.path);
+                }
+                return out;
+            }();
+            return kCached;
+        }
 
-            std::sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) {
-                if (a.score != b.score) return a.score > b.score;
-                return a.path < b.path;
-            });
-
-            for (const Hit& h : hits) {
+        void ScanSystemFonts(std::vector<std::string>& out, std::size_t maxCount) {
+            const std::vector<std::string>& cached = CachedSystemFonts();
+            for (const std::string& path : cached) {
                 if (out.size() >= maxCount) break;
-                if (std::find(out.begin(), out.end(), h.path) != out.end()) continue;
-                out.push_back(h.path);
+                if (std::find(out.begin(), out.end(), path) != out.end()) continue;
+                out.push_back(path);
             }
         }
 #endif

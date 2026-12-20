@@ -65,6 +65,49 @@ namespace Rhi {
             return tex;
         }
 
+        bool SupportsUpdateRGBA() const override { return true; }
+
+        bool UpdateRGBA(uint32_t tex, int x, int y, int w, int h,
+            const uint8_t* pixels, int pitch, bool bgra) override {
+            if (!tex || !pixels || w <= 0 || h <= 0) return false;
+            GLuint t = tex;
+            glBindTexture(GL_TEXTURE_2D, t);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            if (pitch != 4 * w)
+                glPixelStorei(GL_UNPACK_ROW_LENGTH, pitch / 4);
+#if ZEKIT_GL_IS_GLES
+            std::vector<uint8_t> swizzled;
+            const uint8_t* src = pixels;
+            if (bgra) {
+                swizzled.assign(pixels, pixels + static_cast<size_t>(pitch) * h);
+                for (int row = 0; row < h; ++row) {
+                    uint8_t* px = swizzled.data() + static_cast<size_t>(row) * pitch;
+                    for (int col = 0; col < w; ++col) {
+                        uint8_t* p = px + col * 4;
+                        uint8_t tmp = p[0]; p[0] = p[2]; p[2] = tmp;
+                    }
+                }
+                src = swizzled.data();
+            }
+            glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, w, h,
+                GL_RGBA, GL_UNSIGNED_BYTE, src);
+#else
+            glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, w, h,
+                bgra ? GL_BGRA : GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+#endif
+            glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+            return glGetError() == GL_NO_ERROR;
+        }
+
+        bool SetNearestFilter(uint32_t tex) override {
+            if (!tex) return false;
+            GLuint t = tex;
+            glBindTexture(GL_TEXTURE_2D, t);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            return glGetError() == GL_NO_ERROR;
+        }
+
         void Destroy(uint32_t tex) override {
             if (!tex) return;
             GLuint t = tex;

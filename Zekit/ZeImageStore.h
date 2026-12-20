@@ -41,6 +41,33 @@ namespace Kit {
         /// The cache key includes the target size so different sizes never alias.
         ImageHandle Load(std::string_view path, uint32_t targetWidth, uint32_t targetHeight);
 
+        /// @brief Creates a mutable RGBA8 texture not associated with a file path.
+        /// Used by runtime-created atlases (e.g. text glyph atlases); update it with UpdateTextureRgba.
+        /// @return ImageHandle (> 0), or 0 when no texture backend is attached yet.
+        ImageHandle CreateMutableRgba(int width, int height);
+
+        /// @brief Whether the attached texture backend supports in-place texture updates.
+        bool SupportsTextureUpdate() const;
+
+        /// @brief Requests nearest-neighbor sampling for a texture; false when unsupported.
+        bool SetTextureNearest(ImageHandle handle);
+
+        /// @brief Updates a sub-rectangle of a texture created by CreateMutableRgba.
+        /// @return true when the backend applied the update; false for unsupported sinks or bad params.
+        bool UpdateTextureRgba(ImageHandle handle, int x, int y, int w, int h,
+            const unsigned char* rgba, int pitch);
+
+        /// @brief Uploads already-decoded RGBA8 pixels into the cache under an explicit key.
+        /// Used by asynchronous image loaders that decode off the UI thread and only
+        /// upload the texture while the render context is current (inside Paint).
+        /// @param key Cache key; callers should prefix it (e.g. ":mdui:") so it cannot collide with file paths.
+        /// @param width,height Pixel dimensions (> 0).
+        /// @param rgba Tight or padded RGBA8888 pixel data, top row first.
+        /// @param stride Bytes per row (>= width * 4).
+        /// @return Texture handle (> 0), or 0 on failure/negative-cache hit.
+        ImageHandle LoadDecodedRgba(const std::string& key, int width, int height,
+            const unsigned char* rgba, int stride);
+
         /// @brief Gets an image from memory bytes: returns directly on cache hit, otherwise decodes + uploads the texture
         /// @param key Cache key; recommend a pseudo-path prefixed with ":xxx:" to avoid colliding with real file paths
         /// @return Texture handle (>0); returns 0 on decode failure or empty bytes

@@ -1217,6 +1217,9 @@ namespace Kit {
 	} // namespace Screen
 }
 
+// Aggregated widget header: Markdown rich-document control.
+#include "ZeMarkdownUI.h"
+
 // Application entry helpers (ZEKIT_GUI_APP / ZEKIT_CONSOLE_APP / Kit::RunApp).
 // Included last: ZeApp.h includes this header when used standalone.
 #include "ZeApp.h"

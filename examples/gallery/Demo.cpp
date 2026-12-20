@@ -60,6 +60,7 @@
 #include <ZeTextArea.h>
 #include <ZeCodeEditor.h>
 #include <ZeRichText.h>
+#include <ZeMarkdownUI.h>
 
 #include <ZeComboBox.h>
 #include <ZeEditableComboBox.h>
@@ -164,12 +165,12 @@ namespace {
     //  One list, used by three places: the tab view, the sidebar and the
     //  "Controls" menu. Adding a page means touching this array only.
 
-    constexpr int kPageCount = 7;
+    constexpr int kPageCount = 8;
 
     const char* const kPageEn[kPageCount] = {
-        "Basic", "Text", "Pickers", "Containers", "Overlays", "Charts", "Window" };
+        "Basic", "Text", "Pickers", "Containers", "Overlays", "Charts", "Window", "Markdown" };
     const char* const kPageZh[kPageCount] = {
-        "基础视觉", "文本与编辑", "选择器", "容器与导航", "浮层与对话", "图表与布局", "窗口" };
+        "基础视觉", "文本与编辑", "选择器", "容器与导航", "浮层与对话", "图表与布局", "窗口", "Markdown 文档" };
 
     // -----------------------------------------------------------------------
     //  Fixed colours
@@ -1203,6 +1204,7 @@ void Demo::BuildBody() {
     side.AddItem(Tr("Overlays \u00B7 6", "浮层与对话 \u00B7 6"));
     side.AddItem(Tr("Charts \u00B7 6", "图表与布局 \u00B7 6"));
     side.AddItem(Tr("Window \u00B7 9", "窗口 \u00B7 9"));
+    side.AddItem(Tr("Markdown \u00B7 1", "Markdown 文档 \u00B7 1"));
     side.SetCurrentItem(0);
 
     // ---- Content area ----
@@ -1229,6 +1231,7 @@ void Demo::BuildBody() {
     BuildOverlayPage(*tv.tabContent(idx[4]));
     BuildChartPage(*tv.tabContent(idx[5]));
     BuildWindowPage(*tv.tabContent(idx[6]));
+    BuildMarkdownPage(*tv.tabContent(idx[7]));
 
     // Sidebar <-> tab view stay in sync; both sides capture the other's stable
     // in-tree pointer.
@@ -1310,6 +1313,7 @@ void Demo::RelocalizeComposite() {
             Tr("Overlays \u00B7 6", "浮层与对话 \u00B7 6"),
             Tr("Charts \u00B7 6", "图表与布局 \u00B7 6"),
             Tr("Window \u00B7 9", "窗口 \u00B7 9"),
+            Tr("Markdown \u00B7 1", "Markdown 文档 \u00B7 1"),
             });
         side_->SetCurrentItem(tabs_ ? tabs_->currentIndex() : 0);
     }
@@ -2553,6 +2557,45 @@ void Demo::BuildChartPage(Kit::Panel& page) {
             dockPanel->SetPaneTitle(*c2, Tr("Properties", "属性"));
             });
         Cap(c, "Drag to dock; can tear off into a floating window", "可拖拽停靠 · 可撕离成浮窗");
+    }
+}
+
+// ===========================================================================
+//  Tab 8 — Markdown rich document
+// ===========================================================================
+
+void Demo::BuildMarkdownPage(Kit::Panel& page) {
+    Kit::VBoxLayout& content = Scrolled(page);
+    Kit::HBoxLayout& r1 = Row(content, 14.0f);
+    {
+        Kit::Card& c = NewCard(r1, "Markdown UI", "Markdown 文档",
+            "ZeMarkdownUI.h \u00B7 200+");
+        Kit::MarkdownUI& md = c.AddChild(Kit::MarkdownUI());
+        md.SetSize(0.0f, 460.0f);
+        md.SetMinHeight(460.0f);
+        md.SetMarkdown(
+            "# Markdown UI\n\n"
+            "A self-contained rich document control: **bold**, *italic*, ~~strike~~, "
+            "`inline code`, [links](https://example.com) and soft\nline breaks.\n\n"
+            "## Lists and tasks\n\n"
+            "- First item\n"
+            "  - Nested item\n"
+            "- [x] Completed task\n"
+            "- [ ] Open task\n\n"
+            "1. Ordered one\n"
+            "2. Ordered two\n\n"
+            "```cpp\n"
+            "int answer = 42;\n"
+            "const char* text = \"code blocks keep indentation and scroll horizontally\";\n"
+            "```\n\n"
+            "| Feature | State |\n"
+            "|:--------|------:|\n"
+            "| Selection | drag |\n"
+            "| Copy | Ctrl+C |\n\n"
+            "> Quotes, horizontal rules, GFM tables and async images are supported.\n\n"
+            "---\n");
+        Cap(c, "Drag to select, Ctrl+C to copy, wheel / scrollbar / keys to scroll",
+            "拖拽选择、Ctrl+C 复制、滚轮 / 滚动条 / 键盘滚动");
     }
 }
 

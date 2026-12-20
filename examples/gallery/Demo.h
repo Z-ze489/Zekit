@@ -69,6 +69,9 @@ private:
     // the card's readout line and the status bar.
     void BuildWindowPage(Kit::Panel& page);
 
+    // Tab 8: Markdown rich document widget (ZeMarkdownUI).
+    void BuildMarkdownPage(Kit::Panel& page);
+
     // Re-apply strings on widgets that are not plain text holders
     // (tab titles, sidebar items, status bar sections, menus).
     void RelocalizeComposite();

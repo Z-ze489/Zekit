@@ -156,6 +156,16 @@ namespace Kit {
         AppendQuadClipped(a, b, d, e, 0, false);
     }
 
+    void FrameCollector::AddFlatRect(float x, float y, float w, float h, const Color4f& c) {
+        if (w <= 0.f || h <= 0.f || c.a <= 0.f) return;
+        const Color4f sc = OpacityScaled(c);
+        const UIVertex a{ x,       y,       sc.r, sc.g, sc.b, sc.a, 0, 0, 0, 0, 0, 0, 0.f };
+        const UIVertex b{ x,       y + h,   sc.r, sc.g, sc.b, sc.a, 0, 0, 0, 0, 0, 0, 0.f };
+        const UIVertex d{ x + w,   y + h,   sc.r, sc.g, sc.b, sc.a, 0, 0, 0, 0, 0, 0, 0.f };
+        const UIVertex e{ x + w,   y,       sc.r, sc.g, sc.b, sc.a, 0, 0, 0, 0, 0, 0, 0.f };
+        AppendQuadClipped(a, b, d, e, 0u, false);
+    }
+
     void FrameCollector::AddRectUnclipped(float x, float y, float w, float h,
         const Color4f& c, float radius) {
         if (w <= 0.f || h <= 0.f) return;
@@ -616,6 +626,21 @@ namespace Kit {
         if (!handle) return false;
 
         return AddImageHandle(handle, x, y, w, h, mode, hAlign, vAlign, tint);
+    }
+
+    bool FrameCollector::AddCoverageQuad(ImageHandle handle,
+        float x, float y, float w, float h,
+        float u0, float v0, float u1, float v1,
+        const Color4f& color) {
+        if (!images_ || handle == 0 || w <= 0.0f || h <= 0.0f) return false;
+        const BackgroundImage* img = images_->Get(handle);
+        if (!img || !img->handle) return false;
+        const Color4f sc = OpacityScaled(color);
+        const UIVertex a{ x,       y,       sc.r, sc.g, sc.b, sc.a, u0, v0, 0, 0, 0, 0, 0.f };
+        const UIVertex b{ x,       y + h,   sc.r, sc.g, sc.b, sc.a, u0, v1, 0, 0, 0, 0, 0.f };
+        const UIVertex c{ x + w,   y + h,   sc.r, sc.g, sc.b, sc.a, u1, v1, 0, 0, 0, 0, 0.f };
+        const UIVertex d{ x + w,   y,       sc.r, sc.g, sc.b, sc.a, u1, v0, 0, 0, 0, 0, 0.f };
+        return AppendQuadClipped(a, b, c, d, img->handle, false);
     }
 
     bool FrameCollector::AddImageHandle(ImageHandle handle,

@@ -66,6 +66,10 @@ namespace Kit {
 
         void AddRect(float x, float y, float w, float h, const Color4f& c, float radius = 0.0f);
 
+        // Axis-aligned solid rectangle without the SDF shape path (faster on
+        // software rasterizers for large fills / hairlines / selection).
+        void AddFlatRect(float x, float y, float w, float h, const Color4f& c);
+
         // Same as AddRect but ignores the active clip (focus rings that peek 2px outside a layout box).
         void AddRectUnclipped(float x, float y, float w, float h, const Color4f& c, float radius = 0.0f);
 
@@ -158,6 +162,14 @@ namespace Kit {
             BgImageHAlign   hAlign = BgImageHAlign::Center,
             BgImageVAlign   vAlign = BgImageVAlign::Middle,
             const Color4f& tint = Color4f::White());
+
+        // Append a textured quad with explicit UVs using the grayscale coverage path
+        // (texture .r multiplies the vertex color alpha). Used by text atlases so many
+        // glyphs sharing one texture collapse into a single batch.
+        bool AddCoverageQuad(ImageHandle handle,
+            float x, float y, float w, float h,
+            float u0, float v0, float u1, float v1,
+            const Color4f& color);
 
         // Append an image by resolved handle (atlases, or a reused texture).
         // handle comes from ImageStore::Load. Returns true when appended;

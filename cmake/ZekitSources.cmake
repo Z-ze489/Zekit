@@ -101,6 +101,10 @@ function(zekit_collect_sources PLATFORM out_var)
     if(NOT "${ZEKIT_SRC}/ZeLog.cpp" IN_LIST _cpp)
         list(APPEND _cpp "${ZEKIT_SRC}/ZeLog.cpp")
     endif()
+    # Markdown document widget: explicitly listed alongside the cross-platform glob.
+    if(NOT "${ZEKIT_SRC}/ZeMarkdownUI.cpp" IN_LIST _cpp)
+        list(APPEND _cpp "${ZEKIT_SRC}/ZeMarkdownUI.cpp")
+    endif()
 
     set(_result "")
     foreach(_f IN LISTS _cpp)

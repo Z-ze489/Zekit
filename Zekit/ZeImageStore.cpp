@@ -4,6 +4,7 @@
 #include "include/ZeImageDecoder.h"
 #include "include/ZeLog.h"
 
+#include <cstring>
 #include <iostream>
 #include <string>
 
@@ -79,6 +80,61 @@ namespace Kit {
             return 0;
         }
 
+        return Commit(key, bmp);
+    }
+
+    ImageHandle ImageStore::CreateMutableRgba(int width, int height) {
+        if (!sink_ || width <= 0 || height <= 0) return 0;
+        std::vector<unsigned char> zeros(static_cast<size_t>(width) * height * 4u, 0);
+        const uint32_t tex = sink_->CreateRGBA(width, height, zeros.data(), width * 4, false);
+        if (!tex) return 0;
+        const ImageHandle handle = next_++;
+        entries_.push_back(Entry{
+            BackgroundImage{ tex, width, height },
+            ":mutable:" + std::to_string(handle) });
+        return handle;
+    }
+
+    bool ImageStore::SupportsTextureUpdate() const {
+        return sink_ != nullptr && sink_->SupportsUpdateRGBA();
+    }
+
+    bool ImageStore::SetTextureNearest(ImageHandle handle) {
+        if (!sink_ || handle == 0 || handle > entries_.size()) return false;
+        const BackgroundImage& img = entries_[handle - 1].img;
+        if (!img.handle) return false;
+        return sink_->SetNearestFilter(img.handle);
+    }
+
+    bool ImageStore::UpdateTextureRgba(ImageHandle handle, int x, int y, int w, int h,
+        const unsigned char* rgba, int pitch) {
+        if (!sink_ || !rgba || w <= 0 || h <= 0 || handle == 0 || handle > entries_.size())
+            return false;
+        const BackgroundImage& img = entries_[handle - 1].img;
+        if (!img.handle) return false;
+        if (x < 0 || y < 0 || x + w > img.width || y + h > img.height) return false;
+        return sink_->UpdateRGBA(img.handle, x, y, w, h, rgba, pitch, false);
+    }
+
+    ImageHandle ImageStore::LoadDecodedRgba(const std::string& key, int width, int height,
+        const unsigned char* rgba, int stride) {
+        if (key.empty() || !rgba || width <= 0 || height <= 0 || stride < width * 4)
+            return 0;
+
+        auto it = byPath_.find(key);
+        if (it != byPath_.end()) return it->second;
+
+        Bitmap bmp;
+        bmp.width = static_cast<uint32_t>(width);
+        bmp.height = static_cast<uint32_t>(height);
+        bmp.format = PixelFormat::RGBA8888;
+        bmp.stride = static_cast<uint32_t>(width) * 4u;
+        bmp.pixels.resize(static_cast<std::size_t>(bmp.stride) * bmp.height);
+        for (int y = 0; y < height; ++y) {
+            std::memcpy(bmp.pixels.data() + static_cast<std::size_t>(y) * bmp.stride,
+                        rgba + static_cast<std::size_t>(y) * static_cast<std::size_t>(stride),
+                        bmp.stride);
+        }
         return Commit(key, bmp);
     }
 
