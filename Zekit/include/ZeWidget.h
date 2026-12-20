@@ -17,6 +17,7 @@
 #include "ZeFlexStyle.h"    // AlignItems and other enums (for the child alignSelf property)
 #include "ZeCursorKind.h"   // Kit::Cursor (mouse cursor declaration, see SetCursor below)
 #include "ZeAnimation.h"    // Easing / Animation / AnimationGroup (widget animation API)
+#include "ZeDragDrop.h"     // Widget drag source / drop target protocol
 
 namespace Kit {
     class Window;
@@ -73,7 +74,7 @@ namespace Kit {
     using ColorSlot = ColorTarget;
     using ColorRole = ColorTarget;
 
-    class Widget {
+    class Widget : public DragSource, public DropTarget {
     public:
         using ColorTarget = Kit::ColorTarget;
         using ColorSlot = Kit::ColorTarget;
@@ -206,6 +207,99 @@ namespace Kit {
             if (rejectIfMovedFrom(__func__)) return;
             onFileDrop_ = std::move(cb);
         }
+
+        // -------------------------------------------------------------------
+        // Widget-to-widget drag and drop (see ZeDragDrop.h)
+        // -------------------------------------------------------------------
+        // A widget is inert until enabled: SetDragEnabled(true) makes it a drag source,
+        // SetDropTypes(...) makes it a drop target. Window drives at most one active drag,
+        // Esc cancels, and cross-window drags are not supported.
+
+        /// @brief Enables / disables this widget as a drag source (default off)
+        void SetDragEnabled(bool on) override;
+        /// @brief Whether this widget is currently a drag source
+        bool isDragEnabled() const override;
+
+        /// @brief Fixed payload returned when a drag starts (clears builder / OnDragBegin)
+        void SetDragPayload(DragPayload payload) override;
+        /// @brief Payload builder called when a drag starts
+        void SetDragPayload(std::function<DragPayload()> builder) override;
+        /// @brief OnDragBegin callback (context-aware); return the payload for this drag
+        void SetOnDragBegin(std::function<DragPayload(DragContext&)> cb) override;
+        /// @brief OnDragBegin callback (no-argument form)
+        void SetOnDragBegin(std::function<DragPayload()> cb) override;
+
+        /// @brief Custom preview painter; empty restores the default widget snapshot
+        void SetDragPreview(DragPreviewPainter painter) override;
+        /// @brief Uses a snapshot of `widget` as the preview; pointer must stay valid during the drag
+        void SetDragPreviewFromWidget(const Widget& widget) override;
+        /// @brief Restores the default preview (snapshot of the source widget)
+        void ClearDragPreview() override;
+        /// @brief Whether a custom preview painter or preview widget is configured
+        bool hasDragPreview() const override;
+
+        /// @brief Pointer travel (pixels) before a press turns into a drag (default 4)
+        void SetDragThreshold(float pixels) override;
+        /// @brief Current drag gesture threshold in pixels
+        float dragThreshold() const override;
+
+        /// @brief Declares accepted payload types (empty = accept all) and enables drop targeting
+        void SetDropTypes(std::vector<std::string> types) override;
+        /// @brief Accepted payload types (empty = accept all; empty reference when not a target)
+        const std::vector<std::string>& dropTypes() const override;
+        /// @brief Whether this widget has been enabled as a drop target
+        bool isDropTarget() const {
+            if (rejectIfMovedFrom(__func__)) return false;
+            return dropTargetEnabled_;
+        }
+
+        /// @brief Enables / disables drop targeting (disabling clears the accepted type list)
+        void SetDropEnabled(bool on);
+
+        /// @brief Default effect offered while a drag hovers this target (default Move)
+        void SetDropEffect(DropEffect effect) override;
+        /// @brief Current default drop effect
+        DropEffect dropEffect() const override;
+
+        /// @brief Sets the drop indicator shown while this target is active
+        void SetDropIndicator(const DropIndicator& indicator) override;
+        /// @brief Convenience overload: switches only the indicator style
+        void SetDropIndicator(DropIndicatorStyle style) override;
+        /// @brief Current drop indicator
+        const DropIndicator& dropIndicator() const override;
+        /// @brief Replaces default indicator painting with a custom painter (empty restores default)
+        void SetDropIndicatorPainter(DropIndicatorPainter painter) override;
+        /// @brief Whether a payload type is accepted by this target
+        bool acceptsDropType(const std::string& type) const override;
+
+        /// @brief Builds the payload for a starting drag; derived widgets override to add defaults
+        virtual DragPayload buildDragPayload(DragContext& ctx);
+
+        /// @brief Default DragEnter: accepts when the payload type matches; derived widgets override
+        bool OnDragEnter(DragContext& ctx) override;
+        /// @brief Default DragOver: keeps accepting while the type matches; derived widgets override
+        bool OnDragOver(DragContext& ctx) override;
+        /// @brief Default DragLeave: no-op; derived widgets override to clear indicators
+        void OnDragLeave(DragContext& ctx) override;
+        /// @brief Default Drop: calls the derivation-free drop callback when set; derived widgets override
+        bool OnDrop(DragContext& ctx) override;
+
+        /// @brief Derivation-free widget drop callback (used by the default OnDrop).
+        /// @note Receives the active DragContext; empty clears. Ignored if a subclass overrides OnDrop.
+        void SetOnWidgetDrop(std::function<bool(DragContext&)> cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+            onWidgetDrop_ = std::move(cb);
+        }
+
+        /// @brief Whether a measured drag gesture may start at client point (x, y) (default yes).
+        /// @note ListView/TreeView use it to ignore presses on scrollbars or empty areas.
+        virtual bool allowDragStartAt(float x, float y) const { (void)x; (void)y; return true; }
+
+        /// @brief Widget whose pixels are snapshotted for the default drag preview (default this)
+        virtual const Widget* dragPreviewWidgetFor(const DragContext& ctx) const { (void)ctx; return this; }
+
+        /// @brief Called on the source when a drag finishes (dropped) or is cancelled
+        virtual void OnDragEnd(bool dropped) { (void)dropped; }
 
         // Declares "what cursor to show while the mouse hovers this widget" (default Cursor::Arrow).
         // Declaration only: Window translates the hit widget's cursor to Plat::IWindow::SetMouseCursor after hit testing on mouse move.
@@ -1429,6 +1523,21 @@ namespace Kit {
         // Widget is a movable value; the member travels with the move
         // constructor.
         std::function<void(const std::vector<std::string>&)> onFileDrop_;
+
+        // ---- Widget-to-widget drag and drop ----
+        bool dragEnabled_ = false;                    /// < Drag source enabled
+        float dragThreshold_ = 4.0f;                  /// < Pixels of travel before press becomes drag
+        DragPayload dragPayload_;                     /// < Fixed drag payload
+        std::function<DragPayload()> dragPayloadBuilder_; /// < Payload builder
+        std::function<DragPayload(DragContext&)> dragBeginCb_; /// < OnDragBegin (context form)
+        DragPreviewPainter dragPreviewPainter_;       /// < Custom preview painter
+        const Widget* dragPreviewWidget_ = nullptr;   /// < Preview snapshot widget (nullptr = source itself)
+        bool dropTargetEnabled_ = false;              /// < Drop target enabled by SetDropTypes
+        std::vector<std::string> dropTypes_;          /// < Accepted payload types (empty = all)
+        DropEffect dropEffect_ = DropEffect::Move;    /// < Default offered effect
+        DropIndicator dropIndicator_;                 /// < Indicator shown while active
+        DropIndicatorPainter dropIndicatorPainter_;   /// < Custom indicator painter
+        std::function<bool(DragContext&)> onWidgetDrop_; /// < Derivation-free drop callback
     };
 
     // As<T> downcasts the Widget& received in event callbacks to a concrete widget type.

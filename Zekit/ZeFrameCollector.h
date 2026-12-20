@@ -211,6 +211,10 @@ namespace Kit {
         // so this yields the same batch split as individual RegisterBatch calls.
         void AppendFragment(const Fragment& f);
 
+        // Merge a fragment with a translation and an extra alpha multiplier (drag preview overlay).
+        // Positions and SDF centers are translated; all vertex alphas are multiplied by alphaMul; batches re-coalesced.
+        void AppendFragmentTranslated(const Fragment& f, float dx, float dy, float alphaMul);
+
         // Append another collector's geometry translated by (dx, dy); positions and SDF centers move, all other data is kept.
         // Used by the built-in canvas surface to map host client coordinates into the canvas-local surface.
         void AppendTranslated(const FrameCollector& src, float dx, float dy);

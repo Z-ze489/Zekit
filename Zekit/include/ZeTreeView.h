@@ -160,6 +160,39 @@ namespace Kit {
         void SetReadOnly(bool ro);
         bool isReadOnly() const { return readOnly_; }
 
+        // -------------------------------------------------------------------
+        // Drag reorder (including reparenting)
+        // -------------------------------------------------------------------
+
+        /// @brief Enables built-in drag reorder (drag nodes, insertion line / highlight, drop moves the node); default off
+        /// @note Enabling makes the tree a drag source with payload type "item" and a drop target for "item".
+        ///       Dropping on the middle of a row makes the node a child of that row; dropping on the upper /
+        ///       lower quarter inserts it before / after the row as a sibling.
+        void SetReorderEnabled(bool on);
+        /// @brief Whether drag reorder is enabled
+        bool isReorderEnabled() const { return reorderEnabled_; }
+
+        /// @brief Sets the reorder callback (payload form: moved node id, new parent id (-1 = root))
+        /// @note Fired once per successful drop after the tree data has already been updated.
+        void SetOnReorder(std::function<void(int, int)> cb) { if (rejectIfMovedFrom(__func__)) return; onReorder_ = std::move(cb); }
+        /// @brief Sets the reorder callback (sender form: self, moved node id, new parent id)
+        void SetOnReorder(SelfAction2<int, int> cb) { if (rejectIfMovedFrom(__func__)) return; selfOnReorder_ = std::move(cb); }
+
+        /// @brief Position of a node among its siblings (roots included); -1 if out of range
+        int siblingIndex(int id) const;
+        /// @brief Ordered direct children of a node (parentId = -1 returns roots in display order)
+        std::vector<int> childNodes(int parentId) const;
+
+        // Built-in reorder drop handling
+        bool OnDragEnter(DragContext& ctx) override;
+        bool OnDragOver(DragContext& ctx) override;
+        void OnDragLeave(DragContext& ctx) override;
+        bool OnDrop(DragContext& ctx) override;
+        bool allowDragStartAt(float x, float y) const override;
+        const Widget* dragPreviewWidgetFor(const DragContext& ctx) const override;
+        void OnDragEnd(bool dropped) override;
+        DragPayload buildDragPayload(DragContext& ctx) override;
+
         // Appearance
 
         /// @brief Row height (pixels, must be > 0)
@@ -221,10 +254,23 @@ namespace Kit {
             IconGlyph icon = IconGlyph::None;  /// < Leading glyph
             bool iconColorSet = false;          /// < Per-node icon color override active
             Color4f iconColor{};                /// < Per-node icon color override
+            std::vector<int> children;          /// < Direct child node ids in display order
         };
 
-        /// @brief Builds all row widgets from nodes_ (clears and rebuilds; used only on Add/Clear)
+        /// @brief Builds all row widgets from nodes_ in tree order (clears and rebuilds)
         void rebuildRows();
+        /// @brief Recomputes depth for every node from the parent/children links
+        void refreshDepths();
+        /// @brief Removes node id from its old parent's child list (or roots_)
+        void detachFromParent(int id);
+        /// @brief Whether `ancestor` is an ancestor of `id` (or equals it)
+        bool isAncestorOrSelf(int ancestor, int id) const;
+        /// @brief Shared Enter/Over handler: validates payload, computes drop target + indicator
+        bool updateReorderDrop(DragContext& ctx);
+        /// @brief Fires reorder callbacks (payload form first, sender form after)
+        void notifyReorder(int nodeId, int newParent);
+        /// @brief Clears built-in drop hover state and indicator
+        void clearDropState();
         /// @brief Whether the node is visible right now (all ancestors expanded)
         bool nodeVisible(int id) const;
         /// @brief Recomputes visibility of every row widget + refreshes visible_ (call after expansion state changes)
@@ -269,8 +315,17 @@ namespace Kit {
 
         // ---- Data ----
         std::vector<Node>    nodes_;
+        std::vector<int>     roots_;     /// < Root node ids in display order
         std::vector<int>     visible_;   /// < Visible node ids (in display order)
         std::vector<Widget*> rows_;      /// < Row widgets (one-to-one with nodes_)
+
+        // ---- Drag reorder state ----
+        bool reorderEnabled_ = false;
+        int  dropTargetNode_ = -1;       /// < Row node under the pointer while dragging
+        int  dropMode_ = 0;              /// < 1 = before, 2 = into (child), 3 = after
+        int  dropNewParent_ = -1;        /// < Validated resulting parent id
+        int  dropNewIndex_ = -1;         /// < Validated resulting sibling index
+        bool dropValid_ = false;
 
         // ---- Selection state ----
         int selected_ = -1;
@@ -319,6 +374,8 @@ namespace Kit {
         SelfAction2<int, std::string> onRenamed_;
         SelfAction1<int> onAct_;
         SelfAction       onActSelf_;
+        std::function<void(int, int)> onReorder_;
+        SelfAction2<int, int>         selfOnReorder_;
     };
 
 } // namespace Kit

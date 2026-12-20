@@ -15,6 +15,8 @@
 #include "ZeFontRenderer.h"
 #include "ZeImageStore.h"
 #include "include/ZeLayoutBase.h"
+#include "include/ZeScrollView.h"
+#include "ZeDragDropInternal.h"
 #include "include/ZeTooltip.h"
 #include "include/ZeCanvasView.h"
 #include "include/ZePopupHost.h"
@@ -872,6 +874,34 @@ namespace Kit {
 
         std::vector<std::string> m_dropFiles;
 
+        // ---- Widget-to-widget drag state (one active drag per window) ----
+        struct DragState {
+            bool active = false;
+            Widget* source = nullptr;
+            Widget* target = nullptr;
+            DragContext ctx;
+            bool hasPreview = false;
+            bool customPreview = false;
+            DragPreviewPainter previewPainter;
+            FrameCollector::Fragment previewFrag;
+            float previewOriginX = 0.0f;
+            float previewOriginY = 0.0f;
+            float previewW = 0.0f;
+            float previewH = 0.0f;
+            bool autoTickPrimed = false;
+            std::chrono::steady_clock::time_point lastAutoTick{};
+        };
+        DragState m_drag;
+        Widget* m_dragCallbackWidget = nullptr;   /// < Guarded raw pointer cleared on detach during callbacks
+        float m_pressX = 0.0f;
+        float m_pressY = 0.0f;
+        bool  m_pressValid = false;
+
+        bool widgetAlive(const Widget* w) const {
+            if (!w) return false;
+            return isAliveInWindow(w);
+        }
+
         Widget* fileDropTargetAt(float x, float y) {
             if (!m_ownerWindow) return nullptr;
             Widget* hit = m_ownerWindow->hitTestTopmost(x, y);
@@ -1184,6 +1214,8 @@ namespace Kit {
             }
 
             case Plat::EventKind::Close: {
+                // Window close aborts any active widget drag before teardown.
+                if (m_ownerWindow && m_drag.active) m_ownerWindow->abortWidgetDragSilently();
                 // 窗口关闭：放弃尚未完成的尺寸校验，避免析构后读客户区。
                 m_reqChecking = false;
                 const bool programmatic = m_programmaticClose;
@@ -1230,6 +1262,7 @@ namespace Kit {
             }
 
             case Plat::EventKind::MouseLeave:
+                if (m_drag.active) win->finishWidgetDrag(true);
                 m_lastMouseX = -1;
                 m_lastMouseY = -1;
                 WindowAccess::ClearMouse(*win);
@@ -1312,6 +1345,7 @@ namespace Kit {
                 return true;
 
             case Plat::EventKind::Deactivated:
+                if (m_drag.active) win->finishWidgetDrag(true);
                 DismissWindowPopups(*win);
                 WindowAccess::ClearMouse(*win);
                 m_keyDownTarget.fill(nullptr);
@@ -1734,6 +1768,10 @@ namespace Kit {
                 m_redrawPending.store(false, std::memory_order_relaxed);
             }
 
+            // Drag auto-scroll advances once per frame while a widget drag is active.
+            if (m_ownerWindow && m_drag.active)
+                m_ownerWindow->tickWidgetDragAutoScroll();
+
             // L1：新布局轮开始——推进全局版本号，使上一轮的 hint 测量缓存统一失效。
             // 这是保守兜底：即使个别内容变化点漏标，缓存也只会多活一帧而非永久卡旧尺寸；
             // 帧内（布局稳定期）的多次查询则共享本轮缓存，O(n²)→O(n)。
@@ -1793,6 +1831,7 @@ namespace Kit {
                 && m_native->RenderScale() == m_lastPaintRenderScale
                 && !m_canvasRoot
                 && !animActiveThisFrame
+                && !m_drag.active
                 && !m_hoverStale;
 
             if (canEarlySkip) {
@@ -2211,6 +2250,10 @@ namespace Kit {
             for (const OverlayRoot& r : overlayRootsCopy)
                 paintTree(paintTree, r.w, true, r.ancestorFade);
 
+            // Dragged preview and drop indicator are painted above every widget.
+            if (m_ownerWindow && m_drag.active)
+                m_ownerWindow->paintWidgetDragOverlay(fc);
+
             // 记录本帧是否有控件在动画中，供下一帧早退判定（早退分支不修改该标志）。
             m_lastFrameAnimated = (animatingNodes > 0);
 
@@ -2257,6 +2300,7 @@ namespace Kit {
                 && m_frameRequests.load(std::memory_order_relaxed) == 0 // 帧内无新的重绘请求
                 && !m_canvasRoot                                  // 内建画布表面每帧重建子树显示列表
                 && !animActiveThisFrame                           // active animations require a real draw this frame
+                && !m_drag.active                                 // drag overlay must be drawn every frame
                 && !m_redrawPending.load(std::memory_order_acquire);    // 无待处理的重绘请求
 
             if (canSkipFrame) {
@@ -2806,6 +2850,479 @@ namespace Kit {
         return HitTest::Topmost(std::span<Widget* const>(roots.data(), roots.size()), x, y);
     }
 
+    // ===================================================================
+    // Widget-to-widget drag and drop (driven by Window)
+    // ===================================================================
+
+    bool Window::IsDragging() const {
+        return m_impl && m_impl->m_drag.active;
+    }
+
+    const DragContext* Window::ActiveDrag() const {
+        if (!m_impl || !m_impl->m_drag.active) return nullptr;
+        return &m_impl->m_drag.ctx;
+    }
+
+    void Window::CancelDrag() {
+        if (m_impl && m_impl->m_drag.active) {
+            finishWidgetDrag(true);
+            m_impl->frameAfterInput();
+        }
+    }
+
+    bool Window::hasDragPreview() const {
+        return m_impl && m_impl->m_drag.active && m_impl->m_drag.hasPreview;
+    }
+
+    Cursor Window::activeCursor() const {
+        return m_impl ? m_impl->m_cursor : Cursor::Arrow;
+    }
+
+    void Window::captureDragPreviewFragment(const Widget& w, void* outFragment) {
+        if (!m_impl || !outFragment) return;
+        auto* frag = static_cast<FrameCollector::Fragment*>(outFragment);
+        FrameCollector snap;
+        snap.SetFontRenderer(&m_impl->m_fontRenderer);
+        snap.SetImageStore(&m_impl->m_imageStore);
+        snap.SetTheme(&m_impl->m_theme);
+        snap.BeginCapture(*frag);
+        auto paintSub = [&](auto&& self, const Widget* cur) -> void {
+            if (!cur || cur->isMovedFrom()) return;
+            // Paint only visible widgets; hidden subtrees contribute nothing.
+            if (!cur->isVisible()) return;
+            const_cast<Widget*>(cur)->Paint(snap);
+            float cx = 0.0f, cy = 0.0f, cw = 0.0f, ch = 0.0f;
+            const bool clip = cur->clipChildrenRect(cx, cy, cw, ch);
+            if (clip) snap.PushClip(cx, cy, cw, ch);
+            for (const Widget* c : cur->children()) self(self, c);
+            if (clip) snap.PopClip();
+        };
+        paintSub(paintSub, &w);
+        snap.EndCapture(*frag);
+    }
+
+    bool Window::beginWidgetDrag(Widget* source, float x, float y, KeyboardModifiers mods) {
+        if (!m_impl || !source || m_impl->m_drag.active) return false;
+        if (source->isMovedFrom() || !source->isVisible() || !source->isEnabled()) return false;
+
+        DragContext ctx;
+        ctx.source = source;
+        ctx.target = nullptr;
+        ctx.x = x;
+        ctx.y = y;
+        ctx.startX = m_impl->m_pressX;
+        ctx.startY = m_impl->m_pressY;
+        ctx.modifiers = mods;
+
+        DragPayload payload = source->buildDragPayload(ctx);
+        if (payload.empty()) return false;
+        ctx.payload = payload;
+
+        Impl::DragState st;
+        st.active = true;
+        st.source = source;
+        st.ctx = ctx;
+        st.customPreview = static_cast<bool>(source->dragPreviewPainter_);
+        if (st.customPreview) {
+            st.previewPainter = source->dragPreviewPainter_;
+            st.hasPreview = true;
+            st.previewW = source->width();
+            st.previewH = source->height();
+        } else {
+            const Widget* pw = source->dragPreviewWidget_
+                ? source->dragPreviewWidget_
+                : source->dragPreviewWidgetFor(ctx);
+            if (pw && !pw->isMovedFrom()) {
+                st.previewOriginX = pw->x();
+                st.previewOriginY = pw->y();
+                st.previewW = pw->width();
+                st.previewH = pw->height();
+                captureDragPreviewFragment(*pw, &st.previewFrag);
+                st.hasPreview = true;
+            }
+        }
+
+        m_impl->m_drag = std::move(st);
+        resolveWidgetDragTarget(x, y);
+        if (!m_impl->m_drag.active) return false;
+        syncWidgetDragCursor();
+        m_impl->m_drag.autoTickPrimed = false;
+        if (m_impl->m_native && !m_impl->m_native->IsClosed()) {
+            m_impl->m_redrawPending.store(true, std::memory_order_release);
+            m_impl->m_native->RequestRedraw();
+        }
+        return true;
+    }
+
+    void Window::resolveWidgetDragTarget(float x, float y) {
+        if (!m_impl || !m_impl->m_drag.active) return;
+        auto& d = m_impl->m_drag;
+        d.ctx.x = x;
+        d.ctx.y = y;
+
+        // Candidate chain: innermost matching drop target first, walking up the parent chain.
+        std::vector<Widget*> candidates;
+        Widget* hit = hitTestTopmost(x, y);
+        for (Widget* w = hit; w; w = w->parent()) {
+            if (!w->isEnabled() || !w->isVisible() || !w->isDropTarget()) continue;
+            if (!w->acceptsDropType(d.ctx.payload.type)) continue;
+            candidates.push_back(w);
+        }
+
+        Widget* cur = d.target;
+        if (cur && !m_impl->isAliveInWindow(cur)) cur = nullptr;
+
+        auto applyVerdict = [&](Widget* t, const DragContext& c, bool ret) {
+            bool accepted = (ret || c.accepted) && c.effect != DropEffect::None && !c.cancelled;
+            if (!accepted) {
+                d.ctx.target = t;
+                d.ctx.accepted = false;
+                d.ctx.effect = DropEffect::None;
+            } else {
+                d.ctx.target = t;
+                d.ctx.accepted = true;
+                d.ctx.effect = c.effect;
+            }
+        };
+
+        if (cur && !candidates.empty() && cur == candidates.front()) {
+            // Same target: deliver OnDragOver.
+            DragContext ec = d.ctx;
+            ec.target = cur;
+            ec.accepted = false;
+            ec.effect = cur->dropEffect();
+            ec.cancelled = false;
+            m_impl->m_dragCallbackWidget = cur;
+            bool ret = cur->OnDragOver(ec);
+            const bool alive = (m_impl->m_dragCallbackWidget == cur);
+            m_impl->m_dragCallbackWidget = nullptr;
+            if (!m_impl->m_drag.active) return;   // source/target detached during callback
+            if (!alive) {
+                // Current target was destroyed in its own callback.
+                abortWidgetDragSilently();
+                return;
+            }
+            applyVerdict(cur, ec, ret);
+            return;
+        }
+
+        // Leave the old target if any.
+        if (cur) {
+            DragContext lc = d.ctx;
+            lc.target = cur;
+            lc.accepted = false;
+            lc.cancelled = false;
+            m_impl->m_dragCallbackWidget = cur;
+            cur->OnDragLeave(lc);
+            const bool alive = (m_impl->m_dragCallbackWidget == cur);
+            m_impl->m_dragCallbackWidget = nullptr;
+            if (!m_impl->m_drag.active) return;
+            d.target = nullptr;
+            d.ctx.target = nullptr;
+            d.ctx.accepted = false;
+            d.ctx.effect = DropEffect::None;
+            if (!alive) {
+                // Old target was destroyed inside OnDragLeave; drag cannot continue safely.
+                abortWidgetDragSilently();
+                return;
+            }
+        }
+
+        Widget* chosen = nullptr;
+        DragContext chosenCtx;
+        for (Widget* c : candidates) {
+            if (!c || !m_impl->isAliveInWindow(c)) continue;
+            DragContext ec = d.ctx;
+            ec.target = c;
+            ec.accepted = false;
+            ec.effect = c->dropEffect();
+            ec.cancelled = false;
+            m_impl->m_dragCallbackWidget = c;
+            bool ret = c->OnDragEnter(ec);
+            const bool alive = (m_impl->m_dragCallbackWidget == c);
+            m_impl->m_dragCallbackWidget = nullptr;
+            if (!m_impl->m_drag.active) return;
+            if (!alive) continue;
+            const bool accepted = (ret || ec.accepted) && ec.effect != DropEffect::None && !ec.cancelled;
+            if (accepted) {
+                chosen = c;
+                chosenCtx = std::move(ec);
+                break;
+            }
+            // Rejected candidate: let it clear any visual state, guarded against deletion.
+            DragContext lc = ec;
+            lc.accepted = false;
+            m_impl->m_dragCallbackWidget = c;
+            c->OnDragLeave(lc);
+            const bool stillAlive = (m_impl->m_dragCallbackWidget == c);
+            m_impl->m_dragCallbackWidget = nullptr;
+            if (!m_impl->m_drag.active) return;
+            if (!stillAlive) continue;
+        }
+
+        if (chosen) {
+            d.target = chosen;
+            d.ctx.target = chosen;
+            d.ctx.accepted = true;
+            d.ctx.effect = chosenCtx.effect;
+        } else {
+            d.target = nullptr;
+            d.ctx.target = nullptr;
+            d.ctx.accepted = false;
+            d.ctx.effect = DropEffect::None;
+        }
+    }
+
+    void Window::updateWidgetDrag(float x, float y, KeyboardModifiers mods) {
+        if (!m_impl || !m_impl->m_drag.active) return;
+        m_impl->m_drag.ctx.x = x;
+        m_impl->m_drag.ctx.y = y;
+        m_impl->m_drag.ctx.modifiers = mods;
+        resolveWidgetDragTarget(x, y);
+        if (!m_impl->m_drag.active) return;
+        syncWidgetDragCursor();
+        if (m_impl->m_native && !m_impl->m_native->IsClosed()) {
+            m_impl->m_redrawPending.store(true, std::memory_order_release);
+            m_impl->m_native->RequestRedraw();
+        }
+    }
+
+    void Window::syncWidgetDragCursor() {
+        if (!m_impl) return;
+        Cursor want = Cursor::Arrow;
+        if (m_impl->m_drag.active) {
+            const DragContext& c = m_impl->m_drag.ctx;
+            want = (c.accepted && c.effect != DropEffect::None)
+                ? CursorForDropEffect(c.effect) : Cursor::NotAllowed;
+        }
+        if (want != m_impl->m_cursor) {
+            m_impl->m_cursor = want;
+            if (m_impl->m_native && !m_impl->m_native->IsClosed())
+                m_impl->m_native->SetMouseCursor(want);
+        }
+    }
+
+    void Window::abortWidgetDragSilently() {
+        if (!m_impl) return;
+        m_impl->m_drag = Impl::DragState{};
+        m_impl->m_dragCallbackWidget = nullptr;
+        m_impl->m_pressValid = false;
+        if (m_impl->m_cursor != Cursor::Arrow) {
+            m_impl->m_cursor = Cursor::Arrow;
+            if (m_impl->m_native && !m_impl->m_native->IsClosed())
+                m_impl->m_native->SetMouseCursor(Cursor::Arrow);
+        }
+        if (m_impl->m_native && !m_impl->m_native->IsClosed()) {
+            m_impl->m_redrawPending.store(true, std::memory_order_release);
+            m_impl->m_native->RequestRedraw();
+        }
+    }
+
+    void Window::finishWidgetDrag(bool cancelled) {
+        if (!m_impl || !m_impl->m_drag.active) return;
+        Impl::DragState st = std::move(m_impl->m_drag);
+        m_impl->m_drag = Impl::DragState{};
+        Widget* target = st.target;
+        Widget* source = st.source;
+        DragContext ctx = std::move(st.ctx);
+        ctx.cancelled = cancelled;
+
+        // Keep guarded slots in m_drag so DetachWidget/DetachSubtree can null them if a callback deletes a widget.
+        m_impl->m_drag.source = source;
+        m_impl->m_drag.target = target;
+
+        bool didDrop = false;
+        if (!cancelled && target && ctx.accepted && ctx.effect != DropEffect::None) {
+            m_impl->m_dragCallbackWidget = target;
+            if (m_impl->m_drag.target == target && target) {
+                bool handled = target->OnDrop(ctx);
+                didDrop = handled;
+            }
+            m_impl->m_dragCallbackWidget = nullptr;
+            if (m_impl->m_drag.target == target && target) {
+                m_impl->m_dragCallbackWidget = target;
+                target->OnDragLeave(ctx);
+                m_impl->m_dragCallbackWidget = nullptr;
+            }
+        } else if (target && m_impl->m_drag.target == target) {
+            m_impl->m_dragCallbackWidget = target;
+            target->OnDragLeave(ctx);
+            m_impl->m_dragCallbackWidget = nullptr;
+        }
+
+        if (source && m_impl->m_drag.source == source) {
+            m_impl->m_dragCallbackWidget = source;
+            source->OnDragEnd(didDrop);
+            m_impl->m_dragCallbackWidget = nullptr;
+        }
+        m_impl->m_drag = Impl::DragState{};
+
+        // Restore the hover cursor for the current pointer position.
+        Widget* hit = hitTestTopmost(m_impl->m_pointerX, m_impl->m_pointerY);
+        Cursor want = (hit && hit->isEnabled())
+            ? hit->cursorAt(m_impl->m_pointerX, m_impl->m_pointerY) : Cursor::Arrow;
+        if (want != m_impl->m_cursor) {
+            m_impl->m_cursor = want;
+            if (m_impl->m_native && !m_impl->m_native->IsClosed())
+                m_impl->m_native->SetMouseCursor(want);
+        }
+        if (m_impl->m_native && !m_impl->m_native->IsClosed()) {
+            m_impl->m_redrawPending.store(true, std::memory_order_release);
+            m_impl->m_native->RequestRedraw();
+        }
+    }
+
+    void Window::tickWidgetDragAutoScroll() {
+        if (!m_impl || !m_impl->m_drag.active) return;
+        auto& d = m_impl->m_drag;
+        const float px = m_impl->m_pointerX;
+        const float py = m_impl->m_pointerY;
+
+        ScrollView* sv = nullptr;
+        Widget* hit = hitTestTopmost(px, py);
+        for (Widget* w = hit; w; w = w->parent()) {
+            if (auto* s = dynamic_cast<ScrollView*>(w)) { sv = s; break; }
+        }
+        if (!sv) {
+            d.autoTickPrimed = false;
+            return;
+        }
+
+        float rx = sv->x(), ry = sv->y(), rw = sv->width(), rh = sv->height();
+        {
+            float cx = 0.0f, cy = 0.0f, cw = 0.0f, ch = 0.0f;
+            if (sv->clipChildrenRect(cx, cy, cw, ch) && cw > 0.0f && ch > 0.0f) {
+                rx = cx; ry = cy; rw = cw; rh = ch;
+            }
+        }
+        if (rw <= 0.0f || rh <= 0.0f) {
+            d.autoTickPrimed = false;
+            return;
+        }
+
+        constexpr float kEdge = 24.0f;
+        constexpr float kMaxSpeedV = 600.0f;
+        constexpr float kMaxSpeedH = 400.0f;
+        const ScrollDirection dir = sv->scrollDirection();
+
+        float velY = 0.0f;
+        float velX = 0.0f;
+        if ((dir == ScrollDirection::Vertical || dir == ScrollDirection::Both)
+            && px >= rx && px <= rx + rw && py >= ry && py <= ry + rh) {
+            const float top = py - ry;
+            const float bottom = (ry + rh) - py;
+            if (top < kEdge && top <= bottom) {
+                velY = -kMaxSpeedV * std::max(0.0f, (kEdge - top) / kEdge);
+            } else if (bottom < kEdge) {
+                velY = kMaxSpeedV * std::max(0.0f, (kEdge - bottom) / kEdge);
+            }
+        }
+        if ((dir == ScrollDirection::Horizontal || dir == ScrollDirection::Both)
+            && py >= ry && py <= ry + rh && px >= rx && px <= rx + rw) {
+            const float left = px - rx;
+            const float right = (rx + rw) - px;
+            if (left < kEdge && left <= right) {
+                velX = -kMaxSpeedH * std::max(0.0f, (kEdge - left) / kEdge);
+            } else if (right < kEdge) {
+                velX = kMaxSpeedH * std::max(0.0f, (kEdge - right) / kEdge);
+            }
+        }
+
+        if (velX == 0.0f && velY == 0.0f) {
+            d.autoTickPrimed = false;
+            return;
+        }
+
+        const auto now = std::chrono::steady_clock::now();
+        float dt = 0.016f;
+        if (d.autoTickPrimed) {
+            dt = std::chrono::duration<float>(now - d.lastAutoTick).count();
+            if (dt < 0.0f) dt = 0.0f;
+            if (dt > 0.05f) dt = 0.05f;
+            if (dt <= 0.0f) dt = 0.001f;
+        }
+        d.autoTickPrimed = true;
+        d.lastAutoTick = now;
+
+        bool changed = false;
+        if (velY != 0.0f && sv->maxScrollY() > 0.0f) {
+            const float before = sv->scrollY();
+            const float target = std::clamp(before + velY * dt, 0.0f, sv->maxScrollY());
+            if (target != before) { sv->SetScrollY(target); changed = true; }
+        }
+        if (velX != 0.0f && sv->maxScrollX() > 0.0f) {
+            const float before = sv->scrollX();
+            const float target = std::clamp(before + velX * dt, 0.0f, sv->maxScrollX());
+            if (target != before) { sv->SetScrollX(target); changed = true; }
+        }
+        if (changed) RequestFrameWake(16);
+        else RequestFrameWake(16);   // keep frames flowing while still in the edge zone
+    }
+
+    void Window::paintWidgetDragOverlay(FrameCollector& fc) {
+        if (!m_impl || !m_impl->m_drag.active) return;
+        auto& d = m_impl->m_drag;
+        fc.ResetClip();
+
+        Widget* tgt = (d.target && m_impl->isAliveInWindow(d.target)) ? d.target : nullptr;
+        if (tgt && d.ctx.accepted && d.ctx.effect != DropEffect::None) {
+            if (tgt->dropIndicatorPainter_) {
+                DragPreviewCanvas canvas;
+                DragPreviewCanvasBridge::Bind(canvas, &fc, 0.0f, 0.0f,
+                    tgt->width(), tgt->height());
+                tgt->dropIndicatorPainter_(canvas, d.ctx);
+            } else {
+                const DropIndicator& ind = tgt->dropIndicator_;
+                if (ind.style == DropIndicatorStyle::Line) {
+                    if (ind.hasRect) {
+                        if (!ind.vertical) {
+                            const float h = ind.h > 0.0f ? ind.h : std::max(0.0f, ind.thickness);
+                            if (ind.w > 0.0f && h > 0.0f) fc.AddRect(ind.x, ind.y, ind.w, h, ind.color);
+                        } else {
+                            const float w = ind.w > 0.0f ? ind.w : std::max(0.0f, ind.thickness);
+                            if (w > 0.0f && ind.h > 0.0f) fc.AddRect(ind.x, ind.y, w, ind.h, ind.color);
+                        }
+                    } else {
+                        const float t = std::max(0.0f, ind.thickness);
+                        if (t > 0.0f)
+                            fc.AddRect(tgt->x(), tgt->y() + tgt->height() - t * 0.5f,
+                                tgt->width(), t, ind.color);
+                    }
+                } else if (ind.style == DropIndicatorStyle::Highlight) {
+                    const float x = ind.hasRect ? ind.x : tgt->x();
+                    const float y = ind.hasRect ? ind.y : tgt->y();
+                    const float w = ind.hasRect ? ind.w : tgt->width();
+                    const float h = ind.hasRect ? ind.h : tgt->height();
+                    const float t = std::clamp(ind.thickness, 0.0f,
+                        std::min(w, h) * 0.5f);
+                    if (w > 0.0f && h > 0.0f && t > 0.0f) {
+                        fc.AddRect(x, y, w, t, ind.color);
+                        fc.AddRect(x, y + h - t, w, t, ind.color);
+                        fc.AddRect(x, y + t, t, std::max(0.0f, h - 2.0f * t), ind.color);
+                        fc.AddRect(x + w - t, y + t, t, std::max(0.0f, h - 2.0f * t), ind.color);
+                    }
+                }
+            }
+        }
+
+        if (d.hasPreview) {
+            const float px = d.ctx.x + 8.0f;
+            const float py = d.ctx.y + 8.0f;
+            if (d.customPreview && d.previewPainter) {
+                DragPreviewCanvas canvas;
+                DragPreviewCanvasBridge::Bind(canvas, &fc, px, py, d.previewW, d.previewH);
+                fc.PushOpacity(0.75f);
+                d.previewPainter(canvas, d.ctx);
+                fc.PopOpacity();
+            } else if (!d.previewFrag.idx.empty()) {
+                const float dx = px - d.previewOriginX;
+                const float dy = py - d.previewOriginY;
+                fc.AppendFragmentTranslated(d.previewFrag, dx, dy, 0.70f);
+            }
+        }
+        fc.ResetClip();
+    }
+
     void Window::dispatchMouseMove(float x, float y, KeyboardModifiers mods) {
         m_impl->m_lastInputAt = std::chrono::steady_clock::now();
 
@@ -2813,11 +3330,45 @@ namespace Kit {
         m_impl->m_pointerY = y;
         m_impl->m_pointerInside = true;
 
+        // An active widget drag consumes pointer moves (targets get OnDragOver, not OnMouseMove).
+        if (m_impl->m_drag.active) {
+            updateWidgetDrag(x, y, mods);
+            m_impl->frameAfterInput();
+            return;
+        }
+
         MouseEvent e;
         e.type = EventType::MouseMove;
         e.x = x; e.y = y;
         e.modifiers = mods;
         if (runMouseFilters(e)) return;
+
+        // Turn a left-button press on a drag-enabled widget into a drag once the threshold is exceeded.
+        if (m_impl->m_pressValid && m_impl->m_pressed
+            && m_impl->m_pressedButton == MouseButton::Left) {
+            const float dx = x - m_impl->m_pressX;
+            const float dy = y - m_impl->m_pressY;
+            Widget* src = nullptr;
+            for (Widget* w = m_impl->m_pressed; w; w = w->parent()) {
+                if (w->isVisible() && w->isEnabled() && w->isDragEnabled()) { src = w; break; }
+            }
+            if (!src) {
+                m_impl->m_pressValid = false;
+            } else {
+                const float th = std::max(0.5f, src->dragThreshold());
+                if (dx * dx + dy * dy >= th * th) {
+                    const bool allow = src->allowDragStartAt(m_impl->m_pressX, m_impl->m_pressY);
+                    const bool started = allow && beginWidgetDrag(src, x, y, mods);
+                    m_impl->m_pressValid = false;
+                    if (started) {
+                        m_impl->m_pressed = nullptr;
+                        m_impl->m_pressedButton = MouseButton::None;
+                        m_impl->frameAfterInput();
+                        return;
+                    }
+                }
+            }
+        }
 
         const Widget* prevHover = m_impl->m_hover;
         const bool wasPressed = (m_impl->m_pressed != nullptr);
@@ -2865,6 +3416,7 @@ namespace Kit {
     void Window::dispatchMousePress(float x, float y, MouseButton button, KeyboardModifiers mods) {
         m_impl->m_lastInputAt = std::chrono::steady_clock::now();
         m_impl->m_pointerX = x; m_impl->m_pointerY = y; m_impl->m_pointerInside = true;
+        if (m_impl->m_drag.active) return;
 
         OverlayHost::NotifyHostPressed(*this, x, y);
         MouseEvent e;
@@ -2890,6 +3442,9 @@ namespace Kit {
 
         m_impl->m_pressed = hit;
         m_impl->m_pressedButton = button;
+        m_impl->m_pressX = x;
+        m_impl->m_pressY = y;
+        m_impl->m_pressValid = (hit != nullptr && button == MouseButton::Left);
 
         for (Widget* w = hit; w; w = w->parent()) {
             if (w->OnMousePress(e) || e.accepted) { PaintCacheAccess::MarkDirty(*w); break; }
@@ -2899,6 +3454,18 @@ namespace Kit {
     void Window::dispatchMouseRelease(float x, float y, MouseButton button, KeyboardModifiers mods) {
         m_impl->m_lastInputAt = std::chrono::steady_clock::now();
         m_impl->m_pointerX = x; m_impl->m_pointerY = y; m_impl->m_pointerInside = true;
+        if (m_impl->m_drag.active) {
+            if (button == MouseButton::Left) {
+                updateWidgetDrag(x, y, mods);
+                m_impl->m_pressed = nullptr;
+                m_impl->m_pressedButton = MouseButton::None;
+                m_impl->m_pressValid = false;
+                finishWidgetDrag(false);
+                m_impl->frameAfterInput();
+            }
+            return;
+        }
+        m_impl->m_pressValid = false;
         MouseEvent e;
         e.type = EventType::MouseRelease;
         e.x = x; e.y = y;
@@ -2962,6 +3529,13 @@ namespace Kit {
         e.isRepeat = isRepeat;
         e.modifiers = mods;
         e.character = ch;
+
+        if (type == EventType::KeyPress && key == Key::Escape && m_impl->m_drag.active) {
+            finishWidgetDrag(true);
+            m_impl->frameAfterInput();
+            e.accept();
+            return;
+        }
 
         if (runKeyFilters(e)) return;
 
@@ -3223,11 +3797,19 @@ namespace Kit {
         if (m_impl->m_pressed == p) {
             m_impl->m_pressed = nullptr;
             m_impl->m_pressedButton = MouseButton::None;
+            m_impl->m_pressValid = false;
         }
         if (m_impl->m_tipTarget == p) m_impl->m_tipTarget = nullptr;
         if (m_impl->m_touchTarget == p) m_impl->m_touchTarget = nullptr;
         if (m_impl->m_fileDropWidget == p) m_impl->m_fileDropWidget = nullptr;
         if (m_impl->m_dropCand == p) m_impl->m_dropCand = nullptr;
+        if (m_impl->m_dragCallbackWidget == p) m_impl->m_dragCallbackWidget = nullptr;
+        {
+            const bool touched = (m_impl->m_drag.source == p || m_impl->m_drag.target == p);
+            if (m_impl->m_drag.source == p) m_impl->m_drag.source = nullptr;
+            if (m_impl->m_drag.target == p) m_impl->m_drag.target = nullptr;
+            if (touched && m_impl->m_drag.active) abortWidgetDragSilently();
+        }
         if (m_impl->m_canvasRoot == p) m_impl->m_canvasRoot = nullptr;
         if (m_impl->m_paintingWidget.load(std::memory_order_relaxed) == p)
             m_impl->m_paintingWidget.store(nullptr, std::memory_order_relaxed);
@@ -3256,11 +3838,21 @@ namespace Kit {
         if (m_impl->m_pressed && inSubtree(m_impl->m_pressed)) {
             m_impl->m_pressed = nullptr;
             m_impl->m_pressedButton = MouseButton::None;
+            m_impl->m_pressValid = false;
         }
         if (m_impl->m_tipTarget && inSubtree(m_impl->m_tipTarget)) m_impl->m_tipTarget = nullptr;
         if (m_impl->m_touchTarget && inSubtree(m_impl->m_touchTarget)) m_impl->m_touchTarget = nullptr;
         if (m_impl->m_fileDropWidget && inSubtree(m_impl->m_fileDropWidget)) m_impl->m_fileDropWidget = nullptr;
         if (m_impl->m_dropCand && inSubtree(m_impl->m_dropCand)) m_impl->m_dropCand = nullptr;
+        if (m_impl->m_dragCallbackWidget && inSubtree(m_impl->m_dragCallbackWidget))
+            m_impl->m_dragCallbackWidget = nullptr;
+        {
+            const bool srcIn = m_impl->m_drag.source && inSubtree(m_impl->m_drag.source);
+            const bool tgtIn = m_impl->m_drag.target && inSubtree(m_impl->m_drag.target);
+            if (srcIn) m_impl->m_drag.source = nullptr;
+            if (tgtIn) m_impl->m_drag.target = nullptr;
+            if ((srcIn || tgtIn) && m_impl->m_drag.active) abortWidgetDragSilently();
+        }
         if (m_impl->m_canvasRoot && inSubtree(m_impl->m_canvasRoot)) m_impl->m_canvasRoot = nullptr;
         if (m_impl->m_paintingWidget.load(std::memory_order_relaxed)
             && inSubtree(m_impl->m_paintingWidget.load(std::memory_order_relaxed)))
@@ -4944,6 +5536,11 @@ namespace Kit {
 
     Window::~Window() {
         if (m_impl) m_impl->m_destroying = true;
+        if (m_impl) {
+            m_impl->m_dragCallbackWidget = nullptr;
+            m_impl->m_drag = Impl::DragState{};
+            m_impl->m_pressValid = false;
+        }
         AnimRuntime::UnregisterWindow(this);
         Detail::UnregisterLiveWindow(this);
         Impl::UnregisterHeir(m_impl.get());

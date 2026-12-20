@@ -184,6 +184,17 @@ namespace Kit {
         itemIcons_.assign(items_.size(), IconGlyph::None);
         itemIconColors_.assign(items_.size(), Color4f{});
         itemIconColorSet_.assign(items_.size(), false);
+        // Keep the selection consistent with the new item count.
+        const int n = static_cast<int>(items_.size());
+        std::vector<int> kept;
+        for (int v : selectedList_)
+            if (v >= 0 && v < n) kept.push_back(v);
+        std::sort(kept.begin(), kept.end());
+        kept.erase(std::unique(kept.begin(), kept.end()), kept.end());
+        if (selected_ >= 0 && selected_ < n && !multiSelect_) kept = { selected_ };
+        selectedList_ = std::move(kept);
+        if (selected_ < 0 || selected_ >= n) selected_ = selectedList_.empty() ? -1 : selectedList_.front();
+        if (selectedList_.empty() && selected_ >= 0) selectedList_ = { selected_ };
         rebuildRows();
         RequestWindowRedraw();
     }
@@ -204,6 +215,9 @@ namespace Kit {
         itemIconColors_.clear();
         itemIconColorSet_.clear();
         selected_ = -1;
+        selectedList_.clear();
+        dropGap_ = -1;
+        dropValid_ = false;
         rebuildRows();
     }
 
@@ -294,18 +308,62 @@ namespace Kit {
 
     void ListView::syncRowSelection() {
         for (std::size_t i = 0; i < rows_.size(); ++i)
-            static_cast<ListViewRow*>(rows_[i])->SetSelected(static_cast<int>(i) == selected_);
+            static_cast<ListViewRow*>(rows_[i])->SetSelected(isIndexSelected(static_cast<int>(i)));
+    }
+
+    bool ListView::isIndexSelected(int index) const {
+        if (index < 0) return false;
+        return std::find(selectedList_.begin(), selectedList_.end(), index) != selectedList_.end();
     }
 
     void ListView::SetSelectedIndex(int index) {
         if (rejectIfMovedFrom(__func__)) return;
         if (index < -1 || index >= static_cast<int>(items_.size())) index = -1;
-        if (index == selected_) return;
+        if (index == selected_ && selectedList_.size() == (index >= 0 ? 1u : 0u)) return;
         selected_ = index;
+        selectedList_.clear();
+        if (index >= 0) selectedList_.push_back(index);
         syncRowSelection();
         if (index >= 0) ensureVisible(index);
         RequestWindowRedraw();
+    }
+
+    void ListView::SetMultiSelect(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
+        if (multiSelect_ == on) return;
+        multiSelect_ = on;
+        if (!on) {
+            selectedList_.clear();
+            if (selected_ >= 0 && selected_ < static_cast<int>(items_.size()))
+                selectedList_.push_back(selected_);
+        } else if (selectedList_.empty() && selected_ >= 0) {
+            selectedList_.push_back(selected_);
+        }
+        syncRowSelection();
         RequestWindowRedraw();
+    }
+
+    void ListView::SetSelectedIndices(std::vector<int> indices) {
+        if (rejectIfMovedFrom(__func__)) return;
+        const int n = static_cast<int>(items_.size());
+        std::vector<int> cleaned;
+        for (int v : indices)
+            if (v >= 0 && v < n) cleaned.push_back(v);
+        std::sort(cleaned.begin(), cleaned.end());
+        cleaned.erase(std::unique(cleaned.begin(), cleaned.end()), cleaned.end());
+        if (!multiSelect_ && cleaned.size() > 1) cleaned.resize(1);
+        selectedList_ = std::move(cleaned);
+        if (selectedList_.empty())
+            selected_ = -1;
+        else if (!isIndexSelected(selected_))
+            selected_ = selectedList_.front();
+        syncRowSelection();
+        if (selected_ >= 0) ensureVisible(selected_);
+        RequestWindowRedraw();
+    }
+
+    std::vector<int> ListView::selectedIndices() const {
+        return selectedList_;
     }
 
     const std::string& ListView::selectedText() const {
@@ -316,11 +374,13 @@ namespace Kit {
 
     void ListView::selectByUser(int index) {
         if (index < 0 || index >= static_cast<int>(items_.size())) return;
-        if (index == selected_) {
+        if (index == selected_ && selectedList_.size() == 1) {
             ensureVisible(index);
             return;
         }
         selected_ = index;
+        selectedList_.clear();
+        selectedList_.push_back(index);
         syncRowSelection();
         ensureVisible(index);
         RequestWindowRedraw();
@@ -484,7 +544,33 @@ namespace Kit {
             return true;
         }
 
-        selectByUser(was);
+        if (multiSelect_ && hasModifier(e.modifiers, KeyboardModifiers::Control)) {
+            auto it = std::find(selectedList_.begin(), selectedList_.end(), was);
+            if (it != selectedList_.end()) {
+                selectedList_.erase(it);
+                if (selected_ == was) selected_ = selectedList_.empty() ? -1 : selectedList_.front();
+            } else {
+                selectedList_.push_back(was);
+                std::sort(selectedList_.begin(), selectedList_.end());
+                selected_ = was;
+            }
+            syncRowSelection();
+            ensureVisible(was);
+            RequestWindowRedraw();
+            notifySelection(selected_);
+        } else if (multiSelect_ && hasModifier(e.modifiers, KeyboardModifiers::Shift)
+                   && selected_ >= 0 && selected_ < static_cast<int>(items_.size())) {
+            const int a = std::min(selected_, was), b = std::max(selected_, was);
+            selectedList_.clear();
+            for (int k = a; k <= b; ++k) selectedList_.push_back(k);
+            selected_ = was;
+            syncRowSelection();
+            ensureVisible(was);
+            RequestWindowRedraw();
+            notifySelection(was);
+        } else {
+            selectByUser(was);
+        }
 
         const long long now = NowMs();
         const bool dbl = lastClickRow_ == was
@@ -534,6 +620,267 @@ namespace Kit {
             SetScrollY(scrollY() - (viewTop - top));
         else if (bottom > viewTop + viewH)
             SetScrollY(scrollY() + (bottom - (viewTop + viewH)));
+    }
+
+    // -------------------------------------------------------------------
+    // Drag reorder / drop target
+    // -------------------------------------------------------------------
+
+    void ListView::SetReorderEnabled(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
+        if (reorderEnabled_ == on) return;
+        reorderEnabled_ = on;
+        dropGap_ = -1;
+        dropValid_ = false;
+        if (on) {
+            SetDragEnabled(true);
+            SetDropTypes({ "item" });
+            dropIndicator_ = DropIndicator::NoneIndicator();
+        } else {
+            SetDragEnabled(false);
+            SetDropEnabled(false);
+        }
+        RequestWindowRedraw();
+    }
+
+    void ListView::notifyReorder(int from, int to) {
+        if (onReorder_) onReorder_(from, to);
+        if (selfOnReorder_) selfOnReorder_(*this, from, to);
+    }
+
+    int ListView::insertionGapAt(float py) const {
+        const int n = static_cast<int>(rows_.size());
+        for (int i = 0; i < n; ++i) {
+            const Widget* r = rows_[static_cast<std::size_t>(i)];
+            if (!r || !r->isVisible()) continue;
+            const float mid = r->y() + r->height() * 0.5f;
+            if (py < mid) return i;
+        }
+        return n;
+    }
+
+    bool ListView::computeReorder(const std::vector<int>& indices, int gap,
+        std::vector<int>& newOrder, int& toIndex) const {
+        const int n = static_cast<int>(items_.size());
+        if (n <= 0 || indices.empty()) return false;
+        std::vector<int> sel = indices;
+        std::sort(sel.begin(), sel.end());
+        sel.erase(std::unique(sel.begin(), sel.end()), sel.end());
+        for (int v : sel)
+            if (v < 0 || v >= n) return false;
+        if (gap < 0) gap = 0;
+        if (gap > n) gap = n;
+
+        auto isSel = [&](int v) {
+            return std::binary_search(sel.begin(), sel.end(), v);
+        };
+        newOrder.clear();
+        newOrder.reserve(static_cast<std::size_t>(n));
+        int pos = 0;
+        for (int i = 0; i < n; ++i) {
+            if (isSel(i)) continue;
+            if (i < gap) ++pos;
+            newOrder.push_back(i);
+        }
+        newOrder.insert(newOrder.begin() + pos, sel.begin(), sel.end());
+        bool changed = false;
+        for (int i = 0; i < n; ++i)
+            if (newOrder[static_cast<std::size_t>(i)] != i) { changed = true; break; }
+        if (!changed) return false;
+        toIndex = pos;
+        return true;
+    }
+
+    void ListView::applyOrder(const std::vector<int>& newOrder,
+        const std::vector<int>& movedIndices) {
+        const std::size_t n = items_.size();
+        if (newOrder.size() != n) return;
+        std::vector<std::string> newItems;
+        std::vector<IconGlyph> newIcons;
+        std::vector<Color4f> newColors;
+        std::vector<bool> newColorSet;
+        newItems.reserve(n);
+        newIcons.reserve(n);
+        newColors.reserve(n);
+        newColorSet.reserve(n);
+        std::vector<int> newPos(n, -1);
+        for (std::size_t k = 0; k < n; ++k) {
+            const int oldIdx = newOrder[k];
+            newPos[static_cast<std::size_t>(oldIdx)] = static_cast<int>(k);
+            newItems.push_back(items_[static_cast<std::size_t>(oldIdx)]);
+            newIcons.push_back(oldIdx < static_cast<int>(itemIcons_.size())
+                ? itemIcons_[static_cast<std::size_t>(oldIdx)] : IconGlyph::None);
+            newColors.push_back(oldIdx < static_cast<int>(itemIconColors_.size())
+                ? itemIconColors_[static_cast<std::size_t>(oldIdx)] : Color4f{});
+            newColorSet.push_back(oldIdx < static_cast<int>(itemIconColorSet_.size())
+                ? itemIconColorSet_[static_cast<std::size_t>(oldIdx)] : false);
+        }
+        items_ = std::move(newItems);
+        itemIcons_ = std::move(newIcons);
+        itemIconColors_ = std::move(newColors);
+        itemIconColorSet_ = std::move(newColorSet);
+
+        std::vector<int> movedNew;
+        for (int oldIdx : movedIndices) {
+            if (oldIdx >= 0 && oldIdx < static_cast<int>(n))
+                movedNew.push_back(newPos[static_cast<std::size_t>(oldIdx)]);
+        }
+        std::sort(movedNew.begin(), movedNew.end());
+        movedNew.erase(std::unique(movedNew.begin(), movedNew.end()), movedNew.end());
+        selectedList_ = movedNew;
+        selected_ = selectedList_.empty() ? -1 : selectedList_.front();
+        rebuildRows();
+        if (selected_ >= 0) ensureVisible(selected_);
+        RequestWindowRedraw();
+    }
+
+    DragPayload ListView::buildDragPayload(DragContext& ctx) {
+        DragPayload p = Widget::buildDragPayload(ctx);
+        if (!p.empty()) return p;
+        if (!reorderEnabled_) return p;
+        int primary = pressedRow_;
+        if (primary < 0) primary = selected_;
+        if (primary < 0 || primary >= static_cast<int>(items_.size())) return p;
+        std::vector<int> idx;
+        if (multiSelect_ && selectedList_.size() > 1 && isIndexSelected(primary)) {
+            idx = selectedList_;
+        } else {
+            idx.push_back(primary);
+        }
+        p.type = "item";
+        p.text = items_[static_cast<std::size_t>(primary)];
+        p.itemIndices = std::move(idx);
+        return p;
+    }
+
+    bool ListView::allowDragStartAt(float x, float y) const {
+        if (!reorderEnabled_) return true;
+        if (hitsScrollBar(x, y)) return false;
+        return indexAtPoint(x, y) >= 0;
+    }
+
+    const Widget* ListView::dragPreviewWidgetFor(const DragContext& ctx) const {
+        if (reorderEnabled_ && !ctx.payload.itemIndices.empty()) {
+            const int idx = ctx.payload.itemIndices.front();
+            if (idx >= 0 && idx < static_cast<int>(rows_.size()))
+                return rows_[static_cast<std::size_t>(idx)];
+        }
+        return this;
+    }
+
+    void ListView::OnDragEnd(bool dropped) {
+        (void)dropped;
+        pressedRow_ = -1;
+        dropGap_ = -1;
+        dropValid_ = false;
+        SetDropIndicator(DropIndicatorStyle::None);
+    }
+
+    bool ListView::updateReorderDrop(DragContext& ctx) {
+        if (!reorderEnabled_ || ctx.source != this) {
+            dropValid_ = false;
+            dropGap_ = -1;
+            SetDropIndicator(DropIndicatorStyle::None);
+            ctx.reject();
+            return false;
+        }
+        const auto& idx = ctx.payload.itemIndices;
+        if (idx.empty()) {
+            dropValid_ = false;
+            SetDropIndicator(DropIndicatorStyle::None);
+            ctx.reject();
+            return false;
+        }
+        const int gap = insertionGapAt(ctx.y);
+        std::vector<int> newOrder;
+        int toIndex = -1;
+        if (!computeReorder(idx, gap, newOrder, toIndex)) {
+            dropValid_ = false;
+            dropGap_ = -1;
+            SetDropIndicator(DropIndicatorStyle::None);
+            ctx.reject();
+            return false;
+        }
+        dropGap_ = gap;
+        dropValid_ = true;
+
+        float lineY = y();
+        if (rows_.empty()) {
+            lineY = y() + padding().top;
+        } else if (gap <= 0) {
+            lineY = rows_.front()->y();
+        } else if (gap >= static_cast<int>(rows_.size())) {
+            const Widget* last = rows_.back();
+            lineY = last->y() + last->height();
+        } else {
+            lineY = rows_[static_cast<std::size_t>(gap)]->y();
+        }
+        const float thickness = 2.0f;
+        const Color4f color = focusColor_.a > 0.0f
+            ? focusColor_ : Color4f(0.15f, 0.39f, 0.92f, 0.95f);
+        SetDropIndicator(DropIndicator::LineRect(x() + 4.0f, lineY - thickness * 0.5f,
+            std::max(0.0f, width() - 8.0f), 0.0f, color, thickness, false));
+
+        ctx.effect = DropEffect::Move;
+        ctx.accepted = true;
+        return true;
+    }
+
+    bool ListView::OnDragEnter(DragContext& ctx) {
+        if (rejectIfMovedFrom(__func__)) return false;
+        if (!isEnabled()) { ctx.reject(); return false; }
+        return updateReorderDrop(ctx);
+    }
+
+    bool ListView::OnDragOver(DragContext& ctx) {
+        if (rejectIfMovedFrom(__func__)) return false;
+        if (!isEnabled()) { ctx.reject(); return false; }
+        return updateReorderDrop(ctx);
+    }
+
+    void ListView::OnDragLeave(DragContext& ctx) {
+        (void)ctx;
+        dropGap_ = -1;
+        dropValid_ = false;
+        SetDropIndicator(DropIndicatorStyle::None);
+    }
+
+    bool ListView::OnDrop(DragContext& ctx) {
+        if (rejectIfMovedFrom(__func__)) return false;
+        if (!reorderEnabled_ || ctx.source != this) {
+            ctx.reject();
+            return false;
+        }
+        const auto& idx = ctx.payload.itemIndices;
+        if (!dropValid_ || dropGap_ < 0 || idx.empty()) {
+            dropValid_ = false;
+            dropGap_ = -1;
+            SetDropIndicator(DropIndicatorStyle::None);
+            ctx.reject();
+            return false;
+        }
+        std::vector<int> newOrder;
+        int toIndex = -1;
+        if (!computeReorder(idx, dropGap_, newOrder, toIndex)) {
+            dropValid_ = false;
+            dropGap_ = -1;
+            SetDropIndicator(DropIndicatorStyle::None);
+            ctx.reject();
+            return false;
+        }
+        std::vector<int> moved = idx;
+        std::sort(moved.begin(), moved.end());
+        moved.erase(std::unique(moved.begin(), moved.end()), moved.end());
+        const int from = moved.front();
+        const int to = toIndex;
+        dropValid_ = false;
+        dropGap_ = -1;
+        SetDropIndicator(DropIndicatorStyle::None);
+        applyOrder(newOrder, moved);
+        notifyReorder(from, to);
+        ctx.effect = DropEffect::Move;
+        ctx.accepted = true;
+        return true;
     }
 
     void ListView::Paint(FrameCollector& fc) const {

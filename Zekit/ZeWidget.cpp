@@ -152,6 +152,19 @@ namespace Kit {
         , nextFilterId_(other.nextFilterId_)
         , acceptFileDrop_(other.acceptFileDrop_)
         , onFileDrop_(std::move(other.onFileDrop_))
+        , dragEnabled_(other.dragEnabled_)
+        , dragThreshold_(other.dragThreshold_)
+        , dragPayload_(std::move(other.dragPayload_))
+        , dragPayloadBuilder_(std::move(other.dragPayloadBuilder_))
+        , dragBeginCb_(std::move(other.dragBeginCb_))
+        , dragPreviewPainter_(std::move(other.dragPreviewPainter_))
+        , dragPreviewWidget_(other.dragPreviewWidget_ == &other ? this : other.dragPreviewWidget_)
+        , dropTargetEnabled_(other.dropTargetEnabled_)
+        , dropTypes_(std::move(other.dropTypes_))
+        , dropEffect_(other.dropEffect_)
+        , dropIndicator_(other.dropIndicator_)
+        , dropIndicatorPainter_(std::move(other.dropIndicatorPainter_))
+        , onWidgetDrop_(std::move(other.onWidgetDrop_))
 {
         children_ = std::move(other.children_);
         other.children_.clear();
@@ -199,6 +212,19 @@ namespace Kit {
         other.alignSelf_ = AlignItems::Stretch;
         other.hasAlignSelf_ = false;
         other.acceptFileDrop_ = false;
+        other.dragEnabled_ = false;
+        other.dragThreshold_ = 4.0f;
+        other.dragPayload_ = DragPayload{};
+        other.dragPayloadBuilder_ = nullptr;
+        other.dragBeginCb_ = nullptr;
+        other.dragPreviewPainter_ = nullptr;
+        other.dragPreviewWidget_ = nullptr;
+        other.dropTargetEnabled_ = false;
+        other.dropTypes_.clear();
+        other.dropEffect_ = DropEffect::Move;
+        other.dropIndicator_ = DropIndicator{};
+        other.dropIndicatorPainter_ = nullptr;
+        other.onWidgetDrop_ = nullptr;
         other.paintDirty_ = true;
         other.paintTimed_ = false;
         other.animOpacity_ = 1.0f;

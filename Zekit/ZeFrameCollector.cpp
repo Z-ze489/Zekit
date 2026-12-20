@@ -1002,4 +1002,41 @@ namespace Kit {
         }
     }
 
+    void FrameCollector::AppendFragmentTranslated(const Fragment& f, float dx, float dy, float alphaMul) {
+        if (f.idx.empty()) return;
+
+        const uint32_t vbase = static_cast<uint32_t>(verts_.size());
+        const uint32_t ibase = static_cast<uint32_t>(idx_.size());
+
+        const float op = CurrentOpacity() * alphaMul;
+        const std::size_t vn = f.verts.size();
+        verts_.reserve(vbase + vn);
+        for (std::size_t i = 0; i < vn; ++i) {
+            UIVertex v = f.verts[i];
+            v.x += dx;
+            v.y += dy;
+            v.cx += dx;
+            v.cy += dy;
+            v.a *= op;
+            if (xfDepth_ > 0) ApplyCurrentTransform(v);
+            verts_.push_back(v);
+        }
+
+        const std::size_t n = f.idx.size();
+        idx_.reserve(ibase + n);
+        for (std::size_t i = 0; i < n; ++i) idx_.push_back(f.idx[i] + vbase);
+
+        for (std::size_t k = 0; k < f.batches.size(); ++k) {
+            const Batch& b = f.batches[k];
+            if (b.indexCount == 0) continue;
+            if (k == 0 && !batches_.empty()
+                && batches_.back().texture == b.texture
+                && batches_.back().isColor == b.isColor) {
+                batches_.back().indexCount += b.indexCount;
+            } else {
+                batches_.push_back({ b.texture, ibase + b.indexOffset, b.indexCount, b.isColor });
+            }
+        }
+    }
+
 }

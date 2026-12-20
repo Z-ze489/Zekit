@@ -159,6 +159,41 @@ namespace Kit {
         /// @brief List corner radius (pixels)
         void SetRadius(float r);
 
+        // -------------------------------------------------------------------
+        // Drag reorder and multi-selection
+        // -------------------------------------------------------------------
+
+        /// @brief Enables built-in drag reorder (drag rows, insertion line, drop moves data); default off
+        /// @note Enabling also makes the list a drag source with type "item" and a drop target for "item".
+        void SetReorderEnabled(bool on);
+        /// @brief Whether drag reorder is enabled
+        bool isReorderEnabled() const { return reorderEnabled_; }
+
+        /// @brief Sets the reorder callback (payload form: from index, to index)
+        /// @note Fired once per successful drop after the list data has already been reordered.
+        void SetOnReorder(std::function<void(int, int)> cb) { if (rejectIfMovedFrom(__func__)) return; onReorder_ = std::move(cb); }
+        /// @brief Sets the reorder callback (sender form: self, from index, to index)
+        void SetOnReorder(SelfAction2<int, int> cb) { if (rejectIfMovedFrom(__func__)) return; selfOnReorder_ = std::move(cb); }
+
+        /// @brief Enables multi-selection (Ctrl/Shift click and multi-item drag); default off
+        void SetMultiSelect(bool on);
+        /// @brief Whether multi-selection is enabled
+        bool isMultiSelect() const { return multiSelect_; }
+        /// @brief Programmatically sets the selected index set (sorted/unique; does not fire callbacks)
+        void SetSelectedIndices(std::vector<int> indices);
+        /// @brief Current selected indices in ascending order (empty when nothing is selected)
+        std::vector<int> selectedIndices() const;
+
+        // Built-in reorder drop handling
+        bool OnDragEnter(DragContext& ctx) override;
+        bool OnDragOver(DragContext& ctx) override;
+        void OnDragLeave(DragContext& ctx) override;
+        bool OnDrop(DragContext& ctx) override;
+        bool allowDragStartAt(float x, float y) const override;
+        const Widget* dragPreviewWidgetFor(const DragContext& ctx) const override;
+        void OnDragEnd(bool dropped) override;
+        DragPayload buildDragPayload(DragContext& ctx) override;
+
         // @brief `Up` / `Down` / `Home` / `End` move the selection and scroll it into view; other keys return false
         bool OnKeyPress(KeyEvent& e) override;
 
@@ -179,6 +214,19 @@ namespace Kit {
     private:
         /// @brief Rebuilds all row widgets from items_
         void rebuildRows();
+        /// @brief Computes the insertion gap (0..itemCount) for client Y
+        int  insertionGapAt(float py) const;
+        /// @brief Computes the result order for moving `indices` to `gap`; returns false when unchanged
+        bool computeReorder(const std::vector<int>& indices, int gap,
+            std::vector<int>& newOrder, int& toIndex) const;
+        /// @brief Applies newOrder to items_/icons/selection and rebuilds rows
+        void applyOrder(const std::vector<int>& newOrder, const std::vector<int>& movedIndices);
+        /// @brief Whether index is in the current selection
+        bool isIndexSelected(int index) const;
+        /// @brief Shared Enter/Over handler: validates payload, computes drop gap + indicator
+        bool updateReorderDrop(DragContext& ctx);
+        /// @brief Fires reorder callbacks (payload form first, sender form after)
+        void notifyReorder(int from, int to);
         /// @brief Syncs the current selection state to the row widgets
         void syncRowSelection();
         /// @brief Returns the row index a point falls on (-1 = no row); resolved via the row's actual rect
@@ -225,11 +273,20 @@ namespace Kit {
         Color4f iconColor_{ 0.0f, 0.0f, 0.0f, 1.0f };   /// < default row glyph color (theme icon.color)
         float   iconStroke_ = 1.6f;                     /// < row glyph stroke (theme icon.stroke)
 
+        // ---- Reorder / drag state ----
+        bool reorderEnabled_ = false;
+        bool multiSelect_ = false;
+        std::vector<int> selectedList_;   /// < Sorted unique selected indices (mirrors selected_ in single-select mode)
+        int  dropGap_ = -1;               /// < Cached insertion gap while hovering
+        bool dropValid_ = false;
+
         // ---- Callbacks ----
         SelfAction1<int> onSel_;
         SelfAction       onSelSelf_;
         SelfAction1<int> onAct_;
         SelfAction       onActSelf_;
+        std::function<void(int, int)> onReorder_;
+        SelfAction2<int, int>         selfOnReorder_;
     };
 
 } // namespace Kit

@@ -145,6 +145,9 @@ namespace Kit {
         /// @brief Reserves space for the bottom horizontal scroll bar
         float reservedBottom() const override;
 
+        /// @brief Whether client point (x, y) falls on either scroll bar (used to ignore drag starts)
+        bool hitsScrollBar(float x, float y) const { return scrollBarAxisAt(x, y) != 0; }
+
     private:
         /// @brief Synchronizes the size policy with the current scroll direction (scroll axis = Expanding, see .cpp notes)
         /// @note Called once in the constructor and once in `SetScrollDirection`; both must share the same source.

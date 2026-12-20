@@ -290,28 +290,14 @@ namespace Kit {
         nodes_.push_back(std::move(n));
 
         const int id = static_cast<int>(nodes_.size()) - 1;
-        if (parentId >= 0) nodes_[static_cast<std::size_t>(parentId)].hasChildren = true;
+        if (parentId >= 0) {
+            nodes_[static_cast<std::size_t>(parentId)].hasChildren = true;
+            nodes_[static_cast<std::size_t>(parentId)].children.push_back(id);
+        } else {
+            roots_.push_back(id);
+        }
 
-        TreeRow row(nodes_[static_cast<std::size_t>(id)].text);
-        row.SetNodeInfo(id, nodes_[static_cast<std::size_t>(id)].depth, nodes_[static_cast<std::size_t>(id)].hasChildren);
-        row.SetLayout(indentW_, indicatorW_);
-        row.SetRowHeight(rowHeight_);
-        row.SetRowColors(rowHoverColor_, rowSelectedColor_);
-        row.SetIndicatorColor(indicatorColor_);
-        row.SetRowTextStyle(itemTextStyle_.font,
-            itemTextStyle_.colors.get(WidgetState::Normal).text);
-        row.SetCheckable(checkable_);
-        row.SetCheckColors(focusColor_, checkMarkColor_);
-        row.SetBackdropColor(background_);
-        row.SetNodeIcon(nodes_[static_cast<std::size_t>(id)].icon, iconColor_, iconStroke_);
-        row.SetNodeState(true, false);
-
-        Widget& placed = AddChild(std::move(row));
-        rows_.push_back(&placed);
-
-        if (parentId >= 0) syncRow(parentId);
-
-        refreshVisibility();
+        rebuildRows();
         return id;
     }
 
@@ -323,8 +309,10 @@ namespace Kit {
         editorRow_ = -1;
         lastClickNode_ = -1;
         nodes_.clear();
+        roots_.clear();
         selected_ = -1;
         pressedRow_ = -1;
+        clearDropState();
         rebuildRows();
         Invalidate();
         requestRedraw();
@@ -393,10 +381,23 @@ namespace Kit {
 
     int TreeView::childCount(int id) const {
         if (id < 0 || id >= static_cast<int>(nodes_.size())) return 0;
-        int n = 0;
-        for (const Node& node : nodes_)
-            if (node.parent == id) ++n;
-        return n;
+        return static_cast<int>(nodes_[static_cast<std::size_t>(id)].children.size());
+    }
+
+    int TreeView::siblingIndex(int id) const {
+        if (id < 0 || id >= static_cast<int>(nodes_.size())) return -1;
+        const int p = nodes_[static_cast<std::size_t>(id)].parent;
+        const std::vector<int>& list = (p >= 0 && p < static_cast<int>(nodes_.size()))
+            ? nodes_[static_cast<std::size_t>(p)].children : roots_;
+        for (std::size_t i = 0; i < list.size(); ++i)
+            if (list[i] == id) return static_cast<int>(i);
+        return -1;
+    }
+
+    std::vector<int> TreeView::childNodes(int parentId) const {
+        if (parentId < 0) return roots_;
+        if (parentId >= static_cast<int>(nodes_.size())) return {};
+        return nodes_[static_cast<std::size_t>(parentId)].children;
     }
 
     int TreeView::depthOf(int id) const {
@@ -442,14 +443,21 @@ namespace Kit {
     void TreeView::refreshVisibility() {
         visible_.clear();
         for (std::size_t i = 0; i < nodes_.size(); ++i) {
-            const bool vis = nodeVisible(static_cast<int>(i));
+            if (i >= rows_.size() || !rows_[i]) continue;
             TreeRow* row = AsRow(rows_[i]);
             row->SetNodeState(nodes_[i].expanded, static_cast<int>(i) == selected_);
             row->SetCheckable(checkable_);
             row->SetCheckState(static_cast<int>(nodeCheckState(static_cast<int>(i))));
-            rows_[i]->SetVisible(vis);
-            if (vis) visible_.push_back(static_cast<int>(i));
         }
+        auto walk = [&](auto&& self, int id) -> void {
+            if (id < 0 || id >= static_cast<int>(nodes_.size())) return;
+            const bool vis = nodeVisible(id);
+            if (static_cast<std::size_t>(id) < rows_.size() && rows_[static_cast<std::size_t>(id)])
+                rows_[static_cast<std::size_t>(id)]->SetVisible(vis);
+            if (vis) visible_.push_back(id);
+            for (int c : nodes_[static_cast<std::size_t>(id)].children) self(self, c);
+        };
+        for (int r : roots_) walk(walk, r);
         Invalidate();
     }
 
@@ -1078,9 +1086,304 @@ namespace Kit {
     }
 
     void TreeView::rebuildRows() {
+        // Drop any inline rename editor; it is recreated on demand.
+        renaming_ = false;
+        renameNode_ = -1;
+        editor_ = nullptr;
+        editorRow_ = -1;
+
         ClearChildren();
-        rows_.clear();
+        rows_.assign(nodes_.size(), nullptr);
         visible_.clear();
+        pressedRow_ = -1;
+
+        const Color4f normalText = itemTextStyle_.colors.get(WidgetState::Normal).text;
+        auto emit = [&](auto&& self, int id) -> void {
+            if (id < 0 || id >= static_cast<int>(nodes_.size())) return;
+            const Node& node = nodes_[static_cast<std::size_t>(id)];
+            TreeRow row(node.text);
+            row.SetNodeInfo(id, node.depth, node.hasChildren);
+            row.SetLayout(indentW_, indicatorW_);
+            row.SetRowHeight(rowHeight_);
+            row.SetRowColors(rowHoverColor_, rowSelectedColor_);
+            row.SetIndicatorColor(indicatorColor_);
+            row.SetRowTextStyle(itemTextStyle_.font, normalText);
+            row.SetCheckable(checkable_);
+            row.SetCheckColors(focusColor_, checkMarkColor_);
+            row.SetBackdropColor(background_);
+            row.SetNodeIcon(node.icon,
+                node.iconColorSet ? node.iconColor : iconColor_, iconStroke_);
+            row.SetNodeState(node.expanded, id == selected_);
+            row.SetCheckState(static_cast<int>(nodeCheckState(id)));
+            Widget& placed = AddChild(std::move(row));
+            rows_[static_cast<std::size_t>(id)] = &placed;
+            for (int c : node.children) self(self, c);
+        };
+        for (int r : roots_) emit(emit, r);
+        refreshVisibility();
+        Invalidate();
+        RequestWindowRedraw();
+    }
+
+    void TreeView::refreshDepths() {
+        auto walk = [&](auto&& self, int id, int depth) -> void {
+            if (id < 0 || id >= static_cast<int>(nodes_.size())) return;
+            Node& n = nodes_[static_cast<std::size_t>(id)];
+            n.depth = depth;
+            n.hasChildren = !n.children.empty();
+            for (int c : n.children) self(self, c, depth + 1);
+        };
+        for (int r : roots_) walk(walk, r, 0);
+        for (Node& n : nodes_) n.hasChildren = !n.children.empty();
+    }
+
+    void TreeView::detachFromParent(int id) {
+        if (id < 0 || id >= static_cast<int>(nodes_.size())) return;
+        const int p = nodes_[static_cast<std::size_t>(id)].parent;
+        std::vector<int>& list = (p >= 0 && p < static_cast<int>(nodes_.size()))
+            ? nodes_[static_cast<std::size_t>(p)].children : roots_;
+        list.erase(std::remove(list.begin(), list.end(), id), list.end());
+    }
+
+    bool TreeView::isAncestorOrSelf(int ancestor, int id) const {
+        if (ancestor < 0 || id < 0 || id >= static_cast<int>(nodes_.size())) return false;
+        for (int p = id; p >= 0 && p < static_cast<int>(nodes_.size());
+             p = nodes_[static_cast<std::size_t>(p)].parent) {
+            if (p == ancestor) return true;
+        }
+        return false;
+    }
+
+    void TreeView::clearDropState() {
+        dropValid_ = false;
+        dropTargetNode_ = -1;
+        dropMode_ = 0;
+        dropNewParent_ = -1;
+        dropNewIndex_ = -1;
+        SetDropIndicator(DropIndicatorStyle::None);
+    }
+
+    // -------------------------------------------------------------------
+    // Drag reorder / drop target
+    // -------------------------------------------------------------------
+
+    void TreeView::SetReorderEnabled(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
+        if (reorderEnabled_ == on) return;
+        reorderEnabled_ = on;
+        clearDropState();
+        if (on) {
+            SetDragEnabled(true);
+            SetDropTypes({ "item" });
+            dropIndicator_ = DropIndicator::NoneIndicator();
+        } else {
+            SetDragEnabled(false);
+            SetDropEnabled(false);
+        }
+        requestRedraw();
+    }
+
+    void TreeView::notifyReorder(int nodeId, int newParent) {
+        if (onReorder_) onReorder_(nodeId, newParent);
+        if (selfOnReorder_) selfOnReorder_(*this, nodeId, newParent);
+    }
+
+    DragPayload TreeView::buildDragPayload(DragContext& ctx) {
+        DragPayload p = Widget::buildDragPayload(ctx);
+        if (!p.empty()) return p;
+        if (!reorderEnabled_) return p;
+        int id = (pressedRow_ >= 0) ? pressedRow_ : selected_;
+        if (id < 0 || id >= static_cast<int>(nodes_.size())) return p;
+        p.type = "item";
+        p.text = nodes_[static_cast<std::size_t>(id)].text;
+        p.itemIndices = { id };
+        return p;
+    }
+
+    bool TreeView::allowDragStartAt(float x, float y) const {
+        if (!reorderEnabled_) return true;
+        if (hitsScrollBar(x, y)) return false;
+        return nodeAtPoint(x, y) >= 0;
+    }
+
+    const Widget* TreeView::dragPreviewWidgetFor(const DragContext& ctx) const {
+        if (reorderEnabled_ && !ctx.payload.itemIndices.empty()) {
+            const int id = ctx.payload.itemIndices.front();
+            if (id >= 0 && id < static_cast<int>(rows_.size()) && rows_[static_cast<std::size_t>(id)])
+                return rows_[static_cast<std::size_t>(id)];
+        }
+        return this;
+    }
+
+    void TreeView::OnDragEnd(bool dropped) {
+        (void)dropped;
+        pressedRow_ = -1;
+        clearDropState();
+    }
+
+    bool TreeView::updateReorderDrop(DragContext& ctx) {
+        if (!reorderEnabled_ || ctx.source != this) {
+            clearDropState();
+            ctx.reject();
+            return false;
+        }
+        if (ctx.payload.itemIndices.size() != 1) {
+            clearDropState();
+            ctx.reject();
+            return false;
+        }
+        const int from = ctx.payload.itemIndices.front();
+        if (from < 0 || from >= static_cast<int>(nodes_.size())) {
+            clearDropState();
+            ctx.reject();
+            return false;
+        }
+        const int t = nodeAtPoint(ctx.x, ctx.y);
+        if (t < 0 || t >= static_cast<int>(nodes_.size()) || t >= static_cast<int>(rows_.size())
+            || !rows_[static_cast<std::size_t>(t)]) {
+            clearDropState();
+            ctx.reject();
+            return false;
+        }
+        // Cannot drop a node onto itself or anywhere inside its own subtree (would create a cycle).
+        if (isAncestorOrSelf(from, t)) {
+            clearDropState();
+            ctx.reject();
+            return false;
+        }
+        const Widget* row = rows_[static_cast<std::size_t>(t)];
+        if (!row || !row->isVisible() || row->height() <= 0.0f) {
+            clearDropState();
+            ctx.reject();
+            return false;
+        }
+        const float ly = ctx.y - row->y();
+        const float rh = row->height();
+        int mode = 2; // 2 = into (child), 1 = before, 3 = after
+        if (ly < rh * 0.25f) mode = 1;
+        else if (ly > rh * 0.75f) mode = 3;
+
+        int newParent = -1;
+        int pos = 0;
+        if (mode == 2) {
+            newParent = t;
+            pos = static_cast<int>(nodes_[static_cast<std::size_t>(t)].children.size());
+        } else {
+            newParent = nodes_[static_cast<std::size_t>(t)].parent;
+            const std::vector<int>& list = (newParent >= 0)
+                ? nodes_[static_cast<std::size_t>(newParent)].children : roots_;
+            int idx = -1;
+            for (std::size_t i = 0; i < list.size(); ++i)
+                if (list[i] == t) { idx = static_cast<int>(i); break; }
+            if (idx < 0) {
+                clearDropState();
+                ctx.reject();
+                return false;
+            }
+            pos = (mode == 1) ? idx : idx + 1;
+        }
+
+        const int oldParent = nodes_[static_cast<std::size_t>(from)].parent;
+        const int oldIndex = siblingIndex(from);
+        if (newParent == oldParent && oldIndex >= 0 && oldIndex < pos)
+            --pos;
+        if (newParent == oldParent && pos == oldIndex) {
+            // Dropping at the current position is a no-op: reject without changing data.
+            clearDropState();
+            ctx.reject();
+            return false;
+        }
+        if (newParent == from || (newParent >= 0 && isAncestorOrSelf(from, newParent))) {
+            clearDropState();
+            ctx.reject();
+            return false;
+        }
+
+        dropValid_ = true;
+        dropTargetNode_ = t;
+        dropMode_ = mode;
+        dropNewParent_ = newParent;
+        dropNewIndex_ = pos;
+
+        const float thickness = 2.0f;
+        const Color4f color = focusColor_.a > 0.0f
+            ? focusColor_ : Color4f(0.15f, 0.39f, 0.92f, 0.95f);
+        if (mode == 2) {
+            SetDropIndicator(DropIndicator::HighlightRect(
+                row->x() + 1.0f, row->y() + 1.0f,
+                std::max(0.0f, row->width() - 2.0f),
+                std::max(0.0f, row->height() - 2.0f), color, 2.0f));
+        } else {
+            const float indent = static_cast<float>(nodes_[static_cast<std::size_t>(t)].depth) * indentW_;
+            const float lx = row->x() + kRowPadX + indent;
+            const float lw = std::max(0.0f, (x() + width() - 4.0f) - lx);
+            const float lyLine = (mode == 1) ? (row->y() - thickness * 0.5f)
+                                             : (row->y() + row->height() - thickness * 0.5f);
+            SetDropIndicator(DropIndicator::LineRect(lx, lyLine, lw, 0.0f, color, thickness, false));
+        }
+        ctx.effect = DropEffect::Move;
+        ctx.accepted = true;
+        return true;
+    }
+
+    bool TreeView::OnDragEnter(DragContext& ctx) {
+        if (rejectIfMovedFrom(__func__)) return false;
+        if (!isEnabled()) { ctx.reject(); return false; }
+        return updateReorderDrop(ctx);
+    }
+
+    bool TreeView::OnDragOver(DragContext& ctx) {
+        if (rejectIfMovedFrom(__func__)) return false;
+        if (!isEnabled()) { ctx.reject(); return false; }
+        return updateReorderDrop(ctx);
+    }
+
+    void TreeView::OnDragLeave(DragContext& ctx) {
+        (void)ctx;
+        clearDropState();
+        requestRedraw();
+    }
+
+    bool TreeView::OnDrop(DragContext& ctx) {
+        if (rejectIfMovedFrom(__func__)) return false;
+        if (!reorderEnabled_ || ctx.source != this) {
+            clearDropState();
+            ctx.reject();
+            return false;
+        }
+        if (!dropValid_ || ctx.payload.itemIndices.size() != 1) {
+            clearDropState();
+            ctx.reject();
+            return false;
+        }
+        const int from = ctx.payload.itemIndices.front();
+        if (from < 0 || from >= static_cast<int>(nodes_.size())) {
+            clearDropState();
+            ctx.reject();
+            return false;
+        }
+        const int newParent = dropNewParent_;
+        int pos = dropNewIndex_;
+        const bool droppedInto = (dropMode_ == 2);
+        detachFromParent(from);
+        std::vector<int>& dest = (newParent >= 0)
+            ? nodes_[static_cast<std::size_t>(newParent)].children : roots_;
+        if (pos < 0) pos = 0;
+        if (pos > static_cast<int>(dest.size())) pos = static_cast<int>(dest.size());
+        dest.insert(dest.begin() + pos, from);
+        nodes_[static_cast<std::size_t>(from)].parent = newParent;
+        if (droppedInto && newParent >= 0)
+            nodes_[static_cast<std::size_t>(newParent)].expanded = true;
+        refreshDepths();
+        clearDropState();
+        selected_ = from;
+        rebuildRows();
+        ensureVisible(from);
+        notifyReorder(from, newParent);
+        requestRedraw();
+        ctx.effect = DropEffect::Move;
+        ctx.accepted = true;
+        return true;
     }
 
     void TreeView::requestRedraw() {

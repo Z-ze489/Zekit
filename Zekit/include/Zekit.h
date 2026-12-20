@@ -422,6 +422,20 @@ namespace Kit {
 		// use Kit::FileDropZone for those.
 		void SetOnFileDrop(std::function<void(const std::vector<std::string>&)> cb);
 
+		// Widget-to-widget drag and drop (see ZeDragDrop.h). Window drives at most one active drag;
+		// Esc cancels it. Cross-window and cross-process drags are not supported.
+
+		/// @brief Whether a widget drag is currently active in this window
+		bool IsDragging() const;
+		/// @brief Active drag context, or nullptr when no drag is in progress
+		const DragContext* ActiveDrag() const;
+		/// @brief Cancels the active widget drag (if any); target receives OnDragLeave, no drop fires
+		void CancelDrag();
+		/// @brief Whether the active drag has a preview (custom painter or widget snapshot)
+		bool hasDragPreview() const;
+		/// @brief Cursor currently applied to the window (reflects the active drag effect while dragging)
+		Cursor activeCursor() const;
+
 		// Native file dialogs
 
 		// Pops the system's native file dialog (synchronous / modal).
@@ -1073,6 +1087,17 @@ namespace Kit {
 
 		struct Impl;
 		std::unique_ptr<Impl> m_impl;
+
+		// Widget drag internals (implemented in Zekit.cpp).
+		bool beginWidgetDrag(Widget* source, float x, float y, KeyboardModifiers mods);
+		void updateWidgetDrag(float x, float y, KeyboardModifiers mods);
+		void resolveWidgetDragTarget(float x, float y);
+		void finishWidgetDrag(bool cancelled);
+		void abortWidgetDragSilently();
+		void syncWidgetDragCursor();
+		void tickWidgetDragAutoScroll();
+		void paintWidgetDragOverlay(FrameCollector& fc);
+		void captureDragPreviewFragment(const Widget& w, void* outFragment);
 
 		// Input dispatch (triggered via WndProc; users never call these directly).
 		// Builds a value-semantic event, hit tests the target, then bubbles up the parent chain until a widget returns true (consumed) or the top is reached (dropped).
