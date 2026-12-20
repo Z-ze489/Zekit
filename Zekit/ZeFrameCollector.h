@@ -139,6 +139,16 @@ namespace Kit {
             BgImageVAlign   vAlign = BgImageVAlign::Middle,
             const Color4f& tint = Color4f::White());
 
+        // Same as AddImage, with an explicit raster target size for vector
+        // formats (0,0 = codec default). The ImageStore cache key includes it.
+        bool AddImageSized(std::string_view path,
+            float x, float y, float w, float h,
+            uint32_t targetWidth, uint32_t targetHeight,
+            BgImageDrawMode mode = BgImageDrawMode::Stretch,
+            BgImageHAlign   hAlign = BgImageHAlign::Center,
+            BgImageVAlign   vAlign = BgImageVAlign::Middle,
+            const Color4f& tint = Color4f::White());
+
         // Append an image by RCDATA resource ID, cached by ImageStore under ":res:<id>".
         // Returns false when no image cache is injected or the resource is missing or fails to decode.
         // The resource must be RCDATA, not ICON; the image decoder cannot read .ico containers.

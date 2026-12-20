@@ -2,6 +2,7 @@
 #include "pch.h"
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <string>
 #include <utility>
@@ -159,7 +160,23 @@ namespace Kit {
 
             Color4f tint = tint_;
             tint.a *= box_.opacity;
-            if (fc.AddImage(path_, cx, cy, cw, ch, drawMode_, hAlign_, vAlign_, tint)) {
+            bool isSvg = false;
+            if (path_.size() >= 4) {
+                const std::string_view tail = std::string_view(path_).substr(path_.size() - 4);
+                auto lower = [](char c) { return (c >= 'A' && c <= 'Z') ? char(c - 'A' + 'a') : c; };
+                isSvg = lower(tail[0]) == '.' && lower(tail[1]) == 's' &&
+                        lower(tail[2]) == 'v' && lower(tail[3]) == 'g';
+            }
+            bool painted = false;
+            if (isSvg) {
+                const uint32_t tw = static_cast<uint32_t>(std::clamp<long>(std::lround(cw), 1, 16384));
+                const uint32_t th = static_cast<uint32_t>(std::clamp<long>(std::lround(ch), 1, 16384));
+                painted = fc.AddImageSized(path_, cx, cy, cw, ch, tw, th,
+                    drawMode_, hAlign_, vAlign_, tint);
+            } else {
+                painted = fc.AddImage(path_, cx, cy, cw, ch, drawMode_, hAlign_, vAlign_, tint);
+            }
+            if (painted) {
                 return;
             }
             // Load failure falls through to the same placeholder state as an empty

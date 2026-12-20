@@ -5,6 +5,11 @@
 #include "ZeImageDecoder.h"
 
 namespace Kit {
+
+// SVG entry point (same contract as detail::DecodeSvg; RGBA8888 output).
+bool DecodeSvg(const uint8_t* data, std::size_t size, const ImageDecodeOptions& options,
+               std::vector<uint8_t>& outRgba, int& outW, int& outH, std::string& error);
+
 namespace detail {
 
 // A codec always writes RGBA8888 and knows nothing about ImageDecodeOptions::want
@@ -49,6 +54,11 @@ bool ProbeHdr(const uint8_t* data, std::size_t size, ImageInfo& info);
 bool DecodePsd(const uint8_t* data, std::size_t size, const ImageDecodeOptions& options,
                Bitmap& out, std::string& error);
 bool ProbePsd(const uint8_t* data, std::size_t size, ImageInfo& info);
+
+// SVG vector codec. Always writes RGBA8888 into outRgba (outW * outH * 4 bytes).
+bool DecodeSvg(const uint8_t* data, std::size_t size, const ImageDecodeOptions& options,
+               std::vector<uint8_t>& outRgba, int& outW, int& outH, std::string& error);
+bool ProbeSvg(const uint8_t* data, std::size_t size, ImageInfo& info);
 
 // ---- shared helpers ----
 

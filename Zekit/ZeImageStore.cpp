@@ -21,6 +21,17 @@ namespace Kit {
 
     ImageStore::~ImageStore() { Shutdown(); }
 
+    namespace {
+        std::string MakeImageCacheKey(std::string_view key, uint32_t targetWidth, uint32_t targetHeight) {
+            std::string out(key);
+            out.push_back('#');
+            out += std::to_string(targetWidth);
+            out.push_back('x');
+            out += std::to_string(targetHeight);
+            return out;
+        }
+    }
+
     ImageHandle ImageStore::Commit(const std::string& key, Bitmap& bmp) {
         uint32_t tex = 0;
         if (sink_) {
@@ -43,19 +54,26 @@ namespace Kit {
     }
 
     ImageHandle ImageStore::Load(std::string_view path) {
+        return Load(path, 0, 0);
+    }
+
+    ImageHandle ImageStore::Load(std::string_view path, uint32_t targetWidth, uint32_t targetHeight) {
         if (path.empty()) return 0;
 
-        std::string key(path);
+        const std::string source(path);
+        const std::string key = MakeImageCacheKey(source, targetWidth, targetHeight);
         auto it = byPath_.find(key);
         if (it != byPath_.end()) return it->second;
 
         ImageDecodeOptions opts;
         opts.want = PixelFormat::RGBA8888;
+        opts.targetWidth = targetWidth;
+        opts.targetHeight = targetHeight;
 
         Bitmap bmp;
         std::string err;
-        if (!ImageDecoder::DecodeFile(key, opts, bmp, &err) || bmp.empty()) {
-            ZEKIT_LOGW("image", "failed to load: %s (%s)", key.c_str(),
+        if (!ImageDecoder::DecodeFile(source, opts, bmp, &err) || bmp.empty()) {
+            ZEKIT_LOGW("image", "failed to load: %s (%s)", source.c_str(),
                 err.empty() ? "unknown" : err.c_str());
             byPath_[key] = 0;
             return 0;
@@ -66,24 +84,33 @@ namespace Kit {
 
     ImageHandle ImageStore::LoadFromMemory(const std::string& key,
         const unsigned char* data, std::size_t size) {
+        return LoadFromMemory(key, data, size, 0, 0);
+    }
+
+    ImageHandle ImageStore::LoadFromMemory(const std::string& key,
+        const unsigned char* data, std::size_t size,
+        uint32_t targetWidth, uint32_t targetHeight) {
         if (key.empty() || !data || size == 0) return 0;
 
-        auto it = byPath_.find(key);
+        const std::string cacheKey = MakeImageCacheKey(key, targetWidth, targetHeight);
+        auto it = byPath_.find(cacheKey);
         if (it != byPath_.end()) return it->second;
 
         ImageDecodeOptions opts;
         opts.want = PixelFormat::RGBA8888;
+        opts.targetWidth = targetWidth;
+        opts.targetHeight = targetHeight;
 
         Bitmap bmp;
         std::string err;
         if (!ImageDecoder::Decode(data, size, opts, bmp, &err) || bmp.empty()) {
             ZEKIT_LOGW("image", "failed to decode memory image: %s (%s)", key.c_str(),
                 err.empty() ? "unknown" : err.c_str());
-            byPath_[key] = 0;
+            byPath_[cacheKey] = 0;
             return 0;
         }
 
-        return Commit(key, bmp);
+        return Commit(cacheKey, bmp);
     }
 
     ImageHandle ImageStore::LoadFromResource(int resId) {
@@ -117,7 +144,7 @@ namespace Kit {
             ZEKIT_LOGW("image",
                 "embedded resource not found: %d (on non-Windows platforms register it "
                 "first with Kit::RegisterEmbeddedResource)", resId);
-            byPath_[key] = 0;
+            byPath_[MakeImageCacheKey(key, 0, 0)] = 0;
             return 0;
         }
 

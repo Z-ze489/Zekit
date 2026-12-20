@@ -36,12 +36,23 @@ namespace Kit {
         /// Must be called with the GL context current; failures are cached and later calls return 0.
         ImageHandle Load(std::string_view path);
 
+        /// @brief Same as Load, with an explicit raster target size (vector formats).
+        /// @param targetWidth,targetHeight Bounding box in pixels; 0 keeps the codec default.
+        /// The cache key includes the target size so different sizes never alias.
+        ImageHandle Load(std::string_view path, uint32_t targetWidth, uint32_t targetHeight);
+
         /// @brief Gets an image from memory bytes: returns directly on cache hit, otherwise decodes + uploads the texture
         /// @param key Cache key; recommend a pseudo-path prefixed with ":xxx:" to avoid colliding with real file paths
         /// @return Texture handle (>0); returns 0 on decode failure or empty bytes
         /// @note Shares the same cache (including negative cache) with Load; data with the same key is not decoded twice.
         ImageHandle LoadFromMemory(const std::string& key,
             const unsigned char* data, std::size_t size);
+
+        /// @brief Same as LoadFromMemory, with an explicit raster target size.
+        /// Cache keys are size-aware; the same bytes at two sizes are two entries.
+        ImageHandle LoadFromMemory(const std::string& key,
+            const unsigned char* data, std::size_t size,
+            uint32_t targetWidth, uint32_t targetHeight);
 
         /// @brief Gets an image from an executable RCDATA resource (Windows only)
         /// @param resId RCDATA resource ID embedding PNG/JPG bytes;

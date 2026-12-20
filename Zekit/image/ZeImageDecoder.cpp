@@ -38,6 +38,7 @@ const char* FormatName(ImageFormat format) {
         case ImageFormat::Pnm: return "pnm";
         case ImageFormat::Hdr: return "hdr";
         case ImageFormat::Psd: return "psd";
+        case ImageFormat::Svg: return "svg";
         default: return "unknown";
     }
 }
@@ -216,6 +217,33 @@ ImageFormat ImageDecoder::Sniff(const uint8_t* data, std::size_t size) {
     if (size >= 26 && std::memcmp(data + size - 18, "TRUEVISION-XFILE", 16) == 0) {
         return ImageFormat::Tga;
     }
+
+    // SVG is text: look for a root <svg> tag anywhere in the first 1 KB,
+    // tolerating a UTF-8 BOM, XML declaration, comments and DOCTYPE before it.
+    {
+        std::size_t start = 0;
+        if (size >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF) start = 3;
+        // Reject UTF-16/UTF-32 BOM streams: nanosvg expects UTF-8/ASCII.
+        if (size >= 2 && ((data[0] == 0xFF && data[1] == 0xFE) ||
+                          (data[0] == 0xFE && data[1] == 0xFF))) {
+            return ImageFormat::Unknown;
+        }
+        const std::size_t limit = size < 1024 ? size : 1024;
+        for (std::size_t i = start; i + 3 < limit; ++i) {
+            if (data[i] == '<' &&
+                (data[i + 1] == 's' || data[i + 1] == 'S') &&
+                (data[i + 2] == 'v' || data[i + 2] == 'V') &&
+                (data[i + 3] == 'g' || data[i + 3] == 'G')) {
+                const std::size_t n = i + 4;
+                if (n >= limit) return ImageFormat::Svg;
+                const uint8_t c = data[n];
+                if (c == '>' || c == '/' || c == ' ' || c == '\t' || c == '\n' ||
+                    c == '\r' || c == '\f' || c == '\v') {
+                    return ImageFormat::Svg;
+                }
+            }
+        }
+    }
     return ImageFormat::Unknown;
 }
 
@@ -233,6 +261,23 @@ struct Codec {
 
 
 
+bool DecodeSvgBitmap(const uint8_t* data, std::size_t size,
+                     const ImageDecodeOptions& options, Bitmap& out, std::string& error) {
+    std::vector<uint8_t> rgba;
+    int w = 0, h = 0;
+    if (!Kit::detail::DecodeSvg(data, size, options, rgba, w, h, error)) return false;
+    if (w <= 0 || h <= 0 || rgba.size() != std::size_t(w) * std::size_t(h) * 4u) {
+        error = "bad svg raster output";
+        return false;
+    }
+    out.width = static_cast<uint32_t>(w);
+    out.height = static_cast<uint32_t>(h);
+    out.format = PixelFormat::RGBA8888;
+    out.stride = out.width * 4;
+    out.pixels = std::move(rgba);
+    return true;
+}
+
 const Codec kCodecs[] = {
     {ImageFormat::Png, &Kit::detail::DecodePng, &Kit::detail::ProbePng},
     {ImageFormat::Jpeg, &Kit::detail::DecodeJpeg, &Kit::detail::ProbeJpeg},
@@ -244,6 +289,7 @@ const Codec kCodecs[] = {
     {ImageFormat::Pnm, &Kit::detail::DecodePnm, &Kit::detail::ProbePnm},
     {ImageFormat::Hdr, &Kit::detail::DecodeHdr, &Kit::detail::ProbeHdr},
     {ImageFormat::Psd, &Kit::detail::DecodePsd, &Kit::detail::ProbePsd},
+    {ImageFormat::Svg, &DecodeSvgBitmap, &Kit::detail::ProbeSvg},
 };
 
 const Codec* FindCodec(ImageFormat format) {
@@ -379,6 +425,46 @@ bool ImageDecoder::DecodeFile(std::string_view path, const ImageDecodeOptions& o
 
     std::vector<uint8_t> file;
     if (!ReadWholeFile(path, file, err)) return false;
+
+    // .svg is an explicit hint: try the vector decoder even when <svg> is
+    // pushed past the 1 KB content-sniff window.
+    bool svgExt = false;
+    if (path.size() >= 4) {
+        const std::string_view tail = path.substr(path.size() - 4);
+        char e0 = tail[0], e1 = tail[1], e2 = tail[2], e3 = tail[3];
+        auto lower = [](char c) { return (c >= 'A' && c <= 'Z') ? char(c - 'A' + 'a') : c; };
+        svgExt = lower(e0) == '.' && lower(e1) == 's' && lower(e2) == 'v' && lower(e3) == 'g';
+    }
+    if (svgExt && DetectFormat(file.data(), file.size()) != ImageFormat::Svg) {
+        try {
+            if (!DecodeSvgBitmap(file.data(), file.size(), options, out, err)) {
+                out.Reset();
+                return false;
+            }
+            if (out.empty()) {
+                err = "decoded image is empty";
+                out.Reset();
+                return false;
+            }
+            if (options.want != PixelFormat::None && out.format != options.want) {
+                if (!out.ConvertTo(options.want)) {
+                    err = "cannot convert to the requested pixel format";
+                    out.Reset();
+                    return false;
+                }
+            }
+            if (options.flipVertical) out.FlipVertical();
+            return true;
+        } catch (const std::bad_alloc&) {
+            err = "out of memory while decoding";
+            out.Reset();
+            return false;
+        } catch (const std::length_error&) {
+            err = "image dimensions are out of range";
+            out.Reset();
+            return false;
+        }
+    }
     return Decode(file.data(), file.size(), options, out, &err);
 }
 

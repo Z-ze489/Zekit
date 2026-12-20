@@ -573,6 +573,29 @@ namespace Kit {
         return AddImageHandle(handle, x, y, w, h, mode, hAlign, vAlign, tint);
     }
 
+    bool FrameCollector::AddImageSized(std::string_view path,
+        float x, float y, float w, float h,
+        uint32_t targetWidth, uint32_t targetHeight,
+        BgImageDrawMode mode, BgImageHAlign hAlign, BgImageVAlign vAlign,
+        const Color4f& tint) {
+        if (!images_) {
+            static bool warned = false;
+            if (!warned) {
+                warned = true;
+                ZEKIT_LOGD("paint",
+                    "AddImageSized: no image store injected this frame (Window should call "
+                    "fc.SetImageStore(...) every frame) -- image skipped (printed once)");
+            }
+            return false;
+        }
+        if (path.empty()) return false;
+
+        const ImageHandle handle = images_->Load(path, targetWidth, targetHeight);
+        if (!handle) return false;
+
+        return AddImageHandle(handle, x, y, w, h, mode, hAlign, vAlign, tint);
+    }
+
     bool FrameCollector::AddImageResource(int resId,
         float x, float y, float w, float h,
         BgImageDrawMode mode, BgImageHAlign hAlign, BgImageVAlign vAlign,

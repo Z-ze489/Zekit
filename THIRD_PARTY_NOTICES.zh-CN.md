@@ -30,6 +30,20 @@ FTL 同时要求，未经书面许可不得使用 FreeType 的名义为衍生产
 
 ---
 
+## nanosvg / nanosvgrast
+
+上游：https://github.com/memononen/nanosvg
+提交：`239e102ec2c691f2902e20ace2ed36ee4a35cfe6`。
+
+版权归 Mikko Mononen 所有（2013-14）。
+
+采用 zlib 许可证，全文见 `Zekit/third_party/nanosvg/LICENSE.txt`。在
+`nanosvg.h` 的 `nsvg__parseStyle` 中应用了一处安全修补（修复尾部分号/空白导致的越界读），
+并在单个编译单元中通过上游实现宏引入，用作内置图片解码器的 SVG 解析器与软件光栅化器。
+Zekit 在库外增加了独立的输入净化、资源限制与解码封装。
+
+---
+
 ## glad 0.1.36
 
 由 glad（https://glad.dav1d.de）生成的 OpenGL 加载器。该项目将生成的代码置于公有领域、WTFPL 或 CC0 之下。
