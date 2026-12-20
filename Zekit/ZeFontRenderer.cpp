@@ -373,9 +373,14 @@ namespace Kit {
     int FontRenderer::PumpInternal(int budget) {
         if (budget <= 0) budget = 1;
 
-        std::deque<GlyphDone> batch;
+        std::vector<GlyphDone> batch;
         {
             std::lock_guard<std::mutex> lk(mtx_);
+            if (!done_.empty() && budget > 0) {
+                const std::size_t take = std::min<std::size_t>(
+                    static_cast<std::size_t>(budget), done_.size());
+                batch.reserve(take);
+            }
             while (!done_.empty() && static_cast<int>(batch.size()) < budget) {
                 batch.push_back(std::move(done_.front()));
                 done_.pop_front();

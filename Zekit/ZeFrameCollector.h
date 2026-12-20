@@ -103,6 +103,22 @@ namespace Kit {
         void AddText(std::string_view utf8, const FontDesc& font,
             float x, float y, const Color4f& color);
 
+        // Deferred text run for batch-coalesced overlay text (built-in inspector).
+        // Layout is deferred until AddTextBatch so glyphs can be grouped by texture into
+        // one draw batch per glyph instead of one batch per glyph occurrence.
+        struct DeferredText {
+            std::string text;
+            FontDesc    font;
+            float       x = 0.0f;
+            float       y = 0.0f;   // baseline
+            Color4f     color;
+        };
+
+        // Lays out and appends a batch of text runs, sorted by glyph texture so identical
+        // glyphs share a batch regardless of which string they came from.
+        // Intended for overlay/debug text; widget text keeps the verified AddText path.
+        void AddTextBatch(const std::vector<DeferredText>& runs);
+
         // Measure a text run (forwarded to the internal FontRenderer) for alignment.
         // Returns the text bounding box (width = advance sum, height = ascent + descent), or 0 when there is no font or the text is empty.
         TextMetrics MeasureText(std::string_view utf8, const FontDesc& font);

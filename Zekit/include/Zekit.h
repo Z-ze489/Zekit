@@ -18,6 +18,7 @@
 #include "ZeWidget.h"
 #include "FontDesc.h"          // TextMetrics / FontDesc (public contract of MeasureText)
 #include "ZeTheme.h"
+#include "ZeInspector.h"       // Built-in debug inspector overlay (Inspector / InspectorTheme)
 #include "ZeGlobalStyle.h"     // Per-widget-TYPE global style overrides (Kit::style<Kit::Button>) + the
                                // per-instance opt-out switch. After ZeTheme.h because the override table
                                // stores Theme sections; light otherwise (no widget headers pulled in).
@@ -725,6 +726,19 @@ namespace Kit {
 		// Currently set target frame rate (default 60).
 		int frameRate() const;
 
+		// Debug inspector hotkey for this window (default Key::F12).
+		// Pressing it toggles Kit::Inspector; pass Key::None to disable the shortcut.
+		// The inspector overlay itself is global (Kit::Inspector::SetEnabled / Toggle).
+		void SetInspectorHotkey(Key key);
+		Key inspectorHotkey() const;
+		// Alias spellings kept for convenience.
+		void SetInspectorHotKey(Key key) { SetInspectorHotkey(key); }
+		Key inspectorHotKey() const { return inspectorHotkey(); }
+		void SetInspectorKey(Key key) { SetInspectorHotkey(key); }
+		Key inspectorKey() const { return inspectorHotkey(); }
+		void SetInspectorShortcut(Key key) { SetInspectorHotkey(key); }
+		Key inspectorShortcut() const { return inspectorHotkey(); }
+
 		// Moves a widget onto the window, which takes over its storage and lifetime; the subtree moves intact.
 		// Only call on widgets not yet attached; the argument is moved-from, so use the returned stable reference.
 		// Without SetSize, top-level widgets get their natural size at attach and before each frame's render.
@@ -1197,6 +1211,8 @@ namespace Kit {
 
 		// Recomputes hover / cursor shape from the cached pointer position; call once per frame.
 		static void ResyncHover(Window& w) { w.resyncHover(); }
+		// Hit test helper used by the built-in inspector picker.
+		static Widget* HitTest(Window& w, float x, float y) { return w.hitTestTopmost(x, y); }
 		static void Touch(Window& w, TouchEvent& e) { w.dispatchTouch(e); }
 		static void CancelPointerCapture(Window& w) { w.cancelPointerCapture(); }
 

@@ -573,6 +573,44 @@ namespace Kit {
         }
     }
 
+    void FrameCollector::AddTextBatch(const std::vector<DeferredText>& runs) {
+        if (!font_ || runs.empty()) return;
+
+        struct Entry {
+            GlyphQuad q;
+            Color4f   color;
+        };
+        std::vector<Entry> all;
+        std::size_t rough = 0;
+        for (const DeferredText& run : runs) rough += run.text.size();
+        all.reserve(rough);
+
+        for (const DeferredText& run : runs) {
+            if (run.text.empty()) continue;
+            auto quads = font_->LayoutText(run.text, run.font, run.x, run.y);
+            for (const GlyphQuad& q : quads) all.push_back(Entry{ q, run.color });
+        }
+        if (all.empty()) return;
+
+        std::stable_sort(all.begin(), all.end(),
+            [](const Entry& a, const Entry& b) { return a.q.texture < b.q.texture; });
+
+        for (const Entry& entry : all) {
+            const GlyphQuad& q = entry.q;
+            const Color4f& color = entry.color;
+            const float alpha = OpacityScaled(color).a;
+            const float cr = q.isColor ? 1.0f : color.r;
+            const float cg = q.isColor ? 1.0f : color.g;
+            const float cb = q.isColor ? 1.0f : color.b;
+
+            UIVertex a{ q.x,       q.y,       cr, cg, cb, alpha, q.u0, q.v0, 0.f, 0.f, 0.f, 0.f, 0.f };
+            UIVertex b{ q.x,       q.y + q.h, cr, cg, cb, alpha, q.u0, q.v1, 0.f, 0.f, 0.f, 0.f, 0.f };
+            UIVertex d{ q.x + q.w, q.y + q.h, cr, cg, cb, alpha, q.u1, q.v1, 0.f, 0.f, 0.f, 0.f, 0.f };
+            UIVertex e{ q.x + q.w, q.y,       cr, cg, cb, alpha, q.u1, q.v0, 0.f, 0.f, 0.f, 0.f, 0.f };
+            AppendQuadClipped(a, b, d, e, q.texture, q.isColor);
+        }
+    }
+
     TextMetrics FrameCollector::MeasureText(std::string_view utf8, const FontDesc& font) {
         if (!font_) return TextMetrics{};
         return font_->MeasureText(utf8, font);
