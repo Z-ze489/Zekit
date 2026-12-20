@@ -2,8 +2,9 @@
 #include "framework.h"
 
 #include "include/Zekit.h"
-#include "ZeAnimationInternal.h"
 #include "include/ZeAnimation.h"
+#include "ZeAnimationInternal.h"
+#include "ZeInspectorInternal.h"
 #include "include/ZeLog.h"
 #include "ZePlatformWindow.h"
 #include "ZeRhiBackend.h"
@@ -782,6 +783,7 @@ namespace Kit {
 
         Window::DriveMode m_driveMode = Window::DriveMode::EventDriven;
         int m_frameRate = 60;
+        Key m_inspectorHotkey = Key::F12;
 
         bool m_renderEnabled = true;
 
@@ -1718,6 +1720,7 @@ namespace Kit {
             if (m_inFrame) return;
             if (!m_native || m_native->IsClosed()) return;
             if (!m_renderEnabled) return;
+            const bool inspectorOn = Inspector::IsEnabled();
             // A Wayland surface must not receive a buffer before its first
             // xdg_surface.configure; committing one early is a protocol error.
             // Skip the frame until it is ready -- the platform layer emits
@@ -1845,7 +1848,8 @@ namespace Kit {
                 && !m_canvasRoot
                 && !animActiveThisFrame
                 && !m_drag.active
-                && !m_hoverStale;
+                && !m_hoverStale
+                && !inspectorOn;
 
             if (canEarlySkip) {
                 // 与后置跳过分支保持一致：维护状态与收尾，不遍历树、不调用 DrawFrame。
@@ -1880,6 +1884,8 @@ namespace Kit {
 
             m_geometrySync = true;
             m_framePhase = 1;
+            if (inspectorOn && m_ownerWindow)
+                InspectorDetail::BeginFrame(*m_ownerWindow, W, H);
 
             if (W != m_lastPaintW || H != m_lastPaintH)
                 m_hoverStale = true;
@@ -2012,6 +2018,11 @@ namespace Kit {
                 }
             };
 
+            const Widget* inspectorSelected =
+                (inspectorOn && m_ownerWindow)
+                    ? InspectorDetail::SelectedForWindow(*m_ownerWindow)
+                    : nullptr;
+
             auto paintTree = [&](auto&& self, Widget* w, bool overlayPass, bool ancestorFade) -> void {
                 if (!w) return;
 
@@ -2026,6 +2037,10 @@ namespace Kit {
                     return;
                 }
                 ++paintedNodes;
+
+                const bool timeSelected = inspectorOn && inspectorSelected == w;
+                std::chrono::steady_clock::time_point nodeT0{};
+                if (timeSelected) nodeT0 = std::chrono::steady_clock::now();
 
                 const bool animating = w->wantsAnimationFrame() || w->isAnimating();
                 if (animating) ++animatingNodes;
@@ -2104,6 +2119,8 @@ namespace Kit {
                     }
                     else if (!cacheable) {
                         touched = true;   // DIRECT：控件被直接绘制
+                        if (inspectorOn && m_ownerWindow)
+                            InspectorDetail::RecordDamage(*m_ownerWindow, *w);
                         if (pf) pf->Invalidate();
                         if (fadeMul < 1.0f) {
                             fc.PushOpacity(fadeMul);
@@ -2124,6 +2141,8 @@ namespace Kit {
                     }
                     else {
                         touched = true;   // RECORD：控件被重新录制
+                        if (inspectorOn && m_ownerWindow)
+                            InspectorDetail::RecordDamage(*m_ownerWindow, *w);
                         PaintFragment& out = PaintCacheAccess::Ensure(*w);
                         m_recorder.BeginCapture(out.frag);
                         if (hasClip && clw > 0.0f && clh > 0.0f)
@@ -2158,6 +2177,12 @@ namespace Kit {
                                 static_cast<double>(wh), out.frag.verts.size(),
                                 out.valid ? 1 : 0);
                     }
+                }
+
+                if (timeSelected && !outsideView && m_ownerWindow) {
+                    const double nodeMs = std::chrono::duration<double, std::milli>(
+                        std::chrono::steady_clock::now() - nodeT0).count();
+                    InspectorDetail::SetSelectedPaintMs(*m_ownerWindow, nodeMs);
                 }
 
                 float cx = 0, cy = 0, cw = 0, ch = 0;
@@ -2267,6 +2292,10 @@ namespace Kit {
             if (m_ownerWindow && m_drag.active)
                 m_ownerWindow->paintWidgetDragOverlay(fc);
 
+            // Debug inspector overlay (drawn last, above every widget).
+            if (inspectorOn && m_ownerWindow)
+                InspectorDetail::PaintOverlay(*m_ownerWindow, fc, W, H);
+
             // 记录本帧是否有控件在动画中，供下一帧早退判定（早退分支不修改该标志）。
             m_lastFrameAnimated = (animatingNodes > 0);
 
@@ -2314,7 +2343,8 @@ namespace Kit {
                 && !m_canvasRoot                                  // 内建画布表面每帧重建子树显示列表
                 && !animActiveThisFrame                           // active animations require a real draw this frame
                 && !m_drag.active                                 // drag overlay must be drawn every frame
-                && !m_redrawPending.load(std::memory_order_acquire);    // 无待处理的重绘请求
+                && !m_redrawPending.load(std::memory_order_acquire)    // 无待处理的重绘请求
+                && !inspectorOn;
 
             if (canSkipFrame) {
                 // 与正常帧一致地维护状态与收尾（画面保持上一帧内容）。
@@ -2375,6 +2405,16 @@ namespace Kit {
                 m_lastPaintThemeEpoch = env.themeEpoch;
                 m_lastPaintAllEpoch = env.paintAllEpoch;
                 m_lastPaintRenderScale = fontScale;
+            }
+
+            if (inspectorOn && m_ownerWindow) {
+                int totalNodes = 0;
+                m_ownerWindow->VisitTree([&](Widget& w, int) {
+                    if (!w.isMovedFrom()) ++totalNodes;
+                });
+                const double totalMs = msSince(tFrame0);
+                InspectorDetail::EndFrame(*m_ownerWindow, totalMs, totalNodes,
+                                          static_cast<int>(fc.Batches().size()));
             }
 
             if (m_renderBackend->ResizeDeferred() && m_native && !m_native->IsClosed())
@@ -2784,6 +2824,7 @@ namespace Kit {
 
     void Window::resyncHover() {
         if (!m_impl || !m_impl->m_pointerInside) return;
+        if (Inspector::IsEnabled()) return;
 
         if (m_impl->m_hover && !m_impl->isAliveInWindow(m_impl->m_hover))
             m_impl->m_hover = nullptr;
@@ -3343,6 +3384,12 @@ namespace Kit {
         m_impl->m_pointerY = y;
         m_impl->m_pointerInside = true;
 
+        if (Inspector::IsEnabled()) {
+            InspectorDetail::OnMouseMove(*this, x, y, mods);
+            m_impl->frameAfterInput();
+            return;
+        }
+
         // An active widget drag consumes pointer moves (targets get OnDragOver, not OnMouseMove).
         if (m_impl->m_drag.active) {
             updateWidgetDrag(x, y, mods);
@@ -3429,6 +3476,11 @@ namespace Kit {
     void Window::dispatchMousePress(float x, float y, MouseButton button, KeyboardModifiers mods) {
         m_impl->m_lastInputAt = std::chrono::steady_clock::now();
         m_impl->m_pointerX = x; m_impl->m_pointerY = y; m_impl->m_pointerInside = true;
+        if (Inspector::IsEnabled()) {
+            InspectorDetail::OnMousePress(*this, x, y, button, mods);
+            m_impl->frameAfterInput();
+            return;
+        }
         if (m_impl->m_drag.active) return;
 
         OverlayHost::NotifyHostPressed(*this, x, y);
@@ -3467,6 +3519,11 @@ namespace Kit {
     void Window::dispatchMouseRelease(float x, float y, MouseButton button, KeyboardModifiers mods) {
         m_impl->m_lastInputAt = std::chrono::steady_clock::now();
         m_impl->m_pointerX = x; m_impl->m_pointerY = y; m_impl->m_pointerInside = true;
+        if (Inspector::IsEnabled()) {
+            InspectorDetail::OnMouseRelease(*this, x, y, button, mods);
+            m_impl->frameAfterInput();
+            return;
+        }
         if (m_impl->m_drag.active) {
             if (button == MouseButton::Left) {
                 updateWidgetDrag(x, y, mods);
@@ -3507,6 +3564,11 @@ namespace Kit {
     void Window::dispatchMouseWheel(float x, float y, int wheelDelta, KeyboardModifiers mods) {
         m_impl->m_lastInputAt = std::chrono::steady_clock::now();
         m_impl->m_pointerX = x; m_impl->m_pointerY = y; m_impl->m_pointerInside = true;
+        if (Inspector::IsEnabled()) {
+            InspectorDetail::OnMouseWheel(*this, x, y, wheelDelta, mods);
+            m_impl->frameAfterInput();
+            return;
+        }
         MouseEvent e;
         e.type = EventType::MouseWheel;
         e.x = x; e.y = y;
@@ -3542,6 +3604,18 @@ namespace Kit {
         e.isRepeat = isRepeat;
         e.modifiers = mods;
         e.character = ch;
+
+        if (key != Key::None && key == m_impl->m_inspectorHotkey) {
+            if (type == EventType::KeyPress) {
+                if (!isRepeat) Inspector::Toggle();
+                e.accept();
+                return;
+            }
+            if (type == EventType::KeyRelease) {
+                e.accept();
+                return;
+            }
+        }
 
         if (type == EventType::KeyPress && key == Key::Escape && m_impl->m_drag.active) {
             finishWidgetDrag(true);
@@ -3805,6 +3879,7 @@ namespace Kit {
 
     void Window::DetachWidget(const Widget& widget) {
         if (!m_impl) return;
+        if (Inspector::IsEnabled()) InspectorDetail::OnWidgetDetached(*this, &widget);
         const Widget* p = &widget;
         if (m_impl->m_hover == p) m_impl->m_hover = nullptr;
         if (m_impl->m_pressed == p) {
@@ -3841,6 +3916,7 @@ namespace Kit {
 
     void Window::DetachSubtree(const Widget& root) {
         if (!m_impl) return;
+        if (Inspector::IsEnabled()) InspectorDetail::OnSubtreeDetaching(*this, root);
         auto inSubtree = [&](const Widget* w) {
             if (!w) return false;
             for (const Widget* p = w; p; p = p->parent())
@@ -4161,7 +4237,23 @@ namespace Kit {
                 if (w) w->RefreshGlobalStyles();
         }
 
+        void RequestRedrawAllLiveWindows() {
+            std::vector<Window*> snapshot;
+            {
+                std::lock_guard<std::mutex> lock(g_liveWindowMutex);
+                snapshot = g_liveWindows;
+            }
+            for (Window* w : snapshot)
+                if (w && !w->IsClosed()) w->RequestRedraw();
+        }
+
     } // namespace Detail
+
+    namespace InspectorDetail {
+        void RequestRedrawAllWindows() {
+            Detail::RequestRedrawAllLiveWindows();
+        }
+    } // namespace InspectorDetail
 
     Window::Window()
         :m_impl(std::make_unique<Impl>()) {
@@ -4737,6 +4829,14 @@ namespace Kit {
         if (IsClosed()) return 1.0f;
         if (m_impl->m_emulated) return 1.0f;
         return m_impl->m_native->ScaleFactor();
+    }
+
+    void Window::SetInspectorHotkey(Key key) {
+        if (m_impl) m_impl->m_inspectorHotkey = key;
+    }
+
+    Key Window::inspectorHotkey() const {
+        return m_impl ? m_impl->m_inspectorHotkey : Key::F12;
     }
 
     void Window::RequestRedraw() {
@@ -5560,6 +5660,7 @@ namespace Kit {
 
     Window::~Window() {
         if (m_impl) m_impl->m_destroying = true;
+        if (m_impl && Inspector::IsEnabled()) InspectorDetail::OnWindowDestroyed(*this);
         if (m_impl) {
             m_impl->m_dragCallbackWidget = nullptr;
             m_impl->m_drag = Impl::DragState{};
