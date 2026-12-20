@@ -23,7 +23,12 @@ class Window;
 // Context creation options shared by all backends.
 struct ContextOptions {
     int      gpu         = -1;      // -1 = auto, otherwise Rhi::Gpu value
-    bool     vsync       = true;
+    bool     vsync       = true;    // Present-mode / swap-interval policy: true = vsync
+                                    // (GL swap interval 1, Vulkan FIFO, DXGI SyncInterval 1);
+                                    // false = uncapped (GL swap interval 0, Vulkan MAILBOX or
+                                    // IMMEDIATE, DXGI SyncInterval 0). SetPresentMode /
+                                    // SetSwapInterval express the same choice at runtime where
+                                    // the backend supports it.
     bool     transparent = false;
     uint32_t width       = 0;       // physical pixels; required on Wayland native handles
     uint32_t height      = 0;

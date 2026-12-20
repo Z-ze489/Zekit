@@ -1116,6 +1116,9 @@ namespace Kit {
 		// Runs keyboard events through the filters in order; returns true = intercepted by some filter.
 		bool runKeyFilters(KeyEvent& e);
 
+		// Runs touch events through the filters in order; returns true = intercepted by some filter.
+		bool runTouchFilters(TouchEvent& e);
+
 		// Removes a filter by id (no visibility / logging; called back by ~EventFilter).
 		void detachEventFilter(FilterId id);
 	};
@@ -1147,6 +1150,9 @@ namespace Kit {
 		static void ResyncHover(Window& w) { w.resyncHover(); }
 		static void Touch(Window& w, TouchEvent& e) { w.dispatchTouch(e); }
 		static void CancelPointerCapture(Window& w) { w.cancelPointerCapture(); }
+
+		// True while this window is inside its own RenderFrame (UI thread only).
+		static bool IsInFrame(const Window& w);
 
 		// —— 布局传播去抖（L3）的窗口侧通道（与上同理的内部桥）——
 		// 经传播上下文（O(1) 窗口定位）直达，替代每层 window() 链查找。

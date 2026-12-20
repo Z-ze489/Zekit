@@ -18,7 +18,14 @@ public:
 
     struct Options {
         int      gpu;         // -1 = auto, otherwise Rhi::Gpu value
-        bool     vsync;
+        bool     vsync;       // Present-mode / swap-interval semantics: true = FIFO (vsync, blocks on
+                              // vblank); false = uncapped: MAILBOX when supported, otherwise IMMEDIATE
+                              // (no tearing wait), falling back to FIFO if neither is available.
+                              // Equivalent to SetSwapInterval(1) / SetSwapInterval(0) and
+                              // SetPresentMode(vsync / uncapped). Changing present mode recreates
+                              // the swap chain; queue, command buffers and swapchain operations on
+                              // this context are serialized by an internal mutex so it can be driven
+                              // from a CanvasView render thread.
         bool     transparent;
         uint32_t width;       // physical pixels; required on Wayland
         uint32_t height;      // physical pixels; required on Wayland

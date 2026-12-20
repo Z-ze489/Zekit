@@ -304,6 +304,13 @@ namespace Kit {
         /// @return true = intercept the event, widgets no longer receive it; false = let it through
         virtual bool onKey(Window& win, KeyEvent& e) { (void)win; (void)e; return false; }
 
+        /// @brief Touch event filtering (begin / update / end / cancel)
+        /// @param win Window the event belongs to
+        /// @param e The event (may be modified, or observed read-only)
+        /// @return true = intercept the event, widgets no longer receive it; false = let it through
+        /// @note Passes through by default. Touch filters run before widget touch dispatch.
+        virtual bool onTouch(Window& win, TouchEvent& e) { (void)win; (void)e; return false; }
+
     private:
         friend class Window;
         friend class Widget;

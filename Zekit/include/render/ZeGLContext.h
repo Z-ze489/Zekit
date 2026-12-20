@@ -17,7 +17,9 @@ struct GLOptions {
     int      minor       = 6;
     bool     coreProfile = true;
     int      gpu         = -1;     // -1 = auto, otherwise Rhi::Gpu value
-    bool     vsync       = true;   // swap interval 1 when true, 0 when false
+    bool     vsync       = true;   // swap interval semantics: true = 1 (wait for vblank),
+                                   // false = 0 (uncapped, present immediately). Same meaning as
+                                   // SetSwapInterval(1)/(0); on software drivers vsync is best-effort.
     uint32_t width       = 0;      // physical pixels; required on Wayland
     uint32_t height      = 0;      // physical pixels; required on Wayland
 };

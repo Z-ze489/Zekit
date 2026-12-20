@@ -11,6 +11,8 @@
 #include "color4f.h"
 
 #include <chrono>
+#include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -46,6 +48,21 @@ namespace Kit {
         Embedded,   // Embedded in host layout (default), follows the layout
         Standard,   // Standalone standard Win32 window (title bar / resizable / taskbar)
         Borderless  // Standalone borderless window (custom title bar / fullscreen preview)
+    };
+
+    // Canvas input event copied into the render-thread input queue (mouse / keyboard / touch).
+    // One value-inclusive struct keeps the public queue API simple; unused members are default-initialized.
+    enum class CanvasInputKind : std::uint8_t {
+        Mouse,
+        Key,
+        Touch
+    };
+
+    struct CanvasInputEvent {
+        CanvasInputKind kind = CanvasInputKind::Mouse;
+        MouseEvent mouse{};   // valid when kind == Mouse
+        KeyEvent   key{};     // valid when kind == Key
+        TouchEvent touch{};   // valid when kind == Touch
     };
 
     class CanvasView : public Widget {
@@ -95,9 +112,79 @@ namespace Kit {
         // Usable as a glad / GLEW loader: gladLoadGLLoader((GLADloadproc)procAddress). nullptr on failure.
         void* procAddress(const char* name) const;
 
-        // Swap interval: 1 = vsync (default), 0 = uncapped. Via wglSwapIntervalEXT;
-        // silently ignored if the driver does not support it.
+        // Swap interval / present pacing:
+        //   1 = wait for vertical blank (vsync, default), 0 = uncapped, no vblank wait.
+        // GL (WGL/EGL): forwarded to wglSwapIntervalEXT / eglSwapInterval on the context;
+        // silently ignored if the driver does not support it. When the dedicated render thread is
+        // running the call is serialized onto that thread (the context's owning thread).
+        // Vulkan / D3D12 semantics (external renderer owned swap chain):
+        //   SetSwapInterval(0) corresponds to an uncapped present mode (VK_PRESENT_MODE_IMMEDIATE_KHR /
+        //   MAILBOX_KHR, DXGI Present SyncInterval 0); SetSwapInterval(1) corresponds to FIFO /
+        //   DXGI SyncInterval 1. SetPresentMode semantics are the same policy switch: a vsync present
+        //   mode (FIFO / SyncInterval 1) vs an uncapped mode (MAILBOX/IMMEDIATE / SyncInterval 0);
+        //   changing it requires recreating the swap chain while the render thread is paused
+        //   (Resize/SyncToHost/SetSurfaceKind act as that serialization point).
         void SetSwapInterval(int interval);
+
+        // ---- Dedicated render thread ----
+        // Off by default (default path keeps the UI-driven SetOnFrame behaviour and cost unchanged).
+        // SetRenderThread(true) starts the loop immediately when the GL context is already ready;
+        // otherwise the loop starts automatically once CreateGLContext() succeeds.
+        // Idempotent; safe to call from the UI thread.
+        void SetRenderThread(bool on);
+        bool isRenderThreadEnabled() const;
+
+        // Starts / stops the dedicated exec loop; both are idempotent and return/stop cleanly when
+        // there is no thread. StartRenderThread returns false when no GL context is ready.
+        // Context handoff: the calling (UI) thread DoneCurrent()s before the thread starts, the render
+        // thread MakeCurrent()s; on stop the render thread DoneCurrent()s and the calling thread
+        // MakeCurrent()s again. Two threads are never current at the same time.
+        bool StartRenderThread();
+        void StopRenderThread();
+        bool isRenderThreadRunning() const;
+
+        // Stops the loop and releases user GPU resources (via SetOnRenderThreadRelease), queued
+        // render-thread tasks and the GL context ON the render thread, then joins it and destroys
+        // the canvas window. The widget remains usable: a later CreateGLContext() rebuilds the context.
+        // The destructor performs the same teardown.
+        void Release();
+
+        // Target frame rate of the dedicated loop.
+        // 0 (default) = uncapped: pacing follows SwapBuffers/vsync (and present mode) with no extra wait.
+        // > 0 = paced with std::condition_variable::wait_until against absolute deadlines (no sleep_for drift).
+        void SetTargetFps(int fps);
+        int targetFps() const;
+
+        // Render-thread task queue (all GPU resources must be created/destroyed on the render thread).
+        // RunOnRenderThread: asynchronous post. If the render thread is not running the task runs
+        // directly on the calling thread (backward compatible) and logs one Debug line.
+        // InvokeOnRenderThread: synchronous; returns true when the task ran on the render thread.
+        // Calling it from inside the render thread itself is rejected: logs a Warn and returns false.
+        // Both return promptly: during a paused surface operation the render thread still services
+        // the queue, so InvokeOnRenderThread never deadlocks with Resize / SyncToHost / SetSurfaceKind.
+        void RunOnRenderThread(std::function<void()> fn);
+        bool InvokeOnRenderThread(std::function<void()> fn);
+
+        // Called on the render thread immediately before the GL context is destroyed (Release/destructor).
+        // Delete GPU objects created on the render thread here.
+        void SetOnRenderThreadRelease(SelfAction cb);
+
+        // Frame status (atomics, readable from the UI thread at any time):
+        // renderFps = rolling frames-per-second over the last completed window,
+        // lastFrameMs = CPU time of the last frame (MakeCurrent + callback + SwapBuffers),
+        // framesRendered = total completed frames since the thread started.
+        double renderFps() const;
+        double lastFrameMs() const;
+        uint64_t framesRendered() const;
+
+        // Input queue: mouse/keyboard/touch events received by the canvas (native child window or the
+        // widget itself) are appended on the UI thread and consumed on the render thread at the start
+        // of each frame. The callback runs on the render thread. Enqueue never blocks the UI thread;
+        // when the queue is full events are dropped and counted.
+        void SetOnCanvasInput(std::function<void(const CanvasInputEvent&)> cb);
+        uint64_t inputEventsEnqueued() const;
+        uint64_t inputEventsConsumed() const;
+        uint64_t inputEventsDropped() const;
 
         // Surface kind / size
 
@@ -243,8 +330,23 @@ namespace Kit {
         // Own rect decides hit testing (input lands on the child window first)
         bool HitTest(float x, float y) const override;
 
-        // True when SetOnFrame is installed (host schedules per-frame updates)
-        bool wantsAnimationFrame() const override { return onFrame_ != nullptr; }
+        // Input forwarded to the SPSC queue when the render thread is enabled (pass-through, never consumed).
+        bool OnMousePress(MouseEvent& e) override;
+        bool OnMouseRelease(MouseEvent& e) override;
+        bool OnMouseMove(MouseEvent& e) override;
+        bool OnMouseWheel(MouseEvent& e) override;
+        bool OnKeyPress(KeyEvent& e) override;
+        bool OnKeyRelease(KeyEvent& e) override;
+        bool OnCharInput(KeyEvent& e) override;
+        bool OnTouchBegin(TouchEvent& e) override;
+        bool OnTouchUpdate(TouchEvent& e) override;
+        bool OnTouchEnd(TouchEvent& e) override;
+        bool OnTouchCancel(TouchEvent& e) override;
+
+        // True when SetOnFrame is installed and the host should schedule per-frame updates.
+        // With the dedicated render thread enabled/active the loop drives the frame callback
+        // itself, so the host no longer requests animation frames for this canvas.
+        bool wantsAnimationFrame() const override;
 
     private:
         // Converts the widget rect to host client-area absolute coordinates
@@ -281,6 +383,21 @@ namespace Kit {
         // CanvasView is value-semantic and relocated by AddWidget; the heap slot moves with the shared_ptr.
         // Its self pointer is refreshed each frame (see syncStandaloneSurface) so it self-corrects after moves.
         struct EscHook;
+        // Input filter on the native canvas child window: copies mouse/key/touch events into the queue.
+        struct InputHook;
+        // Render-thread state (heap allocated so CanvasView stays value-semantic / movable).
+        struct RenderThreadState;
+
+        // Enqueues one input event (UI thread); ignored when the render thread is not enabled.
+        void enqueueInputEvent(const CanvasInputEvent& ev) const;
+        // Render-thread side helpers.
+        void consumeInputQueueOnRenderThread();
+        void renderThreadMain();
+        void stopRenderThreadImpl(bool destroyContext);
+        void pauseRenderThread();
+        void resumeRenderThread();
+        void ensureInputHook();
+        void detachInputHook();
 
         // Child window (shared_ptr: follows value-semantic moves, auto-released)
         mutable std::shared_ptr<Window> win_;
@@ -316,6 +433,9 @@ namespace Kit {
 
         // GL context (non-null only after CreateGLContext). Declared after win_ so it is destroyed before the window.
         std::unique_ptr<GL::CanvasContext> gl_;
+        // Optional private X11 connection owned by the GL context (Linux), kept apart from
+        // the UI connection so present/swap on the render thread cannot hold the UI's Xlib lock.
+        void* glDisplay_ = nullptr;
         // Requested swap interval (applied when the context is created)
         int swapInterval_ = 1;
 
@@ -323,6 +443,15 @@ namespace Kit {
         Color4f bg_{ 0.0f, 0.0f, 0.0f, 0.0f };
         Color4f border_{ 0.0f, 0.0f, 0.0f, 0.0f };
         float   borderW_ = 1.0f;
+
+        // Dedicated render thread state (never null after construction).
+        std::unique_ptr<RenderThreadState> rt_;
+        // Input filter installed on the canvas child window (native canvas only)
+        std::shared_ptr<InputHook> inputHook_;
+        // Render-thread input callback (guarded by rt_->cbMutex)
+        std::function<void(const CanvasInputEvent&)> onCanvasInput_;
+        // GPU resource release callback (guarded by rt_->cbMutex)
+        SelfAction onRenderRelease_;
 
         // Callbacks
         SelfAction onReady_;

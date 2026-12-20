@@ -32,6 +32,7 @@
 #include <cstring>
 #include <exception>
 #include <memory>
+#include <mutex>
 
 #endif // ZEKIT_RENDER_VULKAN
 
@@ -68,6 +69,9 @@ bool LooksLikeWayland(void* display, void* window) {
 } // namespace
 
 struct VulkanContext::Impl {
+    // Serializes queue submission / command buffer recording / swapchain
+    // (re)creation when the context is driven from a CanvasView render thread.
+    mutable std::recursive_mutex mutex;
 #if defined(ZEKIT_RENDER_VULKAN) && ZEKIT_RENDER_VULKAN
     Vk::VulkanContext vk;      // internal context provides instance..swapchain
     static constexpr uint32_t kMaxSlots = 8;
@@ -107,6 +111,7 @@ VulkanContext::~VulkanContext() { Release(); }
 bool VulkanContext::Create(void* nativeDisplay, void* nativeWindow,
                            const Options& options) {
     if (!m_impl) m_impl = std::make_unique<Impl>();
+    std::lock_guard<std::recursive_mutex> lock(m_impl->mutex);
 #if !(defined(ZEKIT_RENDER_VULKAN) && ZEKIT_RENDER_VULKAN)
     (void)nativeDisplay;
     (void)nativeWindow;
@@ -217,6 +222,7 @@ bool VulkanContext::Create(void* nativeDisplay, void* nativeWindow,
 
 void VulkanContext::Resize(uint32_t pxWidth, uint32_t pxHeight) {
     if (!m_impl) return;
+    std::lock_guard<std::recursive_mutex> lock(m_impl->mutex);
 #if defined(ZEKIT_RENDER_VULKAN) && ZEKIT_RENDER_VULKAN
     if (!m_impl->vk.isReady()) {
         m_impl->vk.setClientSize(static_cast<int>(pxWidth),
@@ -234,6 +240,7 @@ void VulkanContext::Resize(uint32_t pxWidth, uint32_t pxHeight) {
 
 void VulkanContext::Release() {
     if (!m_impl) return;
+    std::lock_guard<std::recursive_mutex> lock(m_impl->mutex);
 #if defined(ZEKIT_RENDER_VULKAN) && ZEKIT_RENDER_VULKAN
     m_impl->vk.cleanup();
     m_impl->ResetFrameState();
@@ -242,6 +249,7 @@ void VulkanContext::Release() {
 
 bool VulkanContext::Recover() {
     if (!m_impl) return false;
+    std::lock_guard<std::recursive_mutex> lock(m_impl->mutex);
 #if !(defined(ZEKIT_RENDER_VULKAN) && ZEKIT_RENDER_VULKAN)
     return false;
 #else
@@ -363,6 +371,7 @@ bool VulkanContext::BeginFrame(FrameInfo& out) {
     return false;
 #else
     if (!m_impl || !m_impl->vk.isReady() || m_impl->frameActive) return false;
+    std::lock_guard<std::recursive_mutex> lock(m_impl->mutex);
     uint32_t imageIndex = 0;
     uint32_t slot = 0;
     if (!AcquireNextImage(imageIndex, slot)) return false;
@@ -390,6 +399,7 @@ bool VulkanContext::EndFrame(const FrameInfo& frame) {
     return false;
 #else
     if (!m_impl || !m_impl->frameActive) return false;
+    std::lock_guard<std::recursive_mutex> lock(m_impl->mutex);
     Impl& im = *m_impl;
     const uint32_t slot = frame.frameSlot;
     const uint32_t imageIndex = frame.imageIndex;
@@ -410,6 +420,7 @@ bool VulkanContext::AcquireNextImage(uint32_t& imageIndex, uint32_t& frameSlot) 
     return false;
 #else
     if (!m_impl || !m_impl->vk.isReady()) return false;
+    std::lock_guard<std::recursive_mutex> lock(m_impl->mutex);
     Impl& im = *m_impl;
     if (!im.vk.device() || !im.vk.swapchain() || !im.vk.graphicsQueue()) {
         im.status = Status::Failed;
@@ -514,6 +525,7 @@ bool VulkanContext::SubmitFrame(uint32_t slot) {
     return false;
 #else
     if (!m_impl || !m_impl->vk.isReady()) return false;
+    std::lock_guard<std::recursive_mutex> lock(m_impl->mutex);
     Impl& im = *m_impl;
     if (slot >= Impl::kMaxSlots || !im.slotAcquired[slot] || im.slotSubmitted[slot])
         return false;
@@ -569,6 +581,7 @@ bool VulkanContext::Present(uint32_t index) {
     return false;
 #else
     if (!m_impl || !m_impl->vk.isReady()) return false;
+    std::lock_guard<std::recursive_mutex> lock(m_impl->mutex);
     Impl& im = *m_impl;
     try {
         if (index >= im.vk.swapchainImageCount()) {

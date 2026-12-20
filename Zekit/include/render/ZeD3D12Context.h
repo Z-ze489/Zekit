@@ -15,7 +15,12 @@ namespace Kit {
 
 struct D3D12Options {
     int  gpu         = -1;      // -1 = auto, otherwise Rhi::Gpu value
-    bool vsync       = true;
+    bool vsync       = true;    // Present sync interval semantics: true = SyncInterval 1 (vsync,
+                                // waits for vblank); false = SyncInterval 0 (uncapped immediate
+                                // present). Same policy as SetSwapInterval(1)/(0) and
+                                // SetPresentMode(vsync/uncapped); changing it recreates the
+                                // swap chain. Command list / command queue / swapchain operations
+                                // are serialized by an internal mutex (render-thread safe).
     bool transparent = false;
 };
 

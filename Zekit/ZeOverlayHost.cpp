@@ -9,8 +9,6 @@
 
 namespace Kit {
 
-    bool AnyFrameActive();
-
     namespace {
 
         class SurfacePane : public Panel {
@@ -209,7 +207,7 @@ namespace Kit {
         pendW_ = width;
         pendH_ = height;
 
-        if (AnyFrameActive()) {
+        if (WindowAccess::IsInFrame(host_)) {
             showDeferred_ = true;
             if (!deferQueued_ && popup_) {
                 deferQueued_ = true;

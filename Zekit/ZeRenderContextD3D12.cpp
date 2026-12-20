@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <mutex>
 
 // D3D12 implementation is compiled only where the backend is enabled
 // (Windows). On other platforms only the graceful Unsupported path below is
@@ -37,6 +38,9 @@ Rhi::Gpu MapGpu(int gpu) {
 } // namespace
 
 struct D3D12Context::Impl {
+    // Serializes command list / queue / swapchain operations when driven from
+    // a CanvasView render thread (swapchain resize/recreate is serial).
+    mutable std::recursive_mutex mutex;
 #if defined(ZEKIT_RENDER_D3D12) && ZEKIT_RENDER_D3D12
     Dx::D3D12Context dx;      // internal context: device/queue/swapchain/rtv/fence
     bool created = false;
@@ -52,6 +56,7 @@ D3D12Context::~D3D12Context() { Release(); }
 
 bool D3D12Context::Create(void* hinstance, void* hwnd, const D3D12Options& options) {
     if (!m_impl) m_impl = std::make_unique<Impl>();
+    std::lock_guard<std::recursive_mutex> lock(m_impl->mutex);
 #if !(defined(ZEKIT_RENDER_D3D12) && ZEKIT_RENDER_D3D12)
     (void)hinstance;
     (void)hwnd;
@@ -111,6 +116,7 @@ bool D3D12Context::Create(void* hinstance, void* hwnd, const D3D12Options& optio
 }
 
 bool D3D12Context::Resize(uint32_t width, uint32_t height) {
+    std::lock_guard<std::recursive_mutex> lock(m_impl->mutex);
     (void)width;
     (void)height;
 #if defined(ZEKIT_RENDER_D3D12) && ZEKIT_RENDER_D3D12
@@ -123,6 +129,7 @@ bool D3D12Context::Resize(uint32_t width, uint32_t height) {
 }
 
 void D3D12Context::Release() {
+    std::lock_guard<std::recursive_mutex> lock(m_impl->mutex);
     if (!m_impl) return;
 #if defined(ZEKIT_RENDER_D3D12) && ZEKIT_RENDER_D3D12
     if (m_impl->created) {
@@ -133,6 +140,7 @@ void D3D12Context::Release() {
 }
 
 bool D3D12Context::Recover() {
+    std::lock_guard<std::recursive_mutex> lock(m_impl->mutex);
     if (!m_impl) return false;
 #if !(defined(ZEKIT_RENDER_D3D12) && ZEKIT_RENDER_D3D12)
     return false;
@@ -210,6 +218,7 @@ CpuDescriptorHandle D3D12Context::rtvHandle(uint32_t index) const {
 }
 
 uint64_t D3D12Context::Signal() {
+    std::lock_guard<std::recursive_mutex> lock(m_impl->mutex);
 #if defined(ZEKIT_RENDER_D3D12) && ZEKIT_RENDER_D3D12
     return (m_impl && m_impl->created) ? m_impl->dx.signalQueue() : 0ull;
 #else
@@ -218,6 +227,7 @@ uint64_t D3D12Context::Signal() {
 }
 
 bool D3D12Context::WaitForFence(uint64_t value, uint32_t timeoutMs) {
+    std::lock_guard<std::recursive_mutex> lock(m_impl->mutex);
     (void)value;
     (void)timeoutMs;
 #if defined(ZEKIT_RENDER_D3D12) && ZEKIT_RENDER_D3D12
@@ -229,6 +239,7 @@ bool D3D12Context::WaitForFence(uint64_t value, uint32_t timeoutMs) {
 }
 
 bool D3D12Context::BeginFrame(D3D12FrameInfo& out) {
+    std::lock_guard<std::recursive_mutex> lock(m_impl->mutex);
     (void)out;
 #if defined(ZEKIT_RENDER_D3D12) && ZEKIT_RENDER_D3D12
     if (!m_impl || !m_impl->created) return false;
@@ -260,6 +271,7 @@ bool D3D12Context::BeginFrame(D3D12FrameInfo& out) {
 }
 
 bool D3D12Context::EndFrame(const D3D12FrameInfo& frame) {
+    std::lock_guard<std::recursive_mutex> lock(m_impl->mutex);
     (void)frame;
 #if defined(ZEKIT_RENDER_D3D12) && ZEKIT_RENDER_D3D12
     if (!m_impl || !m_impl->created) return false;

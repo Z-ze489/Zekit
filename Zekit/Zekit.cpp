@@ -145,22 +145,6 @@ extern "C" const char* zekit_version() {
 
 namespace Kit {
 
-    std::atomic<int>& FrameDepth() {
-        static std::atomic<int> n{ 0 };
-        return n;
-    }
-
-    bool AnyFrameActive() {
-        return FrameDepth().load(std::memory_order_acquire) > 0;
-    }
-
-    struct FrameDepthGuard {
-        FrameDepthGuard() { FrameDepth().fetch_add(1, std::memory_order_acq_rel); }
-        ~FrameDepthGuard() { FrameDepth().fetch_sub(1, std::memory_order_acq_rel); }
-        FrameDepthGuard(const FrameDepthGuard&) = delete;
-        FrameDepthGuard& operator=(const FrameDepthGuard&) = delete;
-    };
-
     void AttachPlatformHost(void* host) {
         Plat::AttachPlatformHost(host);
     }
@@ -1703,7 +1687,6 @@ namespace Kit {
             }
 
             const FrameGuard frameGuard(m_inFrame);
-            const FrameDepthGuard frameDepthGuard;
             // 帧首消费强制重绘标记：本帧保证走真实绘制路径。
             const bool forceDrawThisFrame = m_forceDraw;
             m_forceDraw = false;
@@ -1752,6 +1735,10 @@ namespace Kit {
             // 全部条件满足时完全不遍历控件树（不做 AutoSize / EnsureLayout / AppendFragment），
             // 也不调用 DrawFrame，直接沿用上一帧画面返回。任何一条不确定都走完整路径（正确性优先）。
             const Impl* ownerImpl = m_ownerWindow ? m_ownerWindow->m_impl.get() : nullptr;
+            // A pending timed wakeup (e.g. caret blink) only forces a frame once its
+            // deadline is actually due; a far-future wake must not defeat static-frame skip.
+            const bool wakeDueNow = m_wakePending &&
+                std::chrono::steady_clock::now() >= m_wakeAt;
             const bool canEarlySkip =
                 !FrameSkipOff()                                   // 1. ZEKIT_NO_FRAME_SKIP=1 兜底
                 && !forceDrawThisFrame                            // 2. 帧首 Expose/强制重绘
@@ -1764,7 +1751,7 @@ namespace Kit {
                 && W == m_lastPaintW && H == m_lastPaintH         // 6. 尺寸与上次实际绘制一致
                 && !m_lastFrameAnimated                           // 7. 上一帧无控件在动画中
                 && (!ownerImpl || !ownerImpl->hasPendingLayoutCallbacks()) // 8. 无待触发布局回调
-                && !m_wakePending                                 // 9. 无挂起定时唤醒
+                && !wakeDueNow                                     // 9. 无到点的定时唤醒
                 // 额外保守项（任何缓存依赖变化都不早退）：
                 && m_fontRenderer.ContentEpoch() == m_lastPaintGlyphContentEpoch
                 && m_fontRenderer.DropEpoch() == m_lastPaintGlyphDropEpoch
@@ -2558,6 +2545,14 @@ namespace Kit {
         return blocked;
     }
 
+    bool Window::runTouchFilters(TouchEvent& e) {
+        bool blocked = false;
+        for (const Impl::FilterSlot& slot : m_impl->m_filters) {
+            if (slot.filter && slot.filter->onTouch(*this, e)) blocked = true;
+        }
+        return blocked;
+    }
+
     EventFilter::~EventFilter() {
         while (!installs_.empty()) {
             const Install rec = installs_.back();
@@ -2701,6 +2696,7 @@ namespace Kit {
 
     void Window::dispatchTouch(TouchEvent& e) {
         m_impl->m_lastInputAt = std::chrono::steady_clock::now();
+        if (runTouchFilters(e)) return;
         if (e.phase == TouchPhase::Begin) {
             m_impl->m_touchTarget = hitTestTopmost(e.x, e.y);
         }
@@ -3650,6 +3646,10 @@ namespace Kit {
 
     int Window::childWindowCount() const {
         return m_impl ? static_cast<int>(m_impl->m_childWindows.size()) : 0;
+    }
+
+    bool WindowAccess::IsInFrame(const Window& w) {
+        return w.m_impl && w.m_impl->m_inFrame;
     }
 
     void Window::Show() {
