@@ -44,6 +44,7 @@ namespace Kit {
     }
 
     void Rating::SetMaxStars(int n) {
+        if (rejectIfMovedFrom(__func__)) return;
         maxStars_ = (n > 0) ? n : 1;
         if (value_ > static_cast<float>(maxStars_)) value_ = static_cast<float>(maxStars_);
         hoverValue_ = -1.0f;
@@ -69,6 +70,7 @@ namespace Kit {
     }
 
     void Rating::SetValue(float v) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (std::isnan(v)) v = 0.0f;
         value_ = snap(v);
         clearedOnPress_ = false;
@@ -79,6 +81,7 @@ namespace Kit {
     }
 
     void Rating::SetAllowHalf(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (allowHalf_ == on) return;
         allowHalf_ = on;
         value_ = snap(value_);
@@ -88,6 +91,7 @@ namespace Kit {
     }
 
     void Rating::SetAllowClear(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         allowClear_ = on;
         if (!on) {
             clearedOnPress_ = false;
@@ -97,6 +101,7 @@ namespace Kit {
     }
 
     void Rating::SetReadOnly(bool ro) {
+        if (rejectIfMovedFrom(__func__)) return;
         readOnly_ = ro;
         if (ro) {
             hoverValue_ = -1.0f;
@@ -110,6 +115,7 @@ namespace Kit {
     }
 
     void Rating::SetEnabled(bool enabled) {
+        if (rejectIfMovedFrom(__func__)) return;
         BoxWidget::SetEnabled(enabled);
         if (!enabled) {
             hoverValue_ = -1.0f;
@@ -122,6 +128,7 @@ namespace Kit {
     }
 
     void Rating::SetStarSize(float px) {
+        if (rejectIfMovedFrom(__func__)) return;
         starSize_ = (px > 0.0f) ? px : 0.0f;
         markStyled();
         notifyLayoutInputChanged();
@@ -130,6 +137,7 @@ namespace Kit {
     }
 
     void Rating::SetStarGap(float px) {
+        if (rejectIfMovedFrom(__func__)) return;
         gap_ = (px >= 0.0f) ? px : 0.0f;
         markStyled();
         notifyLayoutInputChanged();
@@ -137,20 +145,26 @@ namespace Kit {
         RequestWindowRedraw();
     }
 
-    void Rating::SetActiveColor(const Color4f& c) { activeColor_ = c; markStyled(); requestRepaint();   RequestWindowRedraw();}
-    void Rating::SetInactiveColor(const Color4f& c) { inactiveColor_ = c; markStyled(); requestRepaint();   RequestWindowRedraw();}
-    void Rating::SetHoverColor(const Color4f& c) { hoverColor_ = c; markStyled(); requestRepaint();   RequestWindowRedraw();}
-
+    void Rating::SetActiveColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
+            activeColor_ = c; markStyled(); requestRepaint();   RequestWindowRedraw();}    void Rating::SetInactiveColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
+            inactiveColor_ = c; markStyled(); requestRepaint();   RequestWindowRedraw();}    void Rating::SetHoverColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
+            hoverColor_ = c; markStyled(); requestRepaint();   RequestWindowRedraw();}
     void Rating::SetHoverPreview(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         hoverPreview_ = on;
         if (!on) hoverValue_ = -1.0f;
         requestRepaint();
         RequestWindowRedraw();
     }
 
-    void Rating::SetOnValueChanged(SelfAction1<float> handler) { onChanged_ = std::move(handler); }
-    void Rating::SetOnValueChanged(SelfAction handler) { onChangedSelf_ = std::move(handler); }
-
+    void Rating::SetOnValueChanged(SelfAction1<float> handler) {
+        if (rejectIfMovedFrom(__func__)) return;
+            onChanged_ = std::move(handler); }    void Rating::SetOnValueChanged(SelfAction handler) {
+        if (rejectIfMovedFrom(__func__)) return;
+            onChangedSelf_ = std::move(handler); }
     void Rating::notify(float v) {
         if (onChanged_)     onChanged_(*this, v);
         if (onChangedSelf_) onChangedSelf_(*this);

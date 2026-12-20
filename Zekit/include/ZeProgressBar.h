@@ -74,6 +74,7 @@ namespace Kit {
 
         /// @brief Hides the widget; also pauses / resets the indeterminate clock
         void SetVisible(bool visible) {
+            if (rejectIfMovedFrom(__func__)) return;
             if (!visible) indetLastMs_ = -1;
             Widget::SetVisible(visible);
         }
@@ -178,8 +179,9 @@ namespace Kit {
         /// @brief Whether to show text on the bar (default false)
         /// Text is painted centered in the whole widget rectangle, not following the fill.
         /// SetShowText triggers RequestWindowRedraw().
-        void SetShowText(bool show) { showText_ = show;  RequestWindowRedraw();}
-        /// @brief Whether text is currently shown
+        void SetShowText(bool show) {
+            if (rejectIfMovedFrom(__func__)) return;
+                showText_ = show;  RequestWindowRedraw();}        /// @brief Whether text is currently shown
         bool showText() const { return showText_; }
 
         /// @brief Custom text template (default `"{}%"`, shows the rounded percentage)

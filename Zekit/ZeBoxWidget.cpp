@@ -1,15 +1,19 @@
 #include "pch.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 #include "include/ZeBoxWidget.h"
 #include "ZeFrameCollector.h"
 #include "ZeRoundedRectShape.h"
+#include "include/ZeLog.h"
+#include "ZeDefenseInternal.h"
 
 namespace Kit {
 
     void BoxWidget::SetEnabled(bool enabled) {
+        if (rejectIfMovedFrom(__func__)) return;
         Widget::SetEnabled(enabled);
         if (!isEnabled()) {
             hovered_ = false;
@@ -30,48 +34,57 @@ namespace Kit {
     }
 
     void BoxWidget::SetBodyColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         box_.colors.get(WidgetState::Normal).background = c;
         RequestWindowRedraw();
     }
     void BoxWidget::SetHoverBodyColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         box_.colors.get(WidgetState::Hover).background = c;
         RequestWindowRedraw();
     }
     void BoxWidget::SetPressedBodyColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         box_.colors.get(WidgetState::Pressed).background = c;
         RequestWindowRedraw();
     }
     void BoxWidget::SetDisabledBodyColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         box_.colors.get(WidgetState::Disabled).background = c;
         RequestWindowRedraw();
     }
 
     void BoxWidget::SetBorderColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         box_.colors.get(WidgetState::Normal).border = c;
         RequestWindowRedraw();
     }
     void BoxWidget::SetHoverBorderColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         box_.colors.get(WidgetState::Hover).border = c;
         RequestWindowRedraw();
     }
     void BoxWidget::SetPressedBorderColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         box_.colors.get(WidgetState::Pressed).border = c;
         RequestWindowRedraw();
     }
     void BoxWidget::SetDisabledBorderColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         box_.colors.get(WidgetState::Disabled).border = c;
         RequestWindowRedraw();
     }
 
     void BoxWidget::SetBackgroundImage(std::string path) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         box_.imagePath = std::move(path);
         box_.image = BackgroundImage{};
@@ -79,6 +92,7 @@ namespace Kit {
     }
 
     void BoxWidget::ClearBackgroundImage() {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         box_.imagePath.clear();
         box_.image = BackgroundImage{};
@@ -86,12 +100,14 @@ namespace Kit {
     }
 
     void BoxWidget::SetBackgroundDrawMode(BgImageDrawMode mode) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         box_.drawMode = mode;
         RequestWindowRedraw();
     }
 
     void BoxWidget::SetBackgroundAlign(BgImageHAlign hAlign, BgImageVAlign vAlign) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         box_.hAlign = hAlign;
         box_.vAlign = vAlign;
@@ -99,18 +115,21 @@ namespace Kit {
     }
 
     void BoxWidget::SetBackgroundTint(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         box_.tint = c;
         RequestWindowRedraw();
     }
 
     void BoxWidget::SetBorderWidth(float w) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         SetBorderWidth(w, w, w, w);
         RequestWindowRedraw();
     }
 
     void BoxWidget::SetBorderWidth(float top, float right, float bottom, float left) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         box_.border.width[Border::Top] = (top > 0.0f) ? top : 0.0f;
         box_.border.width[Border::Right] = (right > 0.0f) ? right : 0.0f;
@@ -120,18 +139,21 @@ namespace Kit {
     }
 
     void BoxWidget::SetBorderStyle(BorderStyle style) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         box_.border.style = style;
         RequestWindowRedraw();
     }
 
     void BoxWidget::SetRadiusMode(RadiusMode mode) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         box_.radiusMode = mode;
         RequestWindowRedraw();
     }
 
     void BoxWidget::SetRadius(float radius) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         box_.radiusMode = RadiusMode::Custom;
         box_.customRadius = (radius > 0.0f) ? radius : 0.0f;
@@ -139,12 +161,14 @@ namespace Kit {
     }
 
     void BoxWidget::SetCustomRadius(float radius) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         SetRadius(radius);
         RequestWindowRedraw();
     }
 
     void BoxWidget::SetPadding(float top, float right, float bottom, float left) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         box_.padding.top = (top > 0.0f) ? top : 0.0f;
         box_.padding.right = (right > 0.0f) ? right : 0.0f;
@@ -154,6 +178,7 @@ namespace Kit {
     }
 
     void BoxWidget::SetPadding(float horizontal, float vertical) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         box_.padding.left = box_.padding.right = (horizontal > 0.0f) ? horizontal : 0.0f;
         box_.padding.top = box_.padding.bottom = (vertical > 0.0f) ? vertical : 0.0f;
@@ -161,6 +186,7 @@ namespace Kit {
     }
 
     void BoxWidget::SetPadding(float all) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         SetPadding(all, all);
         RequestWindowRedraw();
@@ -168,6 +194,7 @@ namespace Kit {
 
     void BoxWidget::SetShadow(bool enabled, const Color4f& color,
         float offsetX, float offsetY, float blur, float spread) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         box_.shadow.enabled = enabled;
         box_.shadow.color = color;
@@ -179,17 +206,20 @@ namespace Kit {
     }
 
     void BoxWidget::SetShadowEnabled(bool enabled) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         box_.shadow.enabled = enabled;
         RequestWindowRedraw();
     }
     void BoxWidget::SetShadowColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         box_.shadow.color = c;
         RequestWindowRedraw();
     }
 
     void BoxWidget::SetShadowOffset(float offsetX, float offsetY) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         box_.shadow.offsetX = offsetX;
         box_.shadow.offsetY = offsetY;
@@ -197,18 +227,21 @@ namespace Kit {
     }
 
     void BoxWidget::SetShadowBlur(float blur) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         box_.shadow.blur = (blur > 0.0f) ? blur : 0.0f;
         RequestWindowRedraw();
     }
 
     void BoxWidget::SetShadowSpread(float spread) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         box_.shadow.spread = (spread > 0.0f) ? spread : 0.0f;
         RequestWindowRedraw();
     }
 
     void BoxWidget::SetOutline(bool enabled, float width, const Color4f& color, float offset) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         box_.outline.enabled = enabled;
         box_.outline.width = (width > 0.0f) ? width : 0.0f;
@@ -218,44 +251,64 @@ namespace Kit {
     }
 
     void BoxWidget::SetOutlineEnabled(bool enabled) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         box_.outline.enabled = enabled;
         RequestWindowRedraw();
     }
 
     void BoxWidget::SetOutlineWidth(float width) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         box_.outline.width = (width > 0.0f) ? width : 0.0f;
         RequestWindowRedraw();
     }
 
     void BoxWidget::SetOutlineColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         box_.outline.color = c;
         RequestWindowRedraw();
     }
 
     void BoxWidget::SetOutlineOffset(float offset) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         box_.outline.offset = (offset > 0.0f) ? offset : 0.0f;
         RequestWindowRedraw();
     }
 
     void BoxWidget::SetOutlineStyle(BorderStyle style) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         box_.outline.style = style;
         RequestWindowRedraw();
     }
 
     void BoxWidget::SetOpacity(float opacity) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
-        box_.opacity = (opacity < 0.0f) ? 0.0f : (opacity > 1.0f ? 1.0f : opacity);
+        float v = opacity;
+        const char* kind = nullptr;
+        if (std::isnan(v)) { kind = "NaN"; v = 0.0f; }
+        else if (v < 0.0f) { kind = "negative"; v = 0.0f; }
+        else if (v > 1.0f) { kind = ">1"; v = 1.0f; }
+        if (kind) {
+            const std::string type = Defense::Demangle(typeid(*this));
+            if (Defense::LogOnce("clamp:" + type + ":SetOpacity:" + kind)) {
+                ZEKIT_LOGW("widget",
+                    "DEF_CLAMP %s::SetOpacity value %g (%s) clamped to %g",
+                    type.c_str(), static_cast<double>(opacity), kind, static_cast<double>(v));
+            }
+        }
+        box_.opacity = v;
         RequestWindowRedraw();
     }
 
     const BoxStyle& BoxWidget::themeBox(const Theme& t) const { return t.button.box; }
 
     void BoxWidget::ApplyTheme(const Theme& t) {
+        if (rejectIfMovedFrom(__func__)) return;
         const std::string     keepPath = box_.imagePath;
         const BackgroundImage keepImg = box_.image;
         const BgImageDrawMode keepMode = box_.drawMode;

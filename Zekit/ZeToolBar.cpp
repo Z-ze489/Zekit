@@ -171,6 +171,7 @@ namespace Kit {
     }
 
     void ToolBar::SetSeparatorWidth(int index, float width) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (index < 0 || index >= static_cast<int>(separators_.size())) return;
         separators_[static_cast<std::size_t>(index)]->SetThickness(width);
         Invalidate();
@@ -249,6 +250,7 @@ namespace Kit {
     }
 
     void ToolBar::SetSize(float width, float height) {
+        if (rejectIfMovedFrom(__func__)) return;
         Widget::SetSize(width, height);
         Invalidate();
         notifyLayoutInputChanged();
@@ -256,6 +258,7 @@ namespace Kit {
     }
 
     void ToolBar::SetOverflow(Overflow mode) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (overflow_ == mode) return;
 
         restoreOverflowHidden();

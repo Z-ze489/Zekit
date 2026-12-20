@@ -15,18 +15,21 @@ namespace Kit {
     }
 
     void Panel::SetBackground(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         background_ = c;
         markStyled();
         RequestWindowRedraw();
     }
 
     void Panel::SetRadius(float radius) {
+        if (rejectIfMovedFrom(__func__)) return;
         radius_ = (radius > 0.0f) ? radius : 0.0f;
         markStyled();
         RequestWindowRedraw();
     }
 
     void Panel::SetBorder(float width, const Color4f& color) {
+        if (rejectIfMovedFrom(__func__)) return;
         borderWidth_ = (width > 0.0f) ? width : 0.0f;
         borderColor_ = color;
         markStyled();
@@ -34,12 +37,14 @@ namespace Kit {
     }
 
     void Panel::SetBorderWidth(float width) {
+        if (rejectIfMovedFrom(__func__)) return;
         borderWidth_ = (width > 0.0f) ? width : 0.0f;
         markStyled();
         RequestWindowRedraw();
     }
 
     void Panel::SetBorderColor(const Color4f& color) {
+        if (rejectIfMovedFrom(__func__)) return;
         borderColor_ = color;
         markStyled();
         RequestWindowRedraw();

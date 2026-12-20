@@ -32,37 +32,44 @@ namespace Kit {
     }
 
     void Avatar::SetName(std::string name) {
+        if (rejectIfMovedFrom(__func__)) return;
         name_ = std::move(name);
         RequestWindowRedraw();
     }
 
     void Avatar::SetFallbackText(std::string text) {
+        if (rejectIfMovedFrom(__func__)) return;
         fallbackText_ = std::move(text);
         RequestWindowRedraw();
     }
 
     void Avatar::SetImage(std::string path) {
+        if (rejectIfMovedFrom(__func__)) return;
         imagePath_ = std::move(path);
         RequestWindowRedraw();
     }
 
     void Avatar::ClearImage() {
+        if (rejectIfMovedFrom(__func__)) return;
         imagePath_.clear();
         RequestWindowRedraw();
     }
 
     void Avatar::SetSide(float side) {
+        if (rejectIfMovedFrom(__func__)) return;
         side_ = (side > 0.0f) ? side : kDefaultSide;
         notifyLayoutInputChanged();
         RequestWindowRedraw();
     }
 
     void Avatar::SetShape(AvatarShape shape) {
+        if (rejectIfMovedFrom(__func__)) return;
         shape_ = shape;
         RequestWindowRedraw();
     }
 
     void Avatar::SetAvatarColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         colorSet_ = true;
         colorOverride_ = c;
         markStyled();
@@ -70,16 +77,19 @@ namespace Kit {
     }
 
     void Avatar::ClearAvatarColor() {
+        if (rejectIfMovedFrom(__func__)) return;
         colorSet_ = false;
         RequestWindowRedraw();
     }
 
     void Avatar::SetStatus(AvatarStatus s) {
+        if (rejectIfMovedFrom(__func__)) return;
         status_ = s;
         RequestWindowRedraw();
     }
 
     void Avatar::SetRingWidth(float px) {
+        if (rejectIfMovedFrom(__func__)) return;
         borderSet_ = true;
         borderWidthOverride_ = (px > 0.0f) ? px : 0.0f;
         RequestWindowRedraw();

@@ -14,6 +14,7 @@ namespace Kit {
     }
 
     void HBoxLayout::SetButtonRowWrap(float maxItemWidth, float rowGap, float stackBelowWidth) {
+        if (rejectIfMovedFrom(__func__)) return;
         const float cap = (maxItemWidth > 0.0f) ? maxItemWidth : 180.0f;
         const float gap = (rowGap >= 0.0f) ? rowGap : 8.0f;
         const float stack = (stackBelowWidth > 0.0f) ? stackBelowWidth : 0.0f;

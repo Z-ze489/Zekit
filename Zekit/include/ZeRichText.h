@@ -120,8 +120,9 @@ namespace Kit {
 
         // Link click callback (sender injected by the library; href is the target).
         // Do not capture this or stack widgets; take the window from the sender: self.window().
-        void SetOnLinkClick(SelfAction1<const std::string&> cb) { onLinkClick_ = std::move(cb); }
-
+        void SetOnLinkClick(SelfAction1<const std::string&> cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onLinkClick_ = std::move(cb); }
         // Selection / copy
         // Clipboard uses Window::GetClipboardText / SetClipboardText, the same platform-agnostic channel as TextEditBase, so no platform code is needed here.
 

@@ -231,12 +231,14 @@ namespace Kit {
     }
 
     void FileDropZone::SetHint(const std::string& hint) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (hint_ == hint) return;
         hint_ = hint;
         RefreshText();
     }
 
     void FileDropZone::SetSubHint(const std::string& sub) {
+        if (rejectIfMovedFrom(__func__)) return;
         const bool changed = (subHint_ != sub);
         subHint_ = sub;
         subHintAuto_ = false;
@@ -247,21 +249,25 @@ namespace Kit {
     }
 
     void FileDropZone::SetEnabled(bool enabled) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (!enabled) SetDragActive(false, 0);
         Label::SetEnabled(enabled);
     }
 
     void FileDropZone::SetOnFilesDropped(std::function<void(const std::vector<std::string>&)> cb) {
+        if (rejectIfMovedFrom(__func__)) return;
         onDropped_ = std::move(cb);
     }
 
     void FileDropZone::SetMultiple(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (multiple_ == on) return;
         multiple_ = on;
         RequestWindowRedraw();
     }
 
     void FileDropZone::SetExtensions(std::vector<std::string> exts) {
+        if (rejectIfMovedFrom(__func__)) return;
         for (std::string& e : exts) e = NormalizeExt(std::move(e));
         exts.erase(std::remove(exts.begin(), exts.end(), std::string()), exts.end());
         if (extensions_ == exts) return;
@@ -287,12 +293,14 @@ namespace Kit {
     }
 
     void FileDropZone::SetAcceptDirectories(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (acceptDirs_ == on) return;
         acceptDirs_ = on;
         RequestWindowRedraw();
     }
 
     void FileDropZone::SetActiveTextColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         overrideActiveText_ = true;
         activeTextOverride_ = c;
         activeText_ = c;
@@ -300,6 +308,7 @@ namespace Kit {
     }
 
     void FileDropZone::SetActiveBackColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         overrideActiveBack_ = true;
         activeBackOverride_ = c;
         activeBox_.colors.get(WidgetState::Normal).background = c;
@@ -307,6 +316,7 @@ namespace Kit {
     }
 
     void FileDropZone::SetActiveBorderColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         overrideActiveBorder_ = true;
         activeBorderOverride_ = c;
         activeBox_.colors.get(WidgetState::Normal).border = c;
@@ -367,6 +377,7 @@ namespace Kit {
     }
 
     void FileDropZone::SetDragActive(bool on, int count) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (dragActive_ == on && dragCount_ == count) return;
         if (on) savedBox_ = box_;
         dragActive_ = on;

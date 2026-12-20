@@ -166,15 +166,18 @@ namespace Kit {
     }
 
     void Toast::Clear() {
+        if (rejectIfMovedFrom(__func__)) return;
         if (items_.empty()) return;
         items_.clear();
         syncOverlay();
         requestRepaint();
     }
 
-    void Toast::SetPlace(ToastPlace p) { place_ = p; requestRepaint();   RequestWindowRedraw();}
-
+    void Toast::SetPlace(ToastPlace p) {
+        if (rejectIfMovedFrom(__func__)) return;
+            place_ = p; requestRepaint();   RequestWindowRedraw();}
     void Toast::SetMaxVisible(int n) {
+        if (rejectIfMovedFrom(__func__)) return;
         maxVisible_ = n;
         if (maxVisible_ > 0) {
             while (static_cast<int>(items_.size()) > maxVisible_)
@@ -184,24 +187,31 @@ namespace Kit {
         RequestWindowRedraw();
     }
 
-    void Toast::SetMaxWidth(float w) { maxWidth_ = (w > 0.0f) ? w : 0.0f; requestRepaint();   RequestWindowRedraw();}
-    void Toast::SetMargin(float m) { margin_ = (m > 0.0f) ? m : 0.0f; requestRepaint();   RequestWindowRedraw();}
-    void Toast::SetItemGap(float g) { itemGap_ = (g > 0.0f) ? g : 0.0f; requestRepaint();   RequestWindowRedraw();}
-    void Toast::SetFadeDuration(int ms) { fadeMs_ = (ms < 1) ? 1 : ms; requestRepaint();   RequestWindowRedraw();}
-
+    void Toast::SetMaxWidth(float w) {
+        if (rejectIfMovedFrom(__func__)) return;
+            maxWidth_ = (w > 0.0f) ? w : 0.0f; requestRepaint();   RequestWindowRedraw();}    void Toast::SetMargin(float m) {
+        if (rejectIfMovedFrom(__func__)) return;
+            margin_ = (m > 0.0f) ? m : 0.0f; requestRepaint();   RequestWindowRedraw();}    void Toast::SetItemGap(float g) {
+        if (rejectIfMovedFrom(__func__)) return;
+            itemGap_ = (g > 0.0f) ? g : 0.0f; requestRepaint();   RequestWindowRedraw();}    void Toast::SetFadeDuration(int ms) {
+        if (rejectIfMovedFrom(__func__)) return;
+            fadeMs_ = (ms < 1) ? 1 : ms; requestRepaint();   RequestWindowRedraw();}
     void Toast::SetBackground(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         box_.colors.get(WidgetState::Normal).background = c;
         markStyled();
         requestRepaint();
         RequestWindowRedraw();
     }
     void Toast::SetTextColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         textStyle_.colors.get(WidgetState::Normal).text = c;
         markStyled();
         requestRepaint();
         RequestWindowRedraw();
     }
     void Toast::SetFontSize(unsigned int pixelSize) {
+        if (rejectIfMovedFrom(__func__)) return;
         textStyle_.font.pixelSize = pixelSize;
         markStyled();
         requestRepaint();
@@ -209,6 +219,7 @@ namespace Kit {
     }
 
     void Toast::SetInteractive(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (interactive_ == on) return;
         interactive_ = on;
         hoverRow_ = -1;
@@ -220,11 +231,13 @@ namespace Kit {
     }
 
     void Toast::SetClickToClose(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         clickToClose_ = on;
         RequestWindowRedraw();
     }
 
     void Toast::SetPauseOnHover(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (pauseOnHover_ == on) return;
         pauseOnHover_ = on;
         syncHoverPause();
@@ -233,16 +246,19 @@ namespace Kit {
     }
 
     void Toast::SetSound(ToastSound mode) {
+        if (rejectIfMovedFrom(__func__)) return;
         sound_ = mode;
         RequestWindowRedraw();
     }
 
     void Toast::SetSoundFile(const std::string& path) {
+        if (rejectIfMovedFrom(__func__)) return;
         soundFile_ = path;
         RequestWindowRedraw();
     }
 
     void Toast::SetCustomSound(std::function<void()> fn) {
+        if (rejectIfMovedFrom(__func__)) return;
         customSound_ = std::move(fn);
         RequestWindowRedraw();
     }

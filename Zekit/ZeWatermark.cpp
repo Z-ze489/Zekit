@@ -23,12 +23,14 @@ namespace Kit {
     }
 
     void Watermark::SetText(std::string text) {
+        if (rejectIfMovedFrom(__func__)) return;
         text_ = std::move(text);
         notifyLayoutInputChanged();
         RequestWindowRedraw();
     }
 
     void Watermark::SetFontSize(unsigned int px) {
+        if (rejectIfMovedFrom(__func__)) return;
         fontSizeSet_ = true;
         fontSize_ = px;
         textStyle_.font.pixelSize = px;
@@ -38,12 +40,14 @@ namespace Kit {
     }
 
     void Watermark::SetColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         color_ = c;
         markStyled();
         RequestWindowRedraw();
     }
 
     void Watermark::SetGap(float gapX, float gapY) {
+        if (rejectIfMovedFrom(__func__)) return;
         gapX_ = (gapX > 0.0f) ? gapX : 0.0f;
         gapY_ = (gapY > 0.0f) ? gapY : 0.0f;
         markStyled();
@@ -51,6 +55,7 @@ namespace Kit {
     }
 
     void Watermark::SetOffset(float offsetX, float offsetY) {
+        if (rejectIfMovedFrom(__func__)) return;
         offsetX_ = offsetX;
         offsetY_ = offsetY;
         markStyled();
@@ -58,22 +63,26 @@ namespace Kit {
     }
 
     void Watermark::SetStagger(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         stagger_ = on;
         markStyled();
         RequestWindowRedraw();
     }
 
     void Watermark::SetImage(std::string path) {
+        if (rejectIfMovedFrom(__func__)) return;
         imagePath_ = std::move(path);
         RequestWindowRedraw();
     }
 
     void Watermark::ClearImage() {
+        if (rejectIfMovedFrom(__func__)) return;
         imagePath_.clear();
         RequestWindowRedraw();
     }
 
     void Watermark::SetImageTint(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         imageTint_ = c;
         markStyled();
         RequestWindowRedraw();

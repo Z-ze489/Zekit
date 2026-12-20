@@ -67,6 +67,7 @@ namespace Kit {
     }
 
     void TabView::SetTabTitle(int index, std::string title) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (index < 0 || index >= static_cast<int>(titles_.size())) return;
         titles_[static_cast<std::size_t>(index)] = std::move(title);
         clampScroll();
@@ -83,6 +84,7 @@ namespace Kit {
     }
 
     void TabView::SetCurrentIndex(int index) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (index < 0 || index >= static_cast<int>(titles_.size())) return;
         if (index == current_) return;
 
@@ -96,6 +98,7 @@ namespace Kit {
     }
 
     void TabView::SetClosable(bool closable) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (closable_ == closable) return;
         closable_ = closable;
         if (!closable_) clearCloseHoverState();
@@ -108,6 +111,7 @@ namespace Kit {
     }
 
     void TabView::SetTabClosable(int index, bool closable) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (index < 0 || index >= static_cast<int>(tabClosable_.size())) return;
         tabClosable_[static_cast<std::size_t>(index)] = closable;
         if (!closable && hoverCloseTab_ == index) hoverCloseTab_ = -1;
@@ -136,6 +140,7 @@ namespace Kit {
     }
 
     void TabView::SetAllowEmpty(bool allowEmpty) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (allowEmpty_ == allowEmpty) return;
         allowEmpty_ = allowEmpty;
         if (!allowEmpty_) {
@@ -216,6 +221,7 @@ namespace Kit {
     }
 
     void TabView::SetTabBarHeight(float h) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (h <= 0.0f) return;
         barHeight_ = h;
         SetPadding(0.0f, barHeight_, 0.0f, 0.0f);
@@ -225,6 +231,7 @@ namespace Kit {
     }
 
     void TabView::SetTabMinWidth(float w) {
+        if (rejectIfMovedFrom(__func__)) return;
         minTabWidth_ = (w > 0.0f) ? w : 0.0f;
         clampScroll();
         if (current_ >= 0) scrollToShow(current_);
@@ -234,6 +241,7 @@ namespace Kit {
     }
 
     void TabView::SetTabPaddingX(float px) {
+        if (rejectIfMovedFrom(__func__)) return;
         tabPadX_ = (px > 0.0f) ? px : 0.0f;
         clampScroll();
         if (current_ >= 0) scrollToShow(current_);
@@ -243,12 +251,14 @@ namespace Kit {
     }
 
     void TabView::SetIndicator(TabIndicator s) {
+        if (rejectIfMovedFrom(__func__)) return;
         indicator_ = s;
         requestRedraw();
         RequestWindowRedraw();
     }
 
     void TabView::SetTabMaxWidth(float maxWidth) {
+        if (rejectIfMovedFrom(__func__)) return;
         const float w = (maxWidth > 0.0f) ? maxWidth : 0.0f;
         if (maxTabWidth_ == w) return;
         maxTabWidth_ = w;

@@ -66,6 +66,7 @@ namespace Kit {
     MenuModal::MenuModal(MenuModal&&) noexcept = default;
 
     void MenuModal::SetItems(std::vector<MenuItem> items) {
+        if (rejectIfMovedFrom(__func__)) return;
         items_ = std::move(items);
 
         highlight_ = -1;
@@ -104,6 +105,7 @@ namespace Kit {
     }
 
     void MenuModal::Clear() {
+        if (rejectIfMovedFrom(__func__)) return;
         items_.clear();
         highlight_ = -1;
         hoverRow_ = -1;
@@ -124,6 +126,7 @@ namespace Kit {
     }
 
     void MenuModal::SetItemEnabled(std::size_t index, bool enabled) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (index >= items_.size() || items_[index].separator) return;
         items_[index].enabled = enabled;
 
@@ -138,6 +141,7 @@ namespace Kit {
     }
 
     void MenuModal::SetItemChecked(std::size_t index, bool checked) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (index >= items_.size() || items_[index].separator) return;
         items_[index].checked = checked;
         requestRepaint();
@@ -233,14 +237,17 @@ namespace Kit {
     }
 
     void MenuModal::SetOnItemSelected(ItemSelectedAction handler) {
+        if (rejectIfMovedFrom(__func__)) return;
         onSelected_ = std::move(handler);
     }
 
     void MenuModal::SetOnItemSelected(SelfAction handler) {
+        if (rejectIfMovedFrom(__func__)) return;
         onSelectedSelf_ = std::move(handler);
     }
 
     void MenuModal::SetOnClosed(SelfAction handler) {
+        if (rejectIfMovedFrom(__func__)) return;
         onClosed_ = std::move(handler);
     }
 
@@ -266,19 +273,25 @@ namespace Kit {
         activateItemAt(0, index);
     }
 
-    void MenuModal::SetScrimEnabled(bool on) { scrimEnabled_ = on; requestRepaint();   RequestWindowRedraw();}
-    void MenuModal::SetMenuWidth(float w)    { menuWidthOverride_ = (w > 0.0f) ? w : 0.0f; requestRepaint();   RequestWindowRedraw();}
-
+    void MenuModal::SetScrimEnabled(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
+            scrimEnabled_ = on; requestRepaint();   RequestWindowRedraw();}    void MenuModal::SetMenuWidth(float w)    {
+        if (rejectIfMovedFrom(__func__)) return;
+            menuWidthOverride_ = (w > 0.0f) ? w : 0.0f; requestRepaint();   RequestWindowRedraw();}
     void MenuModal::SetItemHeight(float h) {
+        if (rejectIfMovedFrom(__func__)) return;
         itemHeightOverride_ = (h > 0.0f) ? h : 0.0f;
         requestRepaint();
         RequestWindowRedraw();
     }
 
-    void MenuModal::SetItemHoverColor(const Color4f& c)  { itemHoverColor_ = c; requestRepaint();   RequestWindowRedraw();}
-    void MenuModal::SetSeparatorColor(const Color4f& c)  { separatorColor_ = c; requestRepaint();   RequestWindowRedraw();}
-    void MenuModal::SetScrimColor(const Color4f& c)      { scrimColor_ = c; requestRepaint();   RequestWindowRedraw();}
-
+    void MenuModal::SetItemHoverColor(const Color4f& c)  {
+        if (rejectIfMovedFrom(__func__)) return;
+            itemHoverColor_ = c; requestRepaint();   RequestWindowRedraw();}    void MenuModal::SetSeparatorColor(const Color4f& c)  {
+        if (rejectIfMovedFrom(__func__)) return;
+            separatorColor_ = c; requestRepaint();   RequestWindowRedraw();}    void MenuModal::SetScrimColor(const Color4f& c)      {
+        if (rejectIfMovedFrom(__func__)) return;
+            scrimColor_ = c; requestRepaint();   RequestWindowRedraw();}
     float MenuModal::resolvedItemHeight() const {
         if (itemHeightOverride_ > 0.0f) return itemHeightOverride_;
         return themeItemHeight_ > 0.0f ? themeItemHeight_ : kFallbackRowH;

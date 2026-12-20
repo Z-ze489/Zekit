@@ -29,6 +29,7 @@ namespace Kit {
     }
 
     void Checkbox::SetState(CheckState s) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (s == CheckState::Indeterminate && !triState_) s = CheckState::Unchecked;
         if (state_ == s) return;
         state_ = s;
@@ -37,11 +38,13 @@ namespace Kit {
     }
 
     void Checkbox::SetChecked(bool checked) {
+        if (rejectIfMovedFrom(__func__)) return;
         SetState(checked ? CheckState::Checked : CheckState::Unchecked);
         RequestWindowRedraw();
     }
 
     void Checkbox::SetTriState(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         triState_ = on;
         if (!on && state_ == CheckState::Indeterminate) state_ = CheckState::Unchecked;
         markStyled();
@@ -49,6 +52,7 @@ namespace Kit {
     }
 
     void Checkbox::Toggle() {
+        if (rejectIfMovedFrom(__func__)) return;
         switch (state_) {
         case CheckState::Unchecked:     SetState(CheckState::Checked); break;
         case CheckState::Checked:       SetState(triState_ ? CheckState::Indeterminate
@@ -78,14 +82,17 @@ namespace Kit {
     }
 
     void Checkbox::SetOnToggled(ToggledAction handler) {
+        if (rejectIfMovedFrom(__func__)) return;
         onToggled_ = std::move(handler);
     }
 
     void Checkbox::SetOnToggled(SelfAction handler) {
+        if (rejectIfMovedFrom(__func__)) return;
         selfOnToggled_ = std::move(handler);
     }
 
     void Checkbox::SetOnStateChanged(std::function<void(Widget&, CheckState)> handler) {
+        if (rejectIfMovedFrom(__func__)) return;
         onStateChanged_ = std::move(handler);
     }
 
@@ -97,12 +104,14 @@ namespace Kit {
     }
 
     void Checkbox::SetIndicatorSize(float size) {
+        if (rejectIfMovedFrom(__func__)) return;
         indicatorSize_ = (size < 0.0f) ? 0.0f : size;
         markStyled();
         RequestWindowRedraw();
     }
 
     void Checkbox::SetIndicatorShape(IndicatorShape shape) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (shape_ == shape) return;
         shape_ = shape;
         markStyled();
@@ -110,6 +119,7 @@ namespace Kit {
     }
 
     void Checkbox::SetMarkStyle(CheckMark mark) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (mark_ == mark) return;
         mark_ = mark;
         markStyled();
@@ -117,15 +127,19 @@ namespace Kit {
     }
 
     void Checkbox::SetSpacing(float gap) {
+        if (rejectIfMovedFrom(__func__)) return;
         spacing_ = (gap < 0.0f) ? 0.0f : gap;
         markStyled();
         RequestWindowRedraw();
     }
 
-    void Checkbox::SetIndicatorColor(const Color4f& c) { indicatorColor_ = c; markStyled();   RequestWindowRedraw();}
-    void Checkbox::SetIndicatorBorderColor(const Color4f& c) { indicatorBorderColor_ = c; markStyled();   RequestWindowRedraw();}
-    void Checkbox::SetMarkColor(const Color4f& c) { markColor_ = c; markStyled();   RequestWindowRedraw();}
-
+    void Checkbox::SetIndicatorColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
+            indicatorColor_ = c; markStyled();   RequestWindowRedraw();}    void Checkbox::SetIndicatorBorderColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
+            indicatorBorderColor_ = c; markStyled();   RequestWindowRedraw();}    void Checkbox::SetMarkColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
+            markColor_ = c; markStyled();   RequestWindowRedraw();}
     float Checkbox::resolvedIndicatorSize() const {
         if (indicatorSize_ > 0.0f) return indicatorSize_;
         if (const Window* w = window()) {

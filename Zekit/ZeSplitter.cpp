@@ -30,6 +30,7 @@ namespace Kit {
     }
 
     void Splitter::SetHorizontal(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (horizontal_ == on) return;
         horizontal_ = on;
         SetDirection(on ? FlexDirection::Row : FlexDirection::Column);
@@ -38,6 +39,7 @@ namespace Kit {
     }
 
     void Splitter::SetHandleWidth(float px) {
+        if (rejectIfMovedFrom(__func__)) return;
         handleW_ = (px > 0.0f) ? px : 0.0f;
         SetGap(handleW_, handleW_);
         Invalidate();
@@ -45,18 +47,21 @@ namespace Kit {
     }
 
     void Splitter::SetHandleColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         handleColor_ = c;
         markStyled();
         RequestWindowRedraw();
     }
 
     void Splitter::SetHandleActiveColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         handleActiveColor_ = c;
         markStyled();
         RequestWindowRedraw();
     }
 
     void Splitter::SetHandleRadius(float r) {
+        if (rejectIfMovedFrom(__func__)) return;
         handleRadius_ = (r > 0.0f) ? r : 0.0f;
         markStyled();
         RequestWindowRedraw();
@@ -121,6 +126,7 @@ namespace Kit {
     }
 
     void Splitter::SetMinPane(int i, float px) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (i < 0) return;
         if (static_cast<size_t>(i) >= paneMins_.size())
             paneMins_.resize(i + 1, kDefaultMin);
@@ -134,9 +140,11 @@ namespace Kit {
         return paneMins_[i];
     }
 
-    void Splitter::SetMinFirst(float px)  { SetMinPane(0, px); }
-    void Splitter::SetMinSecond(float px) { SetMinPane(1, px); }
-
+    void Splitter::SetMinFirst(float px)  {
+        if (rejectIfMovedFrom(__func__)) return;
+            SetMinPane(0, px); }    void Splitter::SetMinSecond(float px) {
+        if (rejectIfMovedFrom(__func__)) return;
+            SetMinPane(1, px); }
     float Splitter::paneSize(int i) const {
         if (i < 0 || static_cast<size_t>(i) >= paneSizes_.size()) return 0.0f;
         return paneSizes_[i];
@@ -160,6 +168,7 @@ namespace Kit {
     }
 
     void Splitter::SetPaneRatio(int i, float r) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (i < 0 || i >= static_cast<int>(panes_.size()) || !panes_[i]) return;
 
         paneRatios_[i] = std::clamp(r, 0.0f, 1.0f);
@@ -170,6 +179,7 @@ namespace Kit {
     }
 
     void Splitter::SetPaneSize(int i, float px) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (i < 0 || i >= static_cast<int>(panes_.size()) || !panes_[i]) return;
 
         const float avail = availableMainAxis();
@@ -194,13 +204,16 @@ namespace Kit {
     }
 
     void Splitter::SetFirstSize(float px) {
+        if (rejectIfMovedFrom(__func__)) return;
         applyFirstSize(px);
         RequestWindowRedraw();
     }
 
-    void Splitter::SetFirstRatio(float r) { SetPaneRatio(0, r); }
-
+    void Splitter::SetFirstRatio(float r) {
+        if (rejectIfMovedFrom(__func__)) return;
+            SetPaneRatio(0, r); }
     void Splitter::SetInitialRatio(float r) {
+        if (rejectIfMovedFrom(__func__)) return;
         const float clamped = std::clamp(r, 0.0f, 1.0f);
         initialRatioValue_ = clamped;
         initialRatioSet_ = true;
@@ -409,11 +422,13 @@ namespace Kit {
     }
 
     void Splitter::SetHandleThickness(float px) {
+        if (rejectIfMovedFrom(__func__)) return;
         handleThickness_ = std::max(0.0f, px);
         RequestWindowRedraw();
     }
 
     void Splitter::SetHandleInset(float px) {
+        if (rejectIfMovedFrom(__func__)) return;
         handleInset_ = std::max(0.0f, px);
         RequestWindowRedraw();
     }

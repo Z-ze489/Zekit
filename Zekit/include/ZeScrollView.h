@@ -19,7 +19,10 @@ namespace Kit {
 
         /// @brief Sets the scroll direction
         void SetScrollDirection(ScrollDirection dir);
-        ScrollDirection scrollDirection() const { return scrollDir_; }
+        ScrollDirection scrollDirection() const {
+            if (rejectIfMovedFrom(__func__)) return ScrollDirection::Vertical;
+            return scrollDir_;
+        }
 
         /// @brief Sets the horizontal scroll offset
         /// @param x Target offset;
@@ -34,20 +37,32 @@ namespace Kit {
         /// @note Right after Set and before relayout, this may read a value not yet clamped by the upper bound;
         /// the getter does not clamp.
         /// To see the actual placement value, use `effectiveScrollX()`.
-        float scrollX() const { return scrollX_; }
+        float scrollX() const;
         /// @brief Current vertical scroll offset; may be unclamped before layout.
-        float scrollY() const { return scrollY_; }
+        float scrollY() const;
 
         /// @brief Horizontal offset used by the last layout for actual placement = clamp(`scrollX()`, `maxScrollX()`)
         /// @details Painting (scroll bar thumb), scroll notifications, and hit testing should all use this value.
         /// Valid only after layout; before layout it may differ from the clamped intent.
-        float effectiveScrollX() const { return effScrollX_; }
+        float effectiveScrollX() const {
+            if (rejectIfMovedFrom(__func__)) return 0.0f;
+            return effScrollX_;
+        }
         /// @brief Vertical offset used by the last layout for actual placement (same as `effectiveScrollX()`)
-        float effectiveScrollY() const { return effScrollY_; }
+        float effectiveScrollY() const {
+            if (rejectIfMovedFrom(__func__)) return 0.0f;
+            return effScrollY_;
+        }
 
         /// @brief Current scroll upper bound (the amount by which content exceeds the viewport; written by the last layout)
-        float maxScrollX() const { return maxScrollX_; }
-        float maxScrollY() const { return maxScrollY_; }
+        float maxScrollX() const {
+            if (rejectIfMovedFrom(__func__)) return 0.0f;
+            return maxScrollX_;
+        }
+        float maxScrollY() const {
+            if (rejectIfMovedFrom(__func__)) return 0.0f;
+            return maxScrollY_;
+        }
 
         // Scroll notifications (outward events).
         // Fired only when the offset actually changes (wheel, scroll bar, track click, programmatic SetScrollX/Y);
@@ -59,12 +74,18 @@ namespace Kit {
 
         /// @brief Sets the scroll callback (without sender)
         /// @param cb Callback; pass empty to clear
-        void SetOnScroll(ScrollAction cb) { onScroll_ = std::move(cb); }
+        void SetOnScroll(ScrollAction cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+            onScroll_ = std::move(cb);
+        }
         /// @brief Sets the scroll callback (with sender); register this to use the sender during scrolling
         /// @param cb Callback; `self` is the widget itself (use `Kit::As<ScrollView>` to get the concrete interface)
         /// @note Can be registered together with the no-sender version;
         /// during dispatch the no-sender version runs first, then the sender version.
-        void SetOnScroll(SelfAction2<float, float> cb) { selfOnScroll_ = std::move(cb); }
+        void SetOnScroll(SelfAction2<float, float> cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+            selfOnScroll_ = std::move(cb);
+        }
 
         // Events: wheel scrolling + scroll bar dragging.
         // Wheel: Vertical scrolls Y, Horizontal scrolls X, Both scrolls Y by default (hold Shift to scroll X;

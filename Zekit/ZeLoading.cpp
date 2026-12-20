@@ -43,11 +43,13 @@ namespace Kit {
     }
 
     void Loading::SetVariant(LoadingVariant v) {
+        if (rejectIfMovedFrom(__func__)) return;
         variant_ = v;
         RequestWindowRedraw();
     }
 
     void Loading::SetRunning(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (running_ == on) return;
 
         const bool wasAnimating = wantsAnimationFrame();
@@ -64,6 +66,7 @@ namespace Kit {
     }
 
     void Loading::SetPercent(float k) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (std::isnan(k) || k < 0.0f) {
             percent_ = -1.0f;
         }
@@ -74,6 +77,7 @@ namespace Kit {
     }
 
     void Loading::SetSize(float px) {
+        if (rejectIfMovedFrom(__func__)) return;
         size_ = (px > 0.0f) ? px : 0.0f;
         markStyled();
         notifyLayoutInputChanged();
@@ -81,12 +85,14 @@ namespace Kit {
     }
 
     void Loading::SetThickness(float px) {
+        if (rejectIfMovedFrom(__func__)) return;
         thickness_ = (px > 0.0f) ? px : 0.0f;
         markStyled();
         RequestWindowRedraw();
     }
 
     void Loading::SetColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         colorSet_ = true;
         color_ = c;
         markStyled();
@@ -94,6 +100,7 @@ namespace Kit {
     }
 
     void Loading::SetTrackColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         trackColorSet_ = true;
         trackColor_ = c;
         markStyled();
@@ -101,36 +108,42 @@ namespace Kit {
     }
 
     void Loading::SetSpeed(int ms) {
+        if (rejectIfMovedFrom(__func__)) return;
         speedMs_ = (ms > 0) ? ms : 1;
         markStyled();
         RequestWindowRedraw();
     }
 
     void Loading::SetItemCount(int n) {
+        if (rejectIfMovedFrom(__func__)) return;
         itemCount_ = (n >= 3) ? n : 3;
         markStyled();
         RequestWindowRedraw();
     }
 
     void Loading::SetLastLineRatio(float k) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (std::isnan(k)) return;
         lastLineRatio_ = std::clamp(k, 0.05f, 1.0f);
         RequestWindowRedraw();
     }
 
     void Loading::SetShimmer(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (shimmer_ == on) return;
         shimmer_ = on;
         RequestWindowRedraw();
     }
 
     void Loading::SetText(std::string text) {
+        if (rejectIfMovedFrom(__func__)) return;
         text_ = std::move(text);
         notifyLayoutInputChanged();
         RequestWindowRedraw();
     }
 
     void Loading::SetPhase(float radians) {
+        if (rejectIfMovedFrom(__func__)) return;
         phase_ = WrapTau(radians);
         RequestWindowRedraw();
     }

@@ -721,6 +721,10 @@ namespace Kit {
 			static_assert(!std::is_abstract_v<std::decay_t<T>>,
 				"AddWidget cannot instantiate an abstract control (did you forget to implement Paint?)");
 			using Plain = std::decay_t<T>;                // Strip references: T is T& for lvalue args
+			if (rejectAttachWhenClosed(__func__, typeid(Plain)))
+				return static_cast<Plain&>(w);
+			if (!validateTopLevelIncoming(static_cast<const Widget&>(w)))
+				return static_cast<Plain&>(w);
 			auto p = std::make_unique<Plain>(std::move(w));   // The library moves internally; callers need not write it
 			Plain& ref = *p;
 			adoptTop(std::move(p));
@@ -764,6 +768,11 @@ namespace Kit {
 			static_assert(!std::is_abstract_v<std::decay_t<T>>,
 				"SetWidget cannot instantiate an abstract control (did you forget to implement Paint?)");
 			using Plain = std::decay_t<T>;
+
+			if (rejectAttachWhenClosed(__func__, typeid(Plain)))
+				return static_cast<Plain&>(w);
+			if (!validateTopLevelIncoming(static_cast<const Widget&>(w)))
+				return static_cast<Plain&>(w);
 
 			// Contract: name is the lookup key for the old widget and is also stamped onto the new widget automatically.
 			// Otherwise the second SetWidget's findTopByName never finds the previously attached one and degrades to "always add, always stack".
@@ -1001,6 +1010,16 @@ namespace Kit {
 		// Takes over the widget handed to AddWidget(T&&): attach to table + setOwner + store.
 		// Implementation in Zekit.cpp; storage lives in Impl, an incomplete type here.
 		void adoptTop(std::unique_ptr<Widget> p);
+
+		// True after Close()/destruction (or while closing): widget-state edits stay allowed,
+		// but redraw/layout requests are dropped and new top-level widgets are rejected.
+		bool hostUnavailable() const;
+
+		// Logs one DEF_LIFETIME Error and returns true when adding a widget to a closed window.
+		bool rejectAttachWhenClosed(const char* what, const std::type_info& childType);
+
+		// Validates a top-level AddWidget/SetWidget source before it is moved into window storage.
+		bool validateTopLevelIncoming(const Widget& child);
 
 		// UI 线程契约检查：控件树只能由创建窗口的线程访问；非 UI 线程调用改树入口时
 		// 打印一次性告警并在 Debug 下断言。实现 in Zekit.cpp（Impl 完整定义所在处）。

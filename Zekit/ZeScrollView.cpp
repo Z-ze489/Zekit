@@ -34,6 +34,7 @@ namespace Kit {
     }
 
     void ScrollView::SetScrollDirection(ScrollDirection dir) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (scrollDir_ == dir) return;
         scrollDir_ = dir;
         syncSizePolicy();
@@ -56,8 +57,19 @@ namespace Kit {
         }
     }
 
+    float ScrollView::scrollX() const {
+        if (rejectIfMovedFrom(__func__)) return 0.0f;
+        return scrollX_;
+    }
+
+    float ScrollView::scrollY() const {
+        if (rejectIfMovedFrom(__func__)) return 0.0f;
+        return scrollY_;
+    }
+
     void ScrollView::SetScrollX(float x) {
-        const float v = (x > 0.0f) ? x : 0.0f;
+        if (rejectIfMovedFrom(__func__)) return;
+        const float v = (std::isfinite(x) && x > 0.0f) ? x : 0.0f;
         if (scrollX_ == v) return;
         scrollX_ = v;
         anchorValid_ = false;
@@ -67,7 +79,8 @@ namespace Kit {
     }
 
     void ScrollView::SetScrollY(float y) {
-        const float v = (y > 0.0f) ? y : 0.0f;
+        if (rejectIfMovedFrom(__func__)) return;
+        const float v = (std::isfinite(y) && y > 0.0f) ? y : 0.0f;
         if (scrollY_ == v) return;
         scrollY_ = v;
         anchorValid_ = false;

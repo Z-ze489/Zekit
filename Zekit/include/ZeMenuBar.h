@@ -122,14 +122,16 @@ namespace Kit {
         // @brief Turns "hold the blank area to drag the window" on / off (default off)
         // @note When enabled, a press on the menu bar's blank area (not on a title, not consumed by a child widget) drags the whole window;
         // presses on a title or consumed by a child widget are unaffected by this switch.
-        void SetWindowDragEnabled(bool on) { dragEnabled_ = on;  RequestWindowRedraw();}
-        /// @brief Whether window drag is currently enabled
+        void SetWindowDragEnabled(bool on) {
+            if (rejectIfMovedFrom(__func__)) return;
+                dragEnabled_ = on;  RequestWindowRedraw();}        /// @brief Whether window drag is currently enabled
         bool isWindowDragEnabled() const { return dragEnabled_; }
 
         // @brief Overrides the bar height (pixels; when not overridden uses the theme `menubar.barHeight`, default 38)
         // Values <= 12 are clamped to 12; triggers a window redraw.
-        void SetBarHeight(float h) { barHeightOverride_ = (h > 12.0f) ? h : 12.0f;  RequestWindowRedraw();}
-        /// @brief The currently effective bar height
+        void SetBarHeight(float h) {
+            if (rejectIfMovedFrom(__func__)) return;
+                barHeightOverride_ = (h > 12.0f) ? h : 12.0f;  RequestWindowRedraw();}        /// @brief The currently effective bar height
         float barHeight() const;
 
         // @brief The bar's self-reported height = effective bar height (including top and bottom padding;

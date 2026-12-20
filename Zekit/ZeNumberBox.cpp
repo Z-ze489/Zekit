@@ -89,6 +89,7 @@ namespace Kit {
     }
 
     void NumberBox::SetValue(float value) {
+        if (rejectIfMovedFrom(__func__)) return;
         const float clamped = ClampValue(value, min_, max_);
         const bool changed = (clamped != value_);
         value_ = clamped;
@@ -101,6 +102,7 @@ namespace Kit {
     }
 
     void NumberBox::SetText(const std::string& text) {
+        if (rejectIfMovedFrom(__func__)) return;
         setTextQuietly(text);
 
         float parsed = 0.0f;
@@ -121,6 +123,7 @@ namespace Kit {
     }
 
     void NumberBox::SetRange(float minValue, float maxValue) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (minValue > maxValue) std::swap(minValue, maxValue);
         min_ = minValue;
         max_ = maxValue;
@@ -131,24 +134,28 @@ namespace Kit {
     }
 
     void NumberBox::SetRange(float minValue, float maxValue, float step) {
+        if (rejectIfMovedFrom(__func__)) return;
         SetRange(minValue, maxValue);
         SetStep(step);
         RequestWindowRedraw();
     }
 
     void NumberBox::SetStep(float step) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (step <= 0.0f) return;
         step_ = step;
         RequestWindowRedraw();
     }
 
     void NumberBox::SetDecimals(int digits) {
+        if (rejectIfMovedFrom(__func__)) return;
         decimals_ = std::clamp(digits, 0, 6);
         refreshTextFromValue();
         RequestWindowRedraw();
     }
 
     void NumberBox::SetSuffix(std::string suffix) {
+        if (rejectIfMovedFrom(__func__)) return;
         suffix_ = std::move(suffix);
         refreshTextFromValue();
         notifyLayoutInputChanged();

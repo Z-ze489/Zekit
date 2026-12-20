@@ -90,21 +90,27 @@ namespace Kit {
         // Callbacks (triggered only on the user path)
 
         /// @brief Sets the node selection callback (with sender + node id)
-        void SetOnNodeSelected(SelfAction1<int> cb) { onSel_ = std::move(cb); }
-        /// @brief Sender-only form; dispatch calls the payload version first, then this one.
-        void SetOnNodeSelected(SelfAction cb) { onSelSelf_ = std::move(cb); }
-
+        void SetOnNodeSelected(SelfAction1<int> cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onSel_ = std::move(cb); }        /// @brief Sender-only form; dispatch calls the payload version first, then this one.
+        void SetOnNodeSelected(SelfAction cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onSelSelf_ = std::move(cb); }
         /// @brief Sets the expand / collapse callback (with sender + node id);
         /// triggered only when the user clicks the indicator.
-        void SetOnNodeToggled(SelfAction1<int> cb) { onTog_ = std::move(cb); }
-        /// @brief Sender-only form
-        void SetOnNodeToggled(SelfAction cb) { onTogSelf_ = std::move(cb); }
-
+        void SetOnNodeToggled(SelfAction1<int> cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onTog_ = std::move(cb); }        /// @brief Sender-only form
+        void SetOnNodeToggled(SelfAction cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onTogSelf_ = std::move(cb); }
         /// @brief Sets the node activation callback (payload: node id); fired on double-click or Enter
-        void SetOnNodeActivated(SelfAction1<int> cb) { onAct_ = std::move(cb); }
-        /// @brief Sender-only activation callback; dispatched after the payload form
-        void SetOnNodeActivated(SelfAction cb) { onActSelf_ = std::move(cb); }
-
+        void SetOnNodeActivated(SelfAction1<int> cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onAct_ = std::move(cb); }        /// @brief Sender-only activation callback; dispatched after the payload form
+        void SetOnNodeActivated(SelfAction cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onActSelf_ = std::move(cb); }
         // -------------------------------------------------------------------
         // Checkboxes (tri-state, parent/child cascade)
         // -------------------------------------------------------------------
@@ -125,10 +131,12 @@ namespace Kit {
         CheckState nodeCheckState(int id) const;
 
         /// @brief Checkbox toggle callback (payload: node id + new CheckState as int), user path only
-        void SetOnNodeChecked(SelfAction2<int, int> cb) { onChk_ = std::move(cb); }
-        /// @brief Sender-only checkbox callback; dispatched after the payload form
-        void SetOnNodeChecked(SelfAction cb) { onChkSelf_ = std::move(cb); }
-
+        void SetOnNodeChecked(SelfAction2<int, int> cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onChk_ = std::move(cb); }        /// @brief Sender-only checkbox callback; dispatched after the payload form
+        void SetOnNodeChecked(SelfAction cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onChkSelf_ = std::move(cb); }
         // -------------------------------------------------------------------
         // Inline rename
         // -------------------------------------------------------------------
@@ -145,8 +153,9 @@ namespace Kit {
         int renamingNode() const { return renaming_ ? renameNode_ : -1; }
 
         /// @brief Rename committed callback (node id + final text; empty input falls back to the old name)
-        void SetOnNodeRenamed(SelfAction2<int, std::string> cb) { onRenamed_ = std::move(cb); }
-
+        void SetOnNodeRenamed(SelfAction2<int, std::string> cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onRenamed_ = std::move(cb); }
         /// @brief Read-only mode: disables inline rename (SetRenamable is ignored / cleared)
         void SetReadOnly(bool ro);
         bool isReadOnly() const { return readOnly_; }

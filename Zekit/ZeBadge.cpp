@@ -20,6 +20,7 @@ namespace Kit {
     }
 
     void Badge::SetDot(bool dot) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (dot_ == dot) return;
         dot_ = dot;
         notifyLayoutInputChanged();
@@ -27,6 +28,7 @@ namespace Kit {
     }
 
     void Badge::SetDotSize(float px) {
+        if (rejectIfMovedFrom(__func__)) return;
         dotSizeOverride_ = (px > 0.0f) ? px : 0.0f;
         markStyled();
         notifyLayoutInputChanged();
@@ -34,6 +36,7 @@ namespace Kit {
     }
 
     void Badge::SetTone(BadgeTone tone) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (tone_ == tone) return;
         tone_ = tone;
         syncTextColor();
@@ -41,6 +44,7 @@ namespace Kit {
     }
 
     void Badge::SetCount(int n) {
+        if (rejectIfMovedFrom(__func__)) return;
         std::string s;
         if (n < 0) {
             s = "0";
@@ -56,11 +60,13 @@ namespace Kit {
     }
 
     void Badge::SetMaxDisplay(int maxDisplay) {
+        if (rejectIfMovedFrom(__func__)) return;
         maxDisplay_ = maxDisplay;
         RequestWindowRedraw();
     }
 
     void Badge::SetBadgeColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         bodyColorSet_ = true;
         bodyOverride_ = c;
         markStyled();
@@ -68,6 +74,7 @@ namespace Kit {
     }
 
     void Badge::SetLabelColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         textColorSet_ = true;
         textOverride_ = c;
         syncTextColor();

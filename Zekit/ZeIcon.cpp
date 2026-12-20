@@ -387,6 +387,7 @@ namespace Kit {
     }
 
     void Icon::SetGlyph(IconGlyph glyph) {
+        if (rejectIfMovedFrom(__func__)) return;
         glyph_ = glyph;
         imagePath_.clear();
         imageResId_ = 0;
@@ -394,34 +395,40 @@ namespace Kit {
     }
 
     void Icon::SetImage(std::string path) {
+        if (rejectIfMovedFrom(__func__)) return;
         imagePath_ = std::move(path);
         imageResId_ = 0;
         RequestWindowRedraw();
     }
 
     void Icon::SetImageFromResource(int resId) {
+        if (rejectIfMovedFrom(__func__)) return;
         imageResId_ = resId;
         imagePath_.clear();
         RequestWindowRedraw();
     }
 
     void Icon::ClearImage() {
+        if (rejectIfMovedFrom(__func__)) return;
         imagePath_.clear();
         imageResId_ = 0;
         RequestWindowRedraw();
     }
 
     void Icon::ClearImageResource() {
+        if (rejectIfMovedFrom(__func__)) return;
         imageResId_ = 0;
         RequestWindowRedraw();
     }
 
     void Icon::SetImageTint(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         imageTint_ = c;
         RequestWindowRedraw();
     }
 
     void Icon::SetIconSize(float px) {
+        if (rejectIfMovedFrom(__func__)) return;
         sizeOverride_ = (px > 0.0f) ? px : 0.0f;
         markStyled();
         notifyLayoutInputChanged();
@@ -429,6 +436,7 @@ namespace Kit {
     }
 
     void Icon::SetColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         color_ = c;
         glyphSet_ = true;
         markStyled();
@@ -436,6 +444,7 @@ namespace Kit {
     }
 
     void Icon::SetPartColor(int slot, const Color4f& col) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (slot < 1 || slot > PartSlotCount) return;
         partColors_[slot - 1] = col;
         partSet_[slot - 1] = true;
@@ -455,11 +464,13 @@ namespace Kit {
     }
 
     void Icon::ClearPartColors() {
+        if (rejectIfMovedFrom(__func__)) return;
         for (int i = 0; i < PartSlotCount; ++i) partSet_[i] = false;
         RequestWindowRedraw();
     }
 
     void Icon::SetStroke(float px) {
+        if (rejectIfMovedFrom(__func__)) return;
         strokeOverride_ = (px > 0.0f) ? px : 0.0f;
         markStyled();
         RequestWindowRedraw();

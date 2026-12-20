@@ -109,16 +109,20 @@ namespace Kit {
 
         /// @brief Sets the selection-changed callback (sender + new index)
         /// Fires only on the user path (mouse click / keyboard arrows); programmatic `SetSelectedIndex` does not fire it.
-        void SetOnSelectionChanged(SelfAction1<int> cb) { onSel_ = std::move(cb); }
-        /// @brief Sets the selection-changed callback (sender-only form;
+        void SetOnSelectionChanged(SelfAction1<int> cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onSel_ = std::move(cb); }        /// @brief Sets the selection-changed callback (sender-only form;
         /// dispatch calls the payload version first, then this one)
-        void SetOnSelectionChanged(SelfAction cb) { onSelSelf_ = std::move(cb); }
-
+        void SetOnSelectionChanged(SelfAction cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onSelSelf_ = std::move(cb); }
         /// @brief Sets the item activation callback (payload: item index); fired on double-click or Enter
-        void SetOnItemActivated(SelfAction1<int> cb) { onAct_ = std::move(cb); }
-        /// @brief Sender-only activation callback; dispatched after the payload form
-        void SetOnItemActivated(SelfAction cb) { onActSelf_ = std::move(cb); }
-
+        void SetOnItemActivated(SelfAction1<int> cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onAct_ = std::move(cb); }        /// @brief Sender-only activation callback; dispatched after the payload form
+        void SetOnItemActivated(SelfAction cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onActSelf_ = std::move(cb); }
         // -------------------------------------------------------------------
         // Appearance
         // -------------------------------------------------------------------

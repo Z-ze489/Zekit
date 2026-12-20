@@ -154,14 +154,16 @@ namespace Kit {
         float defaultDockSize() const { return defaultDockSize_; }
 
         // Whether pane title bars can be dragged (the close button keeps working)
-        void SetDragEnabled(bool on) { dragEnabled_ = on;  RequestWindowRedraw();}
-        bool isDragEnabled() const { return dragEnabled_; }
+        void SetDragEnabled(bool on) {
+            if (rejectIfMovedFrom(__func__)) return;
+                dragEnabled_ = on;  RequestWindowRedraw();}        bool isDragEnabled() const { return dragEnabled_; }
 
         // Whether tearing off into a floating window is allowed (default yes).
         // The torn-off window shares the main window's renderer context; dropping it back inside the host re-docks it.
         // Without Capability::ChildWindow support, dragging out cancels instead.
-        void SetFloatEnabled(bool on) { floatEnabled_ = on;  RequestWindowRedraw();}
-        bool isFloatEnabled() const { return floatEnabled_; }
+        void SetFloatEnabled(bool on) {
+            if (rejectIfMovedFrom(__func__)) return;
+                floatEnabled_ = on;  RequestWindowRedraw();}        bool isFloatEnabled() const { return floatEnabled_; }
         // Whether a pane is currently floating (host-side query)
         bool hasFloatingPane() const;
 
@@ -235,11 +237,13 @@ namespace Kit {
         // Callbacks
         // Called when a pane's close button is clicked (payload = content widget); the callback decides whether to collapse.
         // Without a callback it falls back to HidePane, otherwise the close button does nothing.
-        void SetOnPaneCloseRequest(SelfAction1<Widget*> cb) { onPaneCloseRequest_ = std::move(cb); }
-
+        void SetOnPaneCloseRequest(SelfAction1<Widget*> cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onPaneCloseRequest_ = std::move(cb); }
         // Called after the dock structure changes: drag settled, code Dock succeeded, or pane removed.
-        void SetOnDockChanged(SelfAction cb) { onDockChanged_ = std::move(cb); }
-
+        void SetOnDockChanged(SelfAction cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onDockChanged_ = std::move(cb); }
         // Measurement / layout / painting / theme
         // Natural size = the grid size computed recursively from the dock tree (not a linear sum of children)
         float hintWidth() const override;

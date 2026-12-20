@@ -180,6 +180,7 @@ namespace Kit {
     }
 
     void TitleBar::SetWindowResizeEnabled(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         windowResizeEnabled_ = on;
         syncWindowResize();
     }
@@ -195,12 +196,14 @@ namespace Kit {
     }
 
     void TitleBar::SetWindowShadowEnabled(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         windowShadowSet_ = true;
         windowShadowEnabled_ = on;
         syncWindowChrome();
     }
 
     void TitleBar::SetWindowRoundedCornersEnabled(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         windowRoundedSet_ = true;
         windowRoundedCornersEnabled_ = on;
         syncWindowChrome();
@@ -249,6 +252,7 @@ namespace Kit {
     void TitleBar::RequestClose()          { fireClose(); }
 
     void TitleBar::SetTitle(std::string text) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (text.empty()) {
             title_->SetVisible(false);
             return;
@@ -261,6 +265,7 @@ namespace Kit {
     }
 
     void TitleBar::SetTitleAtLeading(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (titleAtLeading_ == on) return;
         titleAtLeading_ = on;
 
@@ -299,23 +304,33 @@ namespace Kit {
         RequestWindowRedraw();
     }
 
-    void TitleBar::SetMinimizeEnabled(bool on) { minBtn_->SetVisible(on); }
-    void TitleBar::SetMaximizeEnabled(bool on) { maxBtn_->SetVisible(on); }
-    void TitleBar::SetCloseEnabled(bool on)    { closeBtn_->SetVisible(on); }
-
+    void TitleBar::SetMinimizeEnabled(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
+            minBtn_->SetVisible(on); }    void TitleBar::SetMaximizeEnabled(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
+            maxBtn_->SetVisible(on); }    void TitleBar::SetCloseEnabled(bool on)    {
+        if (rejectIfMovedFrom(__func__)) return;
+            closeBtn_->SetVisible(on); }
     void TitleBar::SetMaximized(bool maximized) {
+        if (rejectIfMovedFrom(__func__)) return;
         maximized_ = maximized;
         maxBtn_->SetGlyph(maximized ? IconGlyph::Restore : IconGlyph::Maximize);
     }
 
-    void TitleBar::SetOnMinimize(Action cb) { onMinimize_ = std::move(cb); }
-    void TitleBar::SetOnMaximize(Action cb) { onMaximize_ = std::move(cb); }
-    void TitleBar::SetOnClose(Action cb)     { onClose_ = std::move(cb); }
-
-    void TitleBar::SetOnBarPress(BarPressHandler cb) { onBarPress_ = std::move(cb); }
-    void TitleBar::SetOnBarMove(BarPointerHandler cb) { onBarMove_ = std::move(cb); }
-    void TitleBar::SetOnBarRelease(BarPointerHandler cb) { onBarRelease_ = std::move(cb); }
-
+    void TitleBar::SetOnMinimize(Action cb) {
+        if (rejectIfMovedFrom(__func__)) return;
+            onMinimize_ = std::move(cb); }    void TitleBar::SetOnMaximize(Action cb) {
+        if (rejectIfMovedFrom(__func__)) return;
+            onMaximize_ = std::move(cb); }    void TitleBar::SetOnClose(Action cb)     {
+        if (rejectIfMovedFrom(__func__)) return;
+            onClose_ = std::move(cb); }
+    void TitleBar::SetOnBarPress(BarPressHandler cb) {
+        if (rejectIfMovedFrom(__func__)) return;
+            onBarPress_ = std::move(cb); }    void TitleBar::SetOnBarMove(BarPointerHandler cb) {
+        if (rejectIfMovedFrom(__func__)) return;
+            onBarMove_ = std::move(cb); }    void TitleBar::SetOnBarRelease(BarPointerHandler cb) {
+        if (rejectIfMovedFrom(__func__)) return;
+            onBarRelease_ = std::move(cb); }
     void TitleBar::ApplyTheme(const Theme& t) {
         style_ = t.titleBar;
         SetDefaultSize(0.0f, style_.barHeight > 0.0f ? style_.barHeight : kFallbackBarHeight);

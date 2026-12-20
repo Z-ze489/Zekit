@@ -14,7 +14,7 @@ namespace Kit {
     }
 
     void TextWidget::SetText(const std::string& text) {
-        if (isMovedFrom()) diagnoseMovedFrom("SetText");
+        if (rejectIfMovedFrom(__func__)) return;
         if (text_ == text) return;
         text_ = text;
 
@@ -23,11 +23,13 @@ namespace Kit {
     }
 
     const std::string& TextWidget::Text() const {
-        if (isMovedFrom()) diagnoseMovedFrom("Text");
+        static const std::string kEmpty;
+        if (rejectIfMovedFrom(__func__)) return kEmpty;
         return text_;
     }
 
     void TextWidget::SetTextAlign(TextHAlign h, TextVAlign v) {
+        if (rejectIfMovedFrom(__func__)) return;
         alignCustom_ = true;
         savedHAlign_ = h;
         savedVAlign_ = v;
@@ -37,6 +39,7 @@ namespace Kit {
     }
 
     void TextWidget::SetHorizontalAlign(TextHAlign h) {
+        if (rejectIfMovedFrom(__func__)) return;
         alignCustom_ = true;
         savedHAlign_ = h;
         textStyle_.hAlign = h;
@@ -44,6 +47,7 @@ namespace Kit {
     }
 
     void TextWidget::SetVerticalAlign(TextVAlign v) {
+        if (rejectIfMovedFrom(__func__)) return;
         alignCustom_ = true;
         savedVAlign_ = v;
         textStyle_.vAlign = v;
@@ -51,6 +55,7 @@ namespace Kit {
     }
 
     void TextWidget::SetTextDecoration(TextDecoration d) {
+        if (rejectIfMovedFrom(__func__)) return;
         decorCustom_ = true;
         savedDecor_ = d;
         textStyle_.decoration = d;
@@ -58,6 +63,7 @@ namespace Kit {
     }
 
     void TextWidget::SetLineHeight(float lineHeight) {
+        if (rejectIfMovedFrom(__func__)) return;
         lineHCustom_ = true;
         savedLineHeight_ = (lineHeight > 0.0f) ? lineHeight : 0.0f;
         textStyle_.lineHeight = savedLineHeight_;
@@ -67,6 +73,7 @@ namespace Kit {
     }
 
     void TextWidget::SetLetterSpacing(float letterSpacing) {
+        if (rejectIfMovedFrom(__func__)) return;
         letterCustom_ = true;
         savedLetterSpacing_ = letterSpacing;
         textStyle_.letterSpacing = letterSpacing;
@@ -76,6 +83,7 @@ namespace Kit {
     }
 
     void TextWidget::SetFontDesc(const FontDesc& font) {
+        if (rejectIfMovedFrom(__func__)) return;
         fontCustom_ = true;
         savedFont_ = font;
         textStyle_.font = font;
@@ -85,6 +93,7 @@ namespace Kit {
     }
 
     void TextWidget::SetFontFile(std::string file) {
+        if (rejectIfMovedFrom(__func__)) return;
         fontCustom_ = true;
         savedFont_.file = file;
         textStyle_.font.file = std::move(file);
@@ -92,6 +101,7 @@ namespace Kit {
     }
 
     void TextWidget::SetFontSize(unsigned int pixelSize) {
+        if (rejectIfMovedFrom(__func__)) return;
         fontCustom_ = true;
         savedFont_.pixelSize = (pixelSize > 0u) ? pixelSize : 1u;
         textStyle_.font.pixelSize = savedFont_.pixelSize;
@@ -99,6 +109,7 @@ namespace Kit {
     }
 
     void TextWidget::SetFontWeight(unsigned short weight) {
+        if (rejectIfMovedFrom(__func__)) return;
         fontCustom_ = true;
         savedFont_.weight = weight;
         textStyle_.font.weight = weight;
@@ -106,6 +117,7 @@ namespace Kit {
     }
 
     void TextWidget::SetItalic(bool italic) {
+        if (rejectIfMovedFrom(__func__)) return;
         fontCustom_ = true;
         savedFont_.italic = italic;
         textStyle_.font.italic = italic;
@@ -113,6 +125,7 @@ namespace Kit {
     }
 
     void TextWidget::SetBold(bool bold) {
+        if (rejectIfMovedFrom(__func__)) return;
         fontCustom_ = true;
         savedFont_.SetBold(bold);
         textStyle_.font.SetBold(bold);
@@ -125,24 +138,28 @@ namespace Kit {
     }
 
     void TextWidget::SetTextColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         snapColors();
         textStyle_.colors.get(WidgetState::Normal).text = c;
         markStyled();
         RequestWindowRedraw();
     }
     void TextWidget::SetHoverTextColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         snapColors();
         textStyle_.colors.get(WidgetState::Hover).text = c;
         markStyled();
         RequestWindowRedraw();
     }
     void TextWidget::SetPressedTextColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         snapColors();
         textStyle_.colors.get(WidgetState::Pressed).text = c;
         markStyled();
         RequestWindowRedraw();
     }
     void TextWidget::SetDisabledTextColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         snapColors();
         textStyle_.colors.get(WidgetState::Disabled).text = c;
         markStyled();
@@ -150,24 +167,28 @@ namespace Kit {
     }
 
     void TextWidget::SetDecorationColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         snapColors();
         textStyle_.colors.get(WidgetState::Normal).decoration = c;
         markStyled();
         RequestWindowRedraw();
     }
     void TextWidget::SetHoverDecorationColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         snapColors();
         textStyle_.colors.get(WidgetState::Hover).decoration = c;
         markStyled();
         RequestWindowRedraw();
     }
     void TextWidget::SetPressedDecorationColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         snapColors();
         textStyle_.colors.get(WidgetState::Pressed).decoration = c;
         markStyled();
         RequestWindowRedraw();
     }
     void TextWidget::SetDisabledDecorationColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         snapColors();
         textStyle_.colors.get(WidgetState::Disabled).decoration = c;
         markStyled();
@@ -175,6 +196,7 @@ namespace Kit {
     }
 
     void TextWidget::SetColors(const Color4f& background, const Color4f& border, const Color4f& text) {
+        if (rejectIfMovedFrom(__func__)) return;
         const WidgetState states[] = {
             WidgetState::Normal, WidgetState::Hover,
             WidgetState::Pressed, WidgetState::Disabled,
@@ -191,6 +213,7 @@ namespace Kit {
 
     void TextWidget::SetStateColors(WidgetState state, const Color4f& background,
         const Color4f& border, const Color4f& text) {
+        if (rejectIfMovedFrom(__func__)) return;
         box_.colors.get(state).background = background;
         box_.colors.get(state).border = border;
         textStyle_.colors.get(state).text = text;
@@ -202,6 +225,7 @@ namespace Kit {
     const TextStyle& TextWidget::themeText(const Theme& t) const { return t.button.text; }
 
     void TextWidget::ApplyTheme(const Theme& t) {
+        if (rejectIfMovedFrom(__func__)) return;
         BoxWidget::ApplyTheme(t);
 
         TextStyle next = themeText(t);

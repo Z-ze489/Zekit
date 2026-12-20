@@ -134,6 +134,7 @@ namespace Kit {
         // calls ApplyTheme(Light()) looks user-styled and attach-time theme injection (dark mode) skips it.
         void SetPanelStyleForTheme(const Color4f& background, float borderWidth,
                                    const Color4f& borderColor) {
+            if (rejectIfMovedFrom(__func__)) return;
             background_ = background;
             borderColor_ = borderColor;
             borderWidth_ = (borderWidth > 0.0f) ? borderWidth : 0.0f;

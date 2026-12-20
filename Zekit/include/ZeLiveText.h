@@ -68,8 +68,9 @@ namespace Kit {
 
         /// @brief Whether to skip repaint when the content is unchanged (default true)
         /// @param on false = repaint every tick (for cases where the content looks the same but must refresh, such as a timestamp)
-        void SetRedrawOnlyOnChange(bool on) { redrawOnlyOnChange_ = on; }
-        bool redrawOnlyOnChange() const { return redrawOnlyOnChange_; }
+        void SetRedrawOnlyOnChange(bool on) {
+            if (rejectIfMovedFrom(__func__)) return;
+                redrawOnlyOnChange_ = on; }        bool redrawOnlyOnChange() const { return redrawOnlyOnChange_; }
 
         // Data source: push (thread-safe)
 

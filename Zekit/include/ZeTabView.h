@@ -86,24 +86,31 @@ namespace Kit {
 
         /// @brief Sets the page-change callback (with sender + new index)
         /// @note Triggered only on the user path (clicking a tab / arrow keys); programmatic SetCurrentIndex does not fire it.
-        void SetOnTabChanged(SelfAction1<int> cb) { onChanged_ = std::move(cb); }
-        /// @brief Sets the page-change callback (sender-only form).
+        void SetOnTabChanged(SelfAction1<int> cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onChanged_ = std::move(cb); }        /// @brief Sets the page-change callback (sender-only form).
         /// Dispatch calls the payload version first, then this one.
-        void SetOnTabChanged(SelfAction cb) { onChangedSelf_ = std::move(cb); }
-
+        void SetOnTabChanged(SelfAction cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onChangedSelf_ = std::move(cb); }
         /// @brief Sets the selection-change callback (alias of SetOnTabChanged with payload new index)
-        void SetOnSelectionChanged(SelfAction1<int> cb) { onChanged_ = std::move(cb); }
-        /// @brief Sets the selection-change callback (sender-only form)
-        void SetOnSelectionChanged(SelfAction cb) { onChangedSelf_ = std::move(cb); }
-        /// @brief Sets a selection-change callback carrying (oldIndex, newIndex)
+        void SetOnSelectionChanged(SelfAction1<int> cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onChanged_ = std::move(cb); }        /// @brief Sets the selection-change callback (sender-only form)
+        void SetOnSelectionChanged(SelfAction cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onChangedSelf_ = std::move(cb); }        /// @brief Sets a selection-change callback carrying (oldIndex, newIndex)
         /// @note Fires after user switches and after RemoveTab changes the active index; never reports a negative new index.
-        void SetOnSelectionChanged(SelfAction2<int, int> cb) { onSelection2_ = std::move(cb); }
-
+        void SetOnSelectionChanged(SelfAction2<int, int> cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onSelection2_ = std::move(cb); }
         /// @brief Sets the tab-close callback (receives the index of the removed tab)
-        void SetOnTabClose(SelfAction1<int> cb) { onClose_ = std::move(cb); }
-        /// @brief Sets the tab-close callback (sender-only form)
-        void SetOnTabClose(SelfAction cb) { onCloseSelf_ = std::move(cb); }
-
+        void SetOnTabClose(SelfAction1<int> cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onClose_ = std::move(cb); }        /// @brief Sets the tab-close callback (sender-only form)
+        void SetOnTabClose(SelfAction cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onCloseSelf_ = std::move(cb); }
         // Appearance
 
         /// @brief Tab bar height (pixels); 0 = follow theme tab.barHeight
@@ -124,8 +131,9 @@ namespace Kit {
         /// @note A tab wider than this is capped and its title is ellipsized; hovering it shows a tooltip with the full title.
         void SetTabMaxWidth(float maxWidth);
         /// @brief Alias of SetTabMaxWidth
-        void SetMaxTabWidth(float maxWidth) { SetTabMaxWidth(maxWidth); }
-        /// @brief Current maximum tab width (0 = unlimited)
+        void SetMaxTabWidth(float maxWidth) {
+            if (rejectIfMovedFrom(__func__)) return;
+                SetTabMaxWidth(maxWidth); }        /// @brief Current maximum tab width (0 = unlimited)
         float tabMaxWidth() const { return maxTabWidth_; }
 
         // Tab bar horizontal scrolling (active only when the tabs overflow the bar)

@@ -179,6 +179,7 @@ namespace Kit {
     }
 
     void ListView::SetItems(std::vector<std::string> items) {
+        if (rejectIfMovedFrom(__func__)) return;
         items_ = std::move(items);
         itemIcons_.assign(items_.size(), IconGlyph::None);
         itemIconColors_.assign(items_.size(), Color4f{});
@@ -197,6 +198,7 @@ namespace Kit {
     }
 
     void ListView::Clear() {
+        if (rejectIfMovedFrom(__func__)) return;
         items_.clear();
         itemIcons_.clear();
         itemIconColors_.clear();
@@ -211,6 +213,7 @@ namespace Kit {
     }
 
     void ListView::SetItemIcon(std::size_t index, IconGlyph g) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (index >= items_.size()) return;
         if (itemIcons_.size() != items_.size()) {
             itemIcons_.resize(items_.size(), IconGlyph::None);
@@ -228,6 +231,7 @@ namespace Kit {
     }
 
     void ListView::SetItemIconColor(std::size_t index, Color4f c) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (index >= items_.size()) return;
         if (itemIcons_.size() != items_.size()) {
             itemIcons_.resize(items_.size(), IconGlyph::None);
@@ -241,6 +245,7 @@ namespace Kit {
     }
 
     void ListView::ClearItemIconColor(std::size_t index) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (index >= items_.size()) return;
         if (itemIconColorSet_.size() != items_.size()) return;
         itemIconColorSet_[index] = false;
@@ -293,6 +298,7 @@ namespace Kit {
     }
 
     void ListView::SetSelectedIndex(int index) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (index < -1 || index >= static_cast<int>(items_.size())) index = -1;
         if (index == selected_) return;
         selected_ = index;
@@ -332,6 +338,7 @@ namespace Kit {
     }
 
     void ListView::SetItemHeight(float h) {
+        if (rejectIfMovedFrom(__func__)) return;
         itemHeight_ = (h > 0.0f) ? h : 1.0f;
         for (Widget* r : rows_) static_cast<ListViewRow*>(r)->SetRowHeight(itemHeight_);
         Invalidate();
@@ -339,6 +346,7 @@ namespace Kit {
     }
 
     void ListView::SetItemOverflow(TextOverflow mode) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (itemOverflow_ == mode) return;
         itemOverflow_ = mode;
         for (Widget* r : rows_) static_cast<ListViewRow*>(r)->SetOverflow(itemOverflow_);
@@ -346,6 +354,7 @@ namespace Kit {
     }
 
     void ListView::SetItemPaddingX(float left, float right) {
+        if (rejectIfMovedFrom(__func__)) return;
         const float l = (left > 0.0f) ? left : 0.0f;
         const float rr = (right > 0.0f) ? right : 0.0f;
         if (itemPadLeft_ == l && itemPadRight_ == rr) return;
@@ -357,6 +366,7 @@ namespace Kit {
     }
 
     void ListView::SetItemHoverColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         itemHoverColor_ = c;
         for (Widget* r : rows_)
             static_cast<ListViewRow*>(r)->SetRowColors(itemHoverColor_, itemSelectedColor_);
@@ -364,6 +374,7 @@ namespace Kit {
     }
 
     void ListView::SetItemSelectedColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         itemSelectedColor_ = c;
         for (Widget* r : rows_)
             static_cast<ListViewRow*>(r)->SetRowColors(itemHoverColor_, itemSelectedColor_);
@@ -371,12 +382,14 @@ namespace Kit {
     }
 
     void ListView::SetBackground(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         background_ = c;
         markStyled();
         RequestWindowRedraw();
     }
 
     void ListView::SetBorder(float width, const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         borderWidth_ = (width > 0.0f) ? width : 0.0f;
         borderColor_ = c;
         SetPadding(borderWidth_, borderWidth_);
@@ -385,6 +398,7 @@ namespace Kit {
     }
 
     void ListView::SetRadius(float r) {
+        if (rejectIfMovedFrom(__func__)) return;
         radius_ = (r > 0.0f) ? r : 0.0f;
         markStyled();
         RequestWindowRedraw();

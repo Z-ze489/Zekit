@@ -82,10 +82,12 @@ namespace Kit {
         /// @brief Sets the value-changed callback (with sender + new value)
         /// @note Triggered only on user paths (typing / step buttons / up-down keys / focus-loss commit);
         /// programmatic `SetValue` does not emit it.
-        void SetOnValueChanged(SelfAction1<float> cb) { onValueChanged_ = std::move(cb); }
-        /// @brief Sets the value-changed callback (form that only cares about the sender)
-        void SetOnValueChanged(SelfAction cb) { selfOnValueChanged_ = std::move(cb); }
-
+        void SetOnValueChanged(SelfAction1<float> cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onValueChanged_ = std::move(cb); }        /// @brief Sets the value-changed callback (form that only cares about the sender)
+        void SetOnValueChanged(SelfAction cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                selfOnValueChanged_ = std::move(cb); }
         // Measurement protocol: one step-button width more than the base class.
         float hintWidth() const override;
 

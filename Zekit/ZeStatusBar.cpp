@@ -105,6 +105,7 @@ namespace Kit {
     }
 
     void StatusBar::AddStretch(float grow) {
+        if (rejectIfMovedFrom(__func__)) return;
         Stretch st;
         st.SetFlexGrow((grow > 0.0f) ? grow : 1.0f);
         st.SetDefaultSize(kStretchBase, 0.0f);
@@ -115,6 +116,7 @@ namespace Kit {
     }
 
     void StatusBar::SetSectionText(int index, const std::string& text) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (index < 0 || index >= static_cast<int>(sections_.size())) return;
         Label* lb = sections_[static_cast<std::size_t>(index)];
         if (!lb) return;
@@ -132,6 +134,7 @@ namespace Kit {
     }
 
     void StatusBar::ClearSections() {
+        if (rejectIfMovedFrom(__func__)) return;
         const std::vector<Label*>   sections = sections_;
         const std::vector<Divider*> dividers = dividers_;
         sections_.clear();
@@ -146,6 +149,7 @@ namespace Kit {
     }
 
     void StatusBar::SetShowDividers(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (showDividers_ == on) return;
         showDividers_ = on;
         for (Divider* d : dividers_) {

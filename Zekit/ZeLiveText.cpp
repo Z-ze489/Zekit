@@ -25,6 +25,7 @@ namespace Kit {
         : Label(std::move(initial)), shared_(std::make_shared<Shared>()) {}
 
     LiveText::~LiveText() {
+        if (isMovedFrom()) return;
         detachTimer();
         if (shared_) {
             std::lock_guard<std::mutex> lock(shared_->m);
@@ -35,6 +36,7 @@ namespace Kit {
     }
 
     void LiveText::SetPull(PullFn fn, int intervalMs) {
+        if (rejectIfMovedFrom(__func__)) return;
         pull_ = std::move(fn);
         intervalMs_ = intervalMs < 0 ? 0 : intervalMs;
 
@@ -50,6 +52,7 @@ namespace Kit {
     }
 
     void LiveText::SetInterval(int intervalMs) {
+        if (rejectIfMovedFrom(__func__)) return;
         intervalMs_ = intervalMs < 0 ? 0 : intervalMs;
         detachTimer();
         if (attached_) startTimer();

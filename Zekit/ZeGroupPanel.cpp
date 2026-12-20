@@ -28,6 +28,7 @@ namespace Kit {
     }
 
     void GroupPanel::SetTitle(std::string title) {
+        if (rejectIfMovedFrom(__func__)) return;
         title_ = std::move(title);
         syncPadding();
         Invalidate();
@@ -35,6 +36,7 @@ namespace Kit {
     }
 
     void GroupPanel::SetTitleHeight(float h) {
+        if (rejectIfMovedFrom(__func__)) return;
         titleHeight_ = (h > 0.0f) ? h : 0.0f;
         syncPadding();
         Invalidate();
@@ -42,18 +44,21 @@ namespace Kit {
     }
 
     void GroupPanel::SetFrameWidth(float px) {
+        if (rejectIfMovedFrom(__func__)) return;
         frameWidth_ = (px > 0.0f) ? px : 0.0f;
         markStyled();
         RequestWindowRedraw();
     }
 
     void GroupPanel::SetFrameColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         frameColor_ = c;
         markStyled();
         RequestWindowRedraw();
     }
 
     void GroupPanel::SetTitleGap(float px) {
+        if (rejectIfMovedFrom(__func__)) return;
         titleGap_ = (px > 0.0f) ? px : 0.0f;
         markStyled();
         RequestWindowRedraw();

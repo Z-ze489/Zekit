@@ -63,8 +63,9 @@ namespace Kit {
         // Sorting
 
         /// @brief Enables / disables header-click sorting (default true)
-        void SetSortingEnabled(bool enabled) { sortingEnabled_ = enabled; requestRedraw(); }
-        bool isSortingEnabled() const { return sortingEnabled_; }
+        void SetSortingEnabled(bool enabled) {
+            if (rejectIfMovedFrom(__func__)) return;
+                sortingEnabled_ = enabled; requestRedraw(); }        bool isSortingEnabled() const { return sortingEnabled_; }
 
         /// @brief Whether clicking column header col cycles its sort state (default true)
         void SetColumnSortable(int col, bool sortable);
@@ -77,8 +78,9 @@ namespace Kit {
         void ClearColumnComparator(int col);
 
         /// @brief Sort-changed callback: (column index, ascending); clearing the sort fires (-1, false) once.
-        void SetOnSortChanged(SelfAction2<int, bool> cb) { onSort_ = std::move(cb); }
-
+        void SetOnSortChanged(SelfAction2<int, bool> cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onSort_ = std::move(cb); }
         // Selection
 
         /// @brief Programmatically sets the selected row (does not trigger callbacks; -1 = clear; out of range treated as -1)
@@ -92,10 +94,12 @@ namespace Kit {
 
         /// @brief Sets the row-selected callback (with sender + new row index)
         /// @note Triggered only on the user path (mouse click / arrow keys); not fired if the value is unchanged.
-        void SetOnRowSelected(SelfAction1<int> cb) { onRow_ = std::move(cb); }
-        /// @brief Sets the row-selected callback (sender-only form); the payload version is called first, then this one.
-        void SetOnRowSelected(SelfAction cb) { onRowSelf_ = std::move(cb); }
-
+        void SetOnRowSelected(SelfAction1<int> cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onRow_ = std::move(cb); }        /// @brief Sets the row-selected callback (sender-only form); the payload version is called first, then this one.
+        void SetOnRowSelected(SelfAction cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onRowSelf_ = std::move(cb); }
         // Appearance
 
         /// @brief Row height (pixels, must be > 0)

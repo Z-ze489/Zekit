@@ -25,6 +25,7 @@ namespace Kit {
     }
 
     MenuBar::~MenuBar() {
+        if (isMovedFrom()) return;
         if (keyFilterId_ != 0 && keyFilter_) {
             if (Window* w = window()) w->RemoveEventFilter(keyFilterId_);
             keyFilterId_ = 0;
@@ -97,6 +98,7 @@ namespace Kit {
     }
 
     void MenuBar::SetMenuTitle(int index, std::string title) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (index < 0 || index >= static_cast<int>(menus_.size())) return;
         menus_[static_cast<std::size_t>(index)].title = std::move(title);
         requestRepaint();
@@ -104,6 +106,7 @@ namespace Kit {
     }
 
     void MenuBar::SetMenuItems(int index, std::vector<MenuItem> items) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (index < 0 || index >= static_cast<int>(menus_.size())) return;
         MenuEntry& m = menus_[static_cast<std::size_t>(index)];
         m.items = std::move(items);
@@ -113,6 +116,7 @@ namespace Kit {
     }
 
     void MenuBar::SetMenuEnabled(int index, bool enabled) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (index < 0 || index >= static_cast<int>(menus_.size())) return;
         menus_[static_cast<std::size_t>(index)].enabled = enabled;
         if (!enabled && openIndex_ == index) CloseMenu();
@@ -126,6 +130,7 @@ namespace Kit {
     }
 
     void MenuBar::RemoveMenu(int index) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (index < 0 || index >= static_cast<int>(menus_.size())) return;
         if (openIndex_ == index) CloseMenu();
         menus_.erase(menus_.begin() + index);
@@ -135,6 +140,7 @@ namespace Kit {
     }
 
     void MenuBar::ClearMenus() {
+        if (rejectIfMovedFrom(__func__)) return;
         CloseMenu();
         menus_.clear();
         hoverIndex_ = -1;
@@ -154,6 +160,7 @@ namespace Kit {
     }
 
     void MenuBar::SetRightAligned(Widget& w, bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (!w.parent()) return;
         const auto it = std::find(rightZone_.begin(), rightZone_.end(), &w);
         if (on && it == rightZone_.end()) {
@@ -171,6 +178,7 @@ namespace Kit {
     }
 
     void MenuBar::SetLeading(Widget& w, bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (!w.parent()) return;
         const auto it = std::find(leadingZone_.begin(), leadingZone_.end(), &w);
         if (on && it == leadingZone_.end()) {

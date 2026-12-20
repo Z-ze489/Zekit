@@ -47,6 +47,7 @@ namespace Kit {
     }
 
     Drawer::~Drawer() {
+        if (isMovedFrom()) return;
         unmountBody();
         if (overlay_) overlay_->Hide();
     }
@@ -209,6 +210,7 @@ namespace Kit {
     }
 
     void Drawer::SetSide(DrawerSide side) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (side_ == side) return;
         side_ = side;
 
@@ -217,6 +219,7 @@ namespace Kit {
     }
 
     void Drawer::SetPanelSize(float size) {
+        if (rejectIfMovedFrom(__func__)) return;
         panelSize_ = (size > 0.0f) ? size : kFallbackPanelSize;
 
         Invalidate();
@@ -224,6 +227,7 @@ namespace Kit {
     }
 
     void Drawer::SetTitle(std::string title) {
+        if (rejectIfMovedFrom(__func__)) return;
         title_ = std::move(title);
         syncBodyPadding();
         Invalidate();
@@ -232,6 +236,7 @@ namespace Kit {
     }
 
     void Drawer::SetTitleHeight(float h) {
+        if (rejectIfMovedFrom(__func__)) return;
         titleHeight_ = (h > 0.0f) ? h : 0.0f;
         syncBodyPadding();
         Invalidate();
@@ -240,6 +245,7 @@ namespace Kit {
     }
 
     void Drawer::SetClosable(bool closable) {
+        if (rejectIfMovedFrom(__func__)) return;
         closable_ = closable;
         if (!closable_) { hoverClose_ = false; pressedClose_ = false; }
         requestRepaint();
@@ -247,12 +253,14 @@ namespace Kit {
     }
 
     void Drawer::SetScrimVisible(bool visible) {
+        if (rejectIfMovedFrom(__func__)) return;
         scrimVisible_ = visible;
         requestRepaint();
         RequestWindowRedraw();
     }
 
     void Drawer::SetScrimColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         scrimColor_ = c;
         markStyled();
         requestRepaint();

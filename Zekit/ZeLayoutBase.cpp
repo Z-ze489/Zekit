@@ -24,6 +24,7 @@ namespace Kit {
     }
 
     void LayoutBase::SetDirection(FlexDirection d) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (style_.direction == d) return;
         style_.direction = d;
         Invalidate();
@@ -31,6 +32,7 @@ namespace Kit {
     }
 
     void LayoutBase::SetJustify(JustifyContent j) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (style_.justifyContent == j) return;
         style_.justifyContent = j;
         Invalidate();
@@ -38,6 +40,7 @@ namespace Kit {
     }
 
     void LayoutBase::SetAlign(AlignItems a) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (style_.alignItems == a) return;
         style_.alignItems = a;
         Invalidate();
@@ -45,6 +48,7 @@ namespace Kit {
     }
 
     void LayoutBase::SetSpacing(float spacing) {
+        if (rejectIfMovedFrom(__func__)) return;
         const float v = (spacing > 0.0f) ? spacing : 0.0f;
         if (style_.columnGap == v && style_.rowGap == v) return;
         style_.rowGap = v;
@@ -54,6 +58,7 @@ namespace Kit {
     }
 
     void LayoutBase::SetGap(float rowGap, float columnGap) {
+        if (rejectIfMovedFrom(__func__)) return;
         const float r = (rowGap > 0.0f) ? rowGap : 0.0f;
         const float c = (columnGap > 0.0f) ? columnGap : 0.0f;
         if (style_.rowGap == r && style_.columnGap == c) return;
@@ -64,6 +69,7 @@ namespace Kit {
     }
 
     void LayoutBase::SetPadding(float left, float top, float right, float bottom) {
+        if (rejectIfMovedFrom(__func__)) return;
         const float l = (left > 0.0f) ? left : 0.0f;
         const float t = (top > 0.0f) ? top : 0.0f;
         const float r = (right > 0.0f) ? right : 0.0f;
@@ -76,11 +82,13 @@ namespace Kit {
     }
 
     void LayoutBase::SetPadding(float horizontal, float vertical) {
+        if (rejectIfMovedFrom(__func__)) return;
         SetPadding(horizontal, vertical, horizontal, vertical);
         RequestWindowRedraw();
     }
 
     void LayoutBase::Invalidate() {
+        if (rejectIfMovedFrom(__func__)) return;
         dirty_ = true;
 
         // L1：布局输入变化（padding/spacing/direction/...）会改变本容器及其祖先的
@@ -97,6 +105,7 @@ namespace Kit {
     }
 
     void LayoutBase::OnLayoutInputChanged() {
+        if (rejectIfMovedFrom(__func__)) return;
         if (laying_) return;
         if (propagating_) return;
 
@@ -129,6 +138,7 @@ namespace Kit {
     }
 
     void LayoutBase::EnsureLayout() {
+        if (rejectIfMovedFrom(__func__)) return;
         const bool geoChanged = (cacheX_ != x() || cacheY_ != y() ||
                                  cacheW_ != width() || cacheH_ != height());
         const bool childChanged = (lastChildCount_ != children().size());
@@ -194,6 +204,7 @@ namespace Kit {
     }
 
     float LayoutBase::hintWidth() const {
+        if (rejectIfMovedFrom(__func__)) return 0.0f;
         // L1：记忆化短路——本布局轮（版本号 + 子项数）内已测过且输入未变则直接复用。
         // 深层嵌套下把"每层每次查询都向下递归"降为"每层每轮只测一次"，O(n²)→O(n)。
         const uint64_t ep = LayoutEpochNow();
@@ -229,6 +240,7 @@ namespace Kit {
     }
 
     float LayoutBase::hintHeight() const {
+        if (rejectIfMovedFrom(__func__)) return 0.0f;
         // L1：记忆化短路（同 hintWidth）
         const uint64_t ep = LayoutEpochNow();
         if (hintCacheEpoch_ == ep && hintCacheChildCount_ == children().size()
@@ -263,6 +275,7 @@ namespace Kit {
     }
 
     bool LayoutBase::heightDependsOnWidth() const {
+        if (rejectIfMovedFrom(__func__)) return false;
         // L1：记忆化短路（键与 hint 缓存相同：布局轮版本号 + 子项数）。
         // 该查询在 layoutLinear/measureWidthDependentHeights 里对每个子项调用一次，
         // 每次递归整棵子树——不缓存时深层嵌套为 O(n²)。
@@ -286,6 +299,7 @@ namespace Kit {
     }
 
     float LayoutBase::hintHeightFor(float availWidth) const {
+        if (rejectIfMovedFrom(__func__)) { (void)availWidth; return 0.0f; }
         // L1：记忆化短路——键 = 布局轮版本号 + 子项数 + availWidth（结果随可用宽度变化）。
         const uint64_t ep = LayoutEpochNow();
         if (hintCacheEpoch_ == ep && hintCacheChildCount_ == children().size()
@@ -427,6 +441,7 @@ namespace Kit {
     }
 
     bool LayoutBase::clipChildrenRect(float& x, float& y, float& w, float& h) const {
+        if (rejectIfMovedFrom(__func__)) { x = y = w = h = 0.0f; return false; }
         x = contentLeft();
         y = contentTop();
         w = contentAvailableW();

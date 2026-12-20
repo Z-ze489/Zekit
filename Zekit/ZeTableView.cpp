@@ -300,6 +300,7 @@ namespace Kit {
     }
 
     void TableView::SetColumns(std::vector<TableColumn> cols) {
+        if (rejectIfMovedFrom(__func__)) return;
         cols_ = std::move(cols);
         colWidthsDirty_ = true;
         rebuildRows();
@@ -307,6 +308,7 @@ namespace Kit {
     }
 
     void TableView::SetRows(std::vector<std::vector<std::string>> rows) {
+        if (rejectIfMovedFrom(__func__)) return;
         cells_ = std::move(rows);
         rowUserData_.clear();
         colWidthsDirty_ = true;
@@ -316,6 +318,7 @@ namespace Kit {
     }
 
     void TableView::Clear() {
+        if (rejectIfMovedFrom(__func__)) return;
         cells_.clear();
         rowUserData_.clear();
         selected_ = -1;
@@ -327,6 +330,7 @@ namespace Kit {
     }
 
     void TableView::SetColumnSortable(int col, bool sortable) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (col < 0) return;
         columnSortable_[col] = sortable;
         requestRedraw();
@@ -340,6 +344,7 @@ namespace Kit {
 
     void TableView::SetColumnComparator(int col,
         std::function<bool(const std::string&, const std::string&)> less) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (col < 0) return;
         if (less) comparators_[col] = std::move(less);
         else comparators_.erase(col);
@@ -347,6 +352,7 @@ namespace Kit {
     }
 
     void TableView::ClearColumnComparator(int col) {
+        if (rejectIfMovedFrom(__func__)) return;
         const bool erased = comparators_.erase(col) > 0;
         if (erased && sortCol_ == col) reapplySortPreservingSelection(false);
     }
@@ -404,6 +410,7 @@ namespace Kit {
     }
 
     void TableView::SetRowUserData(std::vector<std::string> data) {
+        if (rejectIfMovedFrom(__func__)) return;
         rowUserData_ = std::move(data);
         RequestWindowRedraw();
     }
@@ -524,6 +531,7 @@ namespace Kit {
     void TableView::OnFocusOut() { syncRowSelection(); }
 
     void TableView::SetSelectedRow(int index) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (index < -1 || index >= static_cast<int>(cells_.size())) index = -1;
         if (index == selected_) return;
         selected_ = index;
@@ -560,6 +568,7 @@ namespace Kit {
     }
 
     void TableView::SetRowHeight(float h) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (h <= 0.0f) return;
         rowHeight_ = h;
         for (Widget* r : rows_) static_cast<TableRow*>(r)->SetRowHeight(h);
@@ -569,6 +578,7 @@ namespace Kit {
     }
 
     void TableView::SetCellWrap(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (wrap_ == on) return;
         wrap_ = on;
         for (Widget* r : rows_) static_cast<TableRow*>(r)->SetCellWrap(on);
@@ -580,6 +590,7 @@ namespace Kit {
     }
 
     void TableView::SetHeaderHeight(float h) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (h <= 0.0f) return;
         headerHeight_ = h;
         SetPadding(0.0f, headerHeight_, 0.0f, 0.0f);
@@ -589,6 +600,7 @@ namespace Kit {
     }
 
     void TableView::SetCellPaddingX(float px) {
+        if (rejectIfMovedFrom(__func__)) return;
         cellPadX_ = (px > 0.0f) ? px : 0.0f;
         colWidthsDirty_ = true;
         rebuildRows();
@@ -596,6 +608,7 @@ namespace Kit {
     }
 
     void TableView::SetRowHoverColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         rowHoverColor_ = c;
         for (Widget* r : rows_)
             static_cast<TableRow*>(r)->SetRowColors(rowHoverColor_, rowSelectedColor_);
@@ -604,6 +617,7 @@ namespace Kit {
     }
 
     void TableView::SetRowSelectedColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         rowSelectedColor_ = c;
         for (Widget* r : rows_)
             static_cast<TableRow*>(r)->SetRowColors(rowHoverColor_, rowSelectedColor_);
@@ -612,6 +626,7 @@ namespace Kit {
     }
 
     void TableView::SetRowStripeColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         rowStripeColor_ = c;
         for (std::size_t i = 0; i < rows_.size(); ++i)
             static_cast<TableRow*>(rows_[i])->SetRowStripe((i & 1) != 0, rowStripeColor_);
@@ -621,6 +636,7 @@ namespace Kit {
     }
 
     void TableView::SetGridColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         gridColor_ = c;
         for (Widget* r : rows_) static_cast<TableRow*>(r)->SetGridColor(gridColor_);
         requestRedraw();
@@ -635,12 +651,14 @@ namespace Kit {
     }
 
     void TableView::SetHeaderBackground(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         headerBackground_ = c;
         requestRedraw();
         RequestWindowRedraw();
     }
 
     void TableView::SetBackground(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         background_ = c;
         Panel::SetBackground(c);
         requestRedraw();
@@ -648,6 +666,7 @@ namespace Kit {
     }
 
     void TableView::SetBorder(float width, const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         borderWidth_ = (width > 0.0f) ? width : 0.0f;
         borderColor_ = c;
         Panel::SetBorder(borderWidth_, borderColor_);

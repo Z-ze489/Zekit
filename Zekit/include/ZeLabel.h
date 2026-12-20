@@ -24,8 +24,9 @@ namespace Kit {
 
         /// @brief How to handle text that does not fit
         /// @param mode Default TextOverflow::Ellipsis (truncate + "...")
-        void SetOverflow(TextOverflow mode) { overflow_ = mode;  RequestWindowRedraw();}
-        /// @brief Current overflow handling mode
+        void SetOverflow(TextOverflow mode) {
+            if (rejectIfMovedFrom(__func__)) return;
+                overflow_ = mode;  RequestWindowRedraw();}        /// @brief Current overflow handling mode
         TextOverflow overflow() const { return overflow_; }
 
         // @brief Natural width = text width of the longest line + padding + border

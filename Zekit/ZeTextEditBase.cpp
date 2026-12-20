@@ -463,24 +463,28 @@ namespace Kit {
     }
 
     void TextEditBase::SetPadding(float top, float right, float bottom, float left) {
+        if (rejectIfMovedFrom(__func__)) return;
         BoxWidget::SetPadding(top, right, bottom, left);
         savedContentPadding_ = box_.padding;
         contentPaddingCustom_ = true;
     }
 
     void TextEditBase::SetPadding(float horizontal, float vertical) {
+        if (rejectIfMovedFrom(__func__)) return;
         BoxWidget::SetPadding(horizontal, vertical);
         savedContentPadding_ = box_.padding;
         contentPaddingCustom_ = true;
     }
 
     void TextEditBase::SetPadding(float all) {
+        if (rejectIfMovedFrom(__func__)) return;
         BoxWidget::SetPadding(all);
         savedContentPadding_ = box_.padding;
         contentPaddingCustom_ = true;
     }
 
     void TextEditBase::SetText(const std::string& text) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (maxLength_ > 0) {
             const std::size_t keep = Utf8ByteLimit(text, maxLength_);
             if (keep < text.size()) {
@@ -705,6 +709,7 @@ namespace Kit {
     }
 
     void TextEditBase::ClearSelection() {
+        if (rejectIfMovedFrom(__func__)) return;
         if (!hasSelection()) return;
         breakTypingCoalesce();
         selAnchor_ = caret_;
@@ -752,6 +757,7 @@ namespace Kit {
     }
 
     void TextEditBase::SetMatchHighlights(const std::vector<MatchRange>& all, int currentIndex) {
+        if (rejectIfMovedFrom(__func__)) return;
         matchHighlights_ = all;
         matchCurrent_ = (currentIndex >= 0 && static_cast<std::size_t>(currentIndex) < all.size())
             ? currentIndex : -1;
@@ -759,6 +765,7 @@ namespace Kit {
     }
 
     void TextEditBase::ClearMatchHighlights() {
+        if (rejectIfMovedFrom(__func__)) return;
         if (matchHighlights_.empty() && matchCurrent_ < 0) return;
         matchHighlights_.clear();
         matchCurrent_ = -1;
@@ -1675,6 +1682,7 @@ namespace Kit {
     }
 
     void TextEditBase::ClearUndoHistory() {
+        if (rejectIfMovedFrom(__func__)) return;
         undoStack_.clear();
         redoStack_.clear();
         coalesceActive_ = false;
@@ -1683,6 +1691,7 @@ namespace Kit {
     }
 
     void TextEditBase::SetUndoLimit(int n) {
+        if (rejectIfMovedFrom(__func__)) return;
         undoLimit_ = std::max(1, n);
         trimUndoStack(undoStack_);
         trimUndoStack(redoStack_);

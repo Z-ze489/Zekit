@@ -68,14 +68,17 @@ namespace Kit {
         // Callbacks (triggered only on the user path)
 
         /// @brief User confirmed a new color ("OK" / dragging end does not auto-confirm)
-        void SetOnColorCommitted(SelfAction1<const Color4f&> cb) { onCommitted_ = std::move(cb); }
-        /// @brief User commit callback (sender-only form)
-        void SetOnColorCommitted(SelfAction cb) { onCommittedSelf_ = std::move(cb); }
-
+        void SetOnColorCommitted(SelfAction1<const Color4f&> cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onCommitted_ = std::move(cb); }        /// @brief User commit callback (sender-only form)
+        void SetOnColorCommitted(SelfAction cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onCommittedSelf_ = std::move(cb); }
         /// @brief Color changed (fired on every drag step, for live preview)
         /// @note Separate from commit so callers can preview live but persist only on commit.
-        void SetOnColorChanged(SelfAction1<const Color4f&> cb) { onChanged_ = std::move(cb); }
-
+        void SetOnColorChanged(SelfAction1<const Color4f&> cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onChanged_ = std::move(cb); }
         // Measurement protocol
         float hintWidth() const override;
         float hintHeight() const override;

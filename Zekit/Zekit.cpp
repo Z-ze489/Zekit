@@ -19,6 +19,7 @@
 #include "ZeOverlayHost.h"
 #include "ZeSubWindow.h"
 #include "ZeBuiltinFileDialog.h"
+#include "ZeDefenseInternal.h"
 
 #include <algorithm>
 #include <atomic>
@@ -2324,6 +2325,15 @@ namespace Kit {
         }
 
         bool m_quit = false;
+        bool m_closedAttachWarned = false;
+
+        bool isInEmulatedTree(const Widget* w) const {
+            if (!m_emulated || !w) return false;
+            for (const Widget* p = w; p; p = p->parent()) {
+                if (p == m_emulated) return true;
+            }
+            return false;
+        }
 
         bool ensurePump() {
             if (m_pumpStarted) return true;
@@ -2594,12 +2604,12 @@ namespace Kit {
     }
 
     void Window::requestHoverResync() {
-        if (!m_impl) return;
+        if (!m_impl || hostUnavailable()) return;
         m_impl->m_hoverStale = true;
     }
 
     void Window::scheduleLayoutChanged(LayoutBase& lb) {
-        if (!m_impl) return;
+        if (!m_impl || hostUnavailable()) return;
         // 去重：同一节点在一次"帧前统一触发"里只发一次
         if (m_impl->m_pendingLayoutCallbackSet.insert(&lb).second) {
             // push_front：链尾（最远祖先）先触发，与旧"逐层即时回调"的触发顺序一致
@@ -3015,6 +3025,56 @@ namespace Kit {
                         "(the widget tree may only be accessed by the thread that created the window)");
     }
 
+    bool Window::hostUnavailable() const {
+        if (!m_impl) return true;
+        if (m_impl->m_destroying || m_impl->m_programmaticClose) return true;
+        if (m_impl->m_emulated && m_impl->m_emulatedClosed) return true;
+        return IsClosed();
+    }
+
+    bool Window::rejectAttachWhenClosed(const char* what, const std::type_info& childType) {
+        if (!hostUnavailable()) return false;
+        if (m_impl) {
+            if (m_impl->m_closedAttachWarned) return true;
+            m_impl->m_closedAttachWarned = true;
+        }
+        const std::string childName = Defense::Demangle(childType);
+        ZEKIT_LOGE("widget",
+            "DEF_LIFETIME %s rejected: target=Kit::Window is closed or destroying, child=%s; "
+            "widget tree left unchanged",
+            what ? what : "AddWidget", childName.c_str());
+        return true;
+    }
+
+    bool Window::validateTopLevelIncoming(const Widget& child) {
+        if (child.movedFrom_) {
+            Widget::reportTreeViolationForWindow("moved-from", child);
+            return false;
+        }
+        if (m_impl && m_impl->m_emulated && child.parent_ == m_impl->m_emulated) {
+            Widget::reportTreeViolationForWindow("duplicate", child);
+            return false;
+        }
+        if (m_impl && std::find(m_impl->m_widgets.begin(), m_impl->m_widgets.end(), &child)
+            != m_impl->m_widgets.end()) {
+            Widget::reportTreeViolationForWindow("duplicate", child);
+            return false;
+        }
+        if (child.owner_ == this) {
+            Widget::reportTreeViolationForWindow("duplicate", child);
+            return false;
+        }
+        if (child.parent_ != nullptr) {
+            Widget::reportTreeViolationForWindow("existing-parent", child);
+            return false;
+        }
+        if (child.owner_ != nullptr || child.window() != nullptr) {
+            Widget::reportTreeViolationForWindow("attached-to-window", child);
+            return false;
+        }
+        return true;
+    }
+
     void Window::adoptTop(std::unique_ptr<Widget> p) {
         checkTreeMutationThread();
         Widget& ref = *p;
@@ -3067,11 +3127,7 @@ namespace Kit {
             m_impl->m_emulated->RemoveWidget(widget);
             return;
         }
-        if (m_impl->m_focused) {
-            for (Widget* w = m_impl->m_focused; w; w = w->parent()) {
-                if (w == &widget) { setFocusedWidget(nullptr); break; }
-            }
-        }
+        DetachSubtree(widget);
         // 顶层控件脱离窗口时，把整棵子树的待触发布局回调从本窗口队列摘除，
         // 避免控件随后被销毁后队列留下悬垂指针（A 从父容器 detach 的路径由
         // Widget::RemoveWidget/ClearChildren/releaseChild 同步处理）。
@@ -3098,20 +3154,30 @@ namespace Kit {
 
     void Window::DetachWidget(const Widget& widget) {
         if (!m_impl) return;
-        if (m_impl->m_hover == &widget) m_impl->m_hover = nullptr;
-        if (m_impl->m_pressed == &widget) {
+        const Widget* p = &widget;
+        if (m_impl->m_hover == p) m_impl->m_hover = nullptr;
+        if (m_impl->m_pressed == p) {
             m_impl->m_pressed = nullptr;
             m_impl->m_pressedButton = MouseButton::None;
         }
+        if (m_impl->m_tipTarget == p) m_impl->m_tipTarget = nullptr;
+        if (m_impl->m_touchTarget == p) m_impl->m_touchTarget = nullptr;
+        if (m_impl->m_fileDropWidget == p) m_impl->m_fileDropWidget = nullptr;
+        if (m_impl->m_dropCand == p) m_impl->m_dropCand = nullptr;
+        if (m_impl->m_canvasRoot == p) m_impl->m_canvasRoot = nullptr;
+        if (m_impl->m_paintingWidget.load(std::memory_order_relaxed) == p)
+            m_impl->m_paintingWidget.store(nullptr, std::memory_order_relaxed);
+        for (Widget*& slot : m_impl->m_keyDownTarget)
+            if (slot == p) slot = nullptr;
         if (m_impl->m_focused) {
             for (Widget* f = m_impl->m_focused; f; f = f->parent()) {
-                if (f == &widget) { setFocusedWidget(nullptr); break; }
+                if (f == p) { setFocusedWidget(nullptr); break; }
             }
         }
         // Drop any state observer owned by this widget (it is being detached / destroyed).
         auto& slots = m_impl->m_stateSlots;
         slots.erase(std::remove_if(slots.begin(), slots.end(),
-            [&widget](const auto& s) { return s.owner == &widget; }), slots.end());
+            [p](const auto& s) { return s.owner == p; }), slots.end());
     }
 
     void Window::DetachSubtree(const Widget& root) {
@@ -3127,6 +3193,19 @@ namespace Kit {
             m_impl->m_pressed = nullptr;
             m_impl->m_pressedButton = MouseButton::None;
         }
+        if (m_impl->m_tipTarget && inSubtree(m_impl->m_tipTarget)) m_impl->m_tipTarget = nullptr;
+        if (m_impl->m_touchTarget && inSubtree(m_impl->m_touchTarget)) m_impl->m_touchTarget = nullptr;
+        if (m_impl->m_fileDropWidget && inSubtree(m_impl->m_fileDropWidget)) m_impl->m_fileDropWidget = nullptr;
+        if (m_impl->m_dropCand && inSubtree(m_impl->m_dropCand)) m_impl->m_dropCand = nullptr;
+        if (m_impl->m_canvasRoot && inSubtree(m_impl->m_canvasRoot)) m_impl->m_canvasRoot = nullptr;
+        if (m_impl->m_paintingWidget.load(std::memory_order_relaxed)
+            && inSubtree(m_impl->m_paintingWidget.load(std::memory_order_relaxed)))
+            m_impl->m_paintingWidget.store(nullptr, std::memory_order_relaxed);
+        for (Widget*& slot : m_impl->m_keyDownTarget)
+            if (slot && inSubtree(slot)) slot = nullptr;
+        auto& slots = m_impl->m_stateSlots;
+        slots.erase(std::remove_if(slots.begin(), slots.end(),
+            [&](const auto& s) { return inSubtree(s.owner); }), slots.end());
         if (m_impl->m_focused && inSubtree(m_impl->m_focused)) setFocusedWidget(nullptr);
     }
 
@@ -3165,7 +3244,25 @@ namespace Kit {
     }
 
     void Window::setFocusedWidget(Widget* w) {
+        if (!m_impl) return;
         if (m_impl->m_focused == w) return;
+        if (w) {
+            const char* reason = nullptr;
+            if (w->movedFrom_) reason = "moved-from";
+            else if (!w->visible_) reason = "invisible";
+            else if (!m_impl->isAliveInWindow(w) && !m_impl->isInEmulatedTree(w)
+                     && w->window() != this)
+                reason = "detached";
+            if (reason) {
+                const std::string type = Defense::Demangle(typeid(*w));
+                if (Defense::LogOnce(std::string("focus:") + reason + ":" + type)) {
+                    ZEKIT_LOGD("widget",
+                        "DEF_FOCUS ignored setFocusedWidget(%s): %s widgets cannot take focus",
+                        type.c_str(), reason);
+                }
+                return;
+            }
+        }
         if (m_impl->m_focused) m_impl->m_focused->setFocused(false);
         m_impl->m_focused = w;
         if (w) w->setFocused(true);
@@ -3951,7 +4048,7 @@ namespace Kit {
     }
 
     void Window::RequestRedraw() {
-        if (IsClosed()) return;
+        if (hostUnavailable()) return;
         if (Widget* pw = m_impl->m_paintingWidget.load(std::memory_order_relaxed))
             PaintCacheAccess::MarkDirty(*pw);
         else
@@ -3964,7 +4061,16 @@ namespace Kit {
     }
 
     void Window::requestFrameOnly(const Widget* from) {
-        if (IsClosed()) return;
+        if (hostUnavailable()) {
+            const std::string source = from ? Defense::Demangle(typeid(*from)) : "app/platform";
+            if (Defense::LogOnce("lifetime:redraw:" + source)) {
+                ZEKIT_LOGD("widget",
+                    "DEF_LIFETIME redraw/layout request dropped: window is closed or destroying "
+                    "(source=%s); widget data changes are still allowed",
+                    source.c_str());
+            }
+            return;
+        }
         if (m_impl->m_geometrySync) {
             if (Plat::TraceRedraw())
                 ZEKIT_LOGD("paint", "redraw request during geometry sync (ignored): %s",
@@ -3997,7 +4103,7 @@ namespace Kit {
     }
 
     void Window::RequestFrameWake(int afterMs) {
-        if (IsClosed()) return;
+        if (hostUnavailable()) return;
         if (Widget* pw = m_impl->m_paintingWidget.load(std::memory_order_relaxed))
             PaintCacheAccess::SetTimed(*pw, true);
         if (m_impl->m_driveMode == Window::DriveMode::Immediate) return;
@@ -4343,9 +4449,19 @@ namespace Kit {
     }
 
     void Window::SetOpacity(float alpha) {
-        if (IsClosed()) return;
+        if (hostUnavailable()) return;
+        float v = alpha;
+        const char* kind = nullptr;
+        if (std::isnan(v)) { kind = "NaN"; v = 0.0f; }
+        else if (v < 0.0f) { kind = "negative"; v = 0.0f; }
+        else if (v > 1.0f) { kind = ">1"; v = 1.0f; }
+        if (kind && Defense::LogOnce(std::string("clamp:Window:SetOpacity:") + kind)) {
+            ZEKIT_LOGW("window",
+                "DEF_CLAMP Window::SetOpacity value %g (%s) clamped to %g",
+                static_cast<double>(alpha), kind, static_cast<double>(v));
+        }
         if (m_impl->m_emulated) return;
-        m_impl->m_native->SetOpacity(alpha);
+        m_impl->m_native->SetOpacity(v);
     }
 
     void Window::SetBorderless(bool on) {
@@ -4770,7 +4886,15 @@ namespace Kit {
             m_impl->m_emulated = nullptr;
         }
 
-        for (Widget* w : m_impl->m_widgets) w->setOwner(nullptr);
+        // Clear owner_ on the whole tree (not just top-levels), leaving movedFrom_ untouched.
+        auto clearOwners = [](auto&& self, Widget* w) -> void {
+            if (!w) return;
+            w->setOwner(nullptr);
+            for (Widget* c : w->children_) self(self, c);
+        };
+        for (const auto& owned : m_impl->m_owned)
+            if (owned) clearOwners(clearOwners, owned.get());
+        for (Widget* w : m_impl->m_widgets) clearOwners(clearOwners, w);
         m_impl->m_widgets.clear();
 
         OverlayHost::Forget(*this);
@@ -4780,8 +4904,20 @@ namespace Kit {
             m_impl->m_native.reset();
         }
 
+        // Drop every weak widget reference before widget storage is destroyed.
         m_impl->m_hover = nullptr;
         m_impl->m_pressed = nullptr;
+        m_impl->m_focused = nullptr;
+        m_impl->m_tipTarget = nullptr;
+        m_impl->m_touchTarget = nullptr;
+        m_impl->m_fileDropWidget = nullptr;
+        m_impl->m_dropCand = nullptr;
+        m_impl->m_canvasRoot = nullptr;
+        m_impl->m_keyDownTarget.fill(nullptr);
+        m_impl->m_paintingWidget.store(nullptr, std::memory_order_relaxed);
+        m_impl->m_stateSlots.clear();
+        m_impl->m_pendingLayoutCallbacks.clear();
+        m_impl->m_pendingLayoutCallbackSet.clear();
         m_impl->m_ownerWindow = nullptr;
 
         for (const Impl::FilterSlot& slot : m_impl->m_filters) {

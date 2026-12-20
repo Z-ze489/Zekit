@@ -372,11 +372,13 @@ namespace Kit {
     }
 
     void CodeEditor::SetHighlighter(std::shared_ptr<SyntaxHighlighter> h) {
+        if (rejectIfMovedFrom(__func__)) return;
         highlighter_ = std::move(h);
         RequestWindowRedraw();
     }
 
     void CodeEditor::SetTokenColor(SyntaxTokenKind kind, const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         const int i = static_cast<int>(kind);
         if (i < 0 || i >= static_cast<int>(SyntaxTokenKind::Count)) return;
         tokenColor_[i] = c;
@@ -385,6 +387,7 @@ namespace Kit {
     }
 
     void CodeEditor::SetWordWrap(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (wordWrap_ == on) return;
         wordWrap_ = on;
         markLayoutDirty();
@@ -393,17 +396,20 @@ namespace Kit {
     }
 
     void CodeEditor::SetTabWidth(int spaces) {
+        if (rejectIfMovedFrom(__func__)) return;
         tabWidth_ = std::max(1, spaces);
         RequestWindowRedraw();
     }
 
     void CodeEditor::SetVisibleLines(int lines) {
+        if (rejectIfMovedFrom(__func__)) return;
         visibleLines_ = std::max(1, lines);
         notifyLayoutInputChanged();
         RequestWindowRedraw();
     }
 
     void CodeEditor::SetAutoHeight(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (autoHeight_ == on) return;
         autoHeight_ = on;
         notifyLayoutInputChanged();
@@ -411,6 +417,7 @@ namespace Kit {
     }
 
     void CodeEditor::SetShowLineNumbers(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (showLineNumbers_ == on) return;
         showLineNumbers_ = on;
         markLayoutDirty();
@@ -419,18 +426,21 @@ namespace Kit {
     }
 
     void CodeEditor::SetCurrentLineHighlight(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (currentLineHighlight_ == on) return;
         currentLineHighlight_ = on;
         RequestWindowRedraw();
     }
 
     void CodeEditor::SetIndentGuides(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (indentGuides_ == on) return;
         indentGuides_ = on;
         RequestWindowRedraw();
     }
 
     void CodeEditor::SetBracketMatch(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (bracketMatch_ == on) return;
         bracketMatch_ = on;
         RequestWindowRedraw();
@@ -451,6 +461,7 @@ namespace Kit {
     // ---- Code folding -------------------------------------------------------------
 
     void CodeEditor::SetFoldable(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         const bool changedState = (foldable_ != on) || (foldColumn_ != on);
         foldable_ = on;
         foldColumn_ = on;   // the fold column follows SetFoldable by default
@@ -466,6 +477,7 @@ namespace Kit {
     }
 
     void CodeEditor::SetFoldColumn(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (foldColumn_ == on) return;
         foldColumn_ = on;
         foldHoverLine_ = -1;
@@ -497,6 +509,7 @@ namespace Kit {
     }
 
     void CodeEditor::SetFold(int headLine, bool folded) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (!foldable_) return;
         if (!folded) {
             auto it = folded_.find(headLine);
@@ -1149,6 +1162,7 @@ namespace Kit {
     // ---- Completion popup ---------------------------------------------------------
 
     void CodeEditor::SetCompletionProvider(CompletionProvider p) {
+        if (rejectIfMovedFrom(__func__)) return;
         completionProvider_ = std::move(p);
         if (!completionProvider_) CloseCompletion();
         RequestWindowRedraw();
@@ -1163,11 +1177,13 @@ namespace Kit {
     }
 
     void CodeEditor::SetCompletionMinChars(int n) {
+        if (rejectIfMovedFrom(__func__)) return;
         completionMinChars_ = std::max(0, n);
         RequestWindowRedraw();
     }
 
     void CodeEditor::SetCompletionMaxVisible(int n) {
+        if (rejectIfMovedFrom(__func__)) return;
         completionMaxVisible_ = std::max(1, n);
         clampCompletionScroll();
         ensureCompletionVisible();
@@ -1625,6 +1641,7 @@ namespace Kit {
     }
 
     void CodeEditor::ToggleFindCaseSensitive() {
+        if (rejectIfMovedFrom(__func__)) return;
         findCaseSensitive_ = !findCaseSensitive_;
         refreshFindMatches(true);
     }

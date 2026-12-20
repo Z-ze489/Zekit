@@ -36,8 +36,16 @@ namespace Kit {
 
         // Style access
 
-        TextStyle& textStyle() { return textStyle_; }
-        const TextStyle& textStyle() const { return textStyle_; }
+        TextStyle& textStyle() {
+            static TextStyle rejected;
+            if (rejectIfMovedFrom(__func__)) return rejected;
+            return textStyle_;
+        }
+        const TextStyle& textStyle() const {
+            static const TextStyle rejected{};
+            if (rejectIfMovedFrom(__func__)) return rejected;
+            return textStyle_;
+        }
 
         // Text layout: alignment, decoration, line height, letter spacing.
 

@@ -36,8 +36,9 @@ namespace Kit {
 
         /// @brief Whether the Tab key inserts an indent (default true)
         /// @param on false = Tab returns to the window for focus traversal (disable it when keyboard navigation is wanted in a form)
-        void SetTabInsertsIndent(bool on) { tabInsertsIndent_ = on;  RequestWindowRedraw();}
-        bool isTabInsertsIndent() const { return tabInsertsIndent_; }
+        void SetTabInsertsIndent(bool on) {
+            if (rejectIfMovedFrom(__func__)) return;
+                tabInsertsIndent_ = on;  RequestWindowRedraw();}        bool isTabInsertsIndent() const { return tabInsertsIndent_; }
 
         /// @brief How many lines the self-reported natural height counts (default 4 lines)
         /// @note Only affects natural height when no explicit SetSize is given; an explicit size takes precedence.

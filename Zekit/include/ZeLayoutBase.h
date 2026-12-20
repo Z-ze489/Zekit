@@ -43,24 +43,39 @@ namespace Kit {
         // Layout style (typed access to FlexStyle)
         // Main axis direction (VBox = Column, HBox = Row)
         void SetDirection(FlexDirection d);
-        FlexDirection direction() const { return style_.direction; }
+        FlexDirection direction() const {
+            if (rejectIfMovedFrom(__func__)) return FlexDirection::Row;
+            return style_.direction;
+        }
 
         // Main axis alignment (how leftover space is distributed).
         // With flexGrow children the extra space goes to them first;
         // justify only handles what they cannot take because their min/max clamps them.
         void SetJustify(JustifyContent j);
-        JustifyContent justify() const { return style_.justifyContent; }
+        JustifyContent justify() const {
+            if (rejectIfMovedFrom(__func__)) return JustifyContent::Start;
+            return style_.justifyContent;
+        }
 
         /// @brief Cross-axis alignment
         /// @note AlignItems::Stretch 会覆盖子控件的交叉轴尺寸；子控件显式设过尺寸时需对其 SetAlignSelf(AlignItems::Start/Center/End) 才生效。
         void SetAlign(AlignItems a);
-        AlignItems align() const { return style_.alignItems; }
+        AlignItems align() const {
+            if (rejectIfMovedFrom(__func__)) return AlignItems::Stretch;
+            return style_.alignItems;
+        }
 
         /// @brief Spacing between children (pixels)
         void SetSpacing(float spacing);
-        float spacing() const { return style_.columnGap; }
+        float spacing() const {
+            if (rejectIfMovedFrom(__func__)) return 0.0f;
+            return style_.columnGap;
+        }
         /// @brief Row spacing between wrapped rows (pixels)
-        float rowSpacing() const { return style_.rowGap; }
+        float rowSpacing() const {
+            if (rejectIfMovedFrom(__func__)) return 0.0f;
+            return style_.rowGap;
+        }
 
         /// @brief Row and column spacing (corresponds to CSS gap; a single value means both are equal)
         void SetGap(float rowGap, float columnGap);
@@ -69,7 +84,11 @@ namespace Kit {
         void SetPadding(float left, float top, float right, float bottom);
         void SetPadding(float horizontal, float vertical);
 
-        const LayoutPadding& padding() const { return padding_; }
+        const LayoutPadding& padding() const {
+            static const LayoutPadding kEmpty{};
+            if (rejectIfMovedFrom(__func__)) return kEmpty;
+            return padding_;
+        }
 
         // Child management: AddChild / AddWidget take ownership of the widget's value and reuse Widget's storage mechanism.
         /// @brief Moves a widget into this layout, which takes over its lifetime and arranges it.
@@ -101,12 +120,18 @@ namespace Kit {
         using LayoutChangedAction = std::function<void()>;
 
         /// @brief Sets the layout-input change callback (without sender)
-        void SetOnLayoutChanged(LayoutChangedAction cb) { onLayoutChanged_ = std::move(cb); }
+        void SetOnLayoutChanged(LayoutChangedAction cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+            onLayoutChanged_ = std::move(cb);
+        }
         /// @brief Sets the layout-input change callback (with-sender version)
         /// @param cb Callback; `self` is this container itself (use `Kit::As<...>` to get the concrete interface)
         /// @note Can be registered together with the no-sender version;
         /// during dispatch the no-sender version runs first, then the sender version.
-        void SetOnLayoutChanged(SelfAction cb) { selfOnLayoutChanged_ = std::move(cb); }
+        void SetOnLayoutChanged(SelfAction cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+            selfOnLayoutChanged_ = std::move(cb);
+        }
 
         /// @brief If dirty, immediately re-arranges child geometry (idempotent; normally called by Window each frame)
         void EnsureLayout();
@@ -126,9 +151,15 @@ namespace Kit {
         bool arrangesChildren() const override { return true; }
 
         /// @brief Arrangement result: content-area width (the maximum width occupied by children)
-        float contentWidth() const { return contentW_; }
+        float contentWidth() const {
+            if (rejectIfMovedFrom(__func__)) return 0.0f;
+            return contentW_;
+        }
         /// @brief Arrangement result: content-area height (the maximum height occupied by children)
-        float contentHeight() const { return contentH_; }
+        float contentHeight() const {
+            if (rejectIfMovedFrom(__func__)) return 0.0f;
+            return contentH_;
+        }
 
         // Measurement protocol: container self-reported size (aggregated children + own padding).
         /// @brief Container self-reported width (default = max of children's effective widths + left/right padding)

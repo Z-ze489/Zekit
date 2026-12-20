@@ -320,22 +320,27 @@ namespace Kit {
     }
 
     void CanvasView::SetOnReady(SelfAction cb) {
+        if (rejectIfMovedFrom(__func__)) return;
         onReady_ = std::move(cb);
     }
 
     void CanvasView::SetOnResized(SelfAction cb) {
+        if (rejectIfMovedFrom(__func__)) return;
         onResized_ = std::move(cb);
     }
 
     void CanvasView::SetOnWindowModeChanged(SelfAction cb) {
+        if (rejectIfMovedFrom(__func__)) return;
         onWindowModeChanged_ = std::move(cb);
     }
 
     void CanvasView::SetOnFullscreenChanged(SelfAction cb) {
+        if (rejectIfMovedFrom(__func__)) return;
         onFullscreenChanged_ = std::move(cb);
     }
 
     void CanvasView::SetRenderer(std::shared_ptr<ICanvasRenderer> renderer) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (renderer_ == renderer) return;
         renderer_ = std::move(renderer);
 
@@ -346,6 +351,7 @@ namespace Kit {
     }
 
     void CanvasView::SetBuiltinRenderer(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (builtinRenderer_ == on) return;
         builtinRenderer_ = on;
 
@@ -356,12 +362,14 @@ namespace Kit {
     }
 
     void CanvasView::SetBackgroundColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         bg_ = c;
         updateBuiltinSurfaceSource();
         RequestWindowRedraw();
     }
 
     void CanvasView::SetBorder(float width, const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         borderW_ = (width > 0.0f) ? width : 0.0f;
         border_ = c;
         RequestWindowRedraw();
@@ -607,6 +615,7 @@ namespace Kit {
     }
 
     void CanvasView::SetWindowMode(CanvasWindowMode mode) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (windowMode_ == mode) return;
 
         windowMode_ = mode;
@@ -619,11 +628,13 @@ namespace Kit {
     }
 
     void CanvasView::SetWindowTitle(const std::string& title) {
+        if (rejectIfMovedFrom(__func__)) return;
         title_ = title;
         if (win_ && !win_->IsClosed() && isWindowMode()) win_->SetTitle(title_);
     }
 
     void CanvasView::SetFullscreen(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (!isWindowMode()) { fullscreenPending_ = on; return; }
         if (!win_ || win_->IsClosed()) { fullscreenPending_ = on; return; }
         if (win_->IsFullscreen() == on) { fullscreenPending_ = on; return; }
@@ -643,10 +654,12 @@ namespace Kit {
     }
 
     void CanvasView::ToggleFullscreen() {
+        if (rejectIfMovedFrom(__func__)) return;
         SetFullscreen(!isFullscreen());
     }
 
     void CanvasView::SetEscapeTogglesFullscreen(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (escTogglesFullscreen_ == on) return;
         escTogglesFullscreen_ = on;
 
@@ -736,7 +749,7 @@ namespace Kit {
     }
 
     CanvasView::~CanvasView() {
-        if (!rt_) return;
+        if (isMovedFrom() || !rt_) return;
         stopRenderThreadImpl(true);
         if (gl_) {
             gl_->Release();
@@ -929,6 +942,7 @@ namespace Kit {
     }
 
     void CanvasView::SetSwapInterval(int interval) {
+        if (rejectIfMovedFrom(__func__)) return;
         swapInterval_ = (interval <= 0) ? 0 : 1;
         if (!gl_ || !gl_->IsValid()) return;
         if (rt_ && rt_->loopRunning.load(std::memory_order_acquire) &&
@@ -950,6 +964,7 @@ namespace Kit {
     }
 
     void CanvasView::SetSurfaceKind(CanvasSurface kind) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (surface_ == kind) return;
         // Serialize with the render thread. Per the existing contract, changing the
         // surface kind after the window exists does not rebuild that window.
@@ -964,6 +979,7 @@ namespace Kit {
     }
 
     void CanvasView::SetOnFrame(SelfAction1<double> cb) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (rt_) {
             std::lock_guard<std::mutex> lk(rt_->cbMutex);
             onFrame_ = std::move(cb);
@@ -1068,6 +1084,7 @@ namespace Kit {
     }
 
     void CanvasView::SetOnCanvasInput(std::function<void(const CanvasInputEvent&)> cb) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (!rt_) return;
         std::lock_guard<std::mutex> lk(rt_->cbMutex);
         onCanvasInput_ = std::move(cb);
@@ -1230,6 +1247,7 @@ namespace Kit {
     // =====================================================================
 
     void CanvasView::SetRenderThread(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (!rt_) return;
         const bool prev = rt_->enabled.exchange(on, std::memory_order_acq_rel);
         if (prev == on) return;
@@ -1434,6 +1452,7 @@ namespace Kit {
     }
 
     void CanvasView::SetTargetFps(int fps) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (!rt_) return;
         if (fps < 0) fps = 0;
         {
@@ -1547,6 +1566,7 @@ namespace Kit {
     }
 
     void CanvasView::SetOnRenderThreadRelease(SelfAction cb) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (!rt_) return;
         std::lock_guard<std::mutex> lk(rt_->cbMutex);
         onRenderRelease_ = std::move(cb);

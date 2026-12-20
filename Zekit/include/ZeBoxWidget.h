@@ -32,8 +32,16 @@ namespace Kit {
         // Style access: returns the underlying BoxStyle for direct modification.
         // Mutating it bypasses widget invalidation; call the widget's update method afterward.
 
-        BoxStyle& box() { return box_; }
-        const BoxStyle& box() const { return box_; }
+        BoxStyle& box() {
+            static BoxStyle rejected;
+            if (rejectIfMovedFrom(__func__)) return rejected;
+            return box_;
+        }
+        const BoxStyle& box() const {
+            static const BoxStyle rejected{};
+            if (rejectIfMovedFrom(__func__)) return rejected;
+            return box_;
+        }
 
         // Colors (four states x two slots: background / border)
         // Only writes the specified state; for Focused/Loading use box().colors.get(WidgetState::Focused).

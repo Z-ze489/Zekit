@@ -147,12 +147,14 @@ namespace Kit {
         /// @brief Opt-in keyboard focus for the splitter bar (default off)
         /// @note Enabling makes the splitter a Tab stop; once focused, arrow keys adjust the active bar
         /// (8px per press, 32px with Shift) and Home / End push it to the minimum / maximum.
-        void SetHandleFocusable(bool on) { handleFocusable_ = on; Widget::SetFocusable(on); }
-        /// @brief Whether keyboard focus for the splitter bar is enabled
+        void SetHandleFocusable(bool on) {
+            if (rejectIfMovedFrom(__func__)) return;
+                handleFocusable_ = on; Widget::SetFocusable(on); }        /// @brief Whether keyboard focus for the splitter bar is enabled
         bool handleFocusable() const { return handleFocusable_; }
         /// @brief Hides Widget::SetFocusable: enabling focus also opts into handle keyboard input
-        void SetFocusable(bool focusable) { SetHandleFocusable(focusable); }
-
+        void SetFocusable(bool focusable) {
+            if (rejectIfMovedFrom(__func__)) return;
+                SetHandleFocusable(focusable); }
         bool OnMousePress(MouseEvent& e) override;
         bool OnMouseMove(MouseEvent& e) override;
         bool OnMouseRelease(MouseEvent& e) override;

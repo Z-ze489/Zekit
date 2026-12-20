@@ -52,6 +52,7 @@ namespace Kit {
     }
 
     void TimePicker::SetTime(int hour, int minute, int second) {
+        if (rejectIfMovedFrom(__func__)) return;
         hour_ = std::clamp(hour, 0, 23);
         minute_ = std::clamp(minute, 0, 59);
         second_ = std::clamp(second, 0, 59);
@@ -67,6 +68,7 @@ namespace Kit {
     }
 
     void TimePicker::SetWithSeconds(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (withSeconds_ == on) return;
         withSeconds_ = on;
         if (!withSeconds_) second_ = 0;
@@ -76,6 +78,7 @@ namespace Kit {
     }
 
     void TimePicker::SetUse24Hour(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (use24Hour_ == on) return;
         use24Hour_ = on;
         syncFaceText();
@@ -84,11 +87,13 @@ namespace Kit {
     }
 
     void TimePicker::SetMinuteStep(int step) {
+        if (rejectIfMovedFrom(__func__)) return;
         minuteStep_ = (step > 0) ? std::min(step, 60) : 1;
         RequestWindowRedraw();
     }
 
     void TimePicker::SetSecondStep(int step) {
+        if (rejectIfMovedFrom(__func__)) return;
         secondStep_ = (step > 0) ? std::min(step, 60) : 1;
         RequestWindowRedraw();
     }
@@ -155,13 +160,16 @@ namespace Kit {
         Close();
     }
 
-    void TimePicker::Toggle() { SetOpen(!open_); }
-
+    void TimePicker::Toggle() {
+        if (rejectIfMovedFrom(__func__)) return;
+            SetOpen(!open_); }
     void TimePicker::SetOnTimeChanged(SelfAction handler) {
+        if (rejectIfMovedFrom(__func__)) return;
         onChanged_ = std::move(handler);
     }
 
     void TimePicker::SetOnTimeChanged(SelfAction1<int> handler) {
+        if (rejectIfMovedFrom(__func__)) return;
         onChangedSecs_ = std::move(handler);
     }
 
@@ -171,6 +179,7 @@ namespace Kit {
     }
 
     void TimePicker::SetMaxVisibleItems(int n) {
+        if (rejectIfMovedFrom(__func__)) return;
         maxVisibleItems_ = n;
         Col cols[4];
         const int cn = fillCols(cols);
@@ -179,12 +188,14 @@ namespace Kit {
     }
 
     void TimePicker::SetItemHeight(float px) {
+        if (rejectIfMovedFrom(__func__)) return;
         itemHeightOverride_ = (px > 0.0f) ? px : 0.0f;
         requestRepaint();
         RequestWindowRedraw();
     }
 
     void TimePicker::SetArrowColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         arrowColor_ = c;
         markStyled();
         requestRepaint();

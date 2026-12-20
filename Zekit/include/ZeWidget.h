@@ -80,9 +80,22 @@ namespace Kit {
 
         // Whether this object has been moved away from ("empty shell" state).
         // Move construction marks the source movedFrom_ = true;
-        // accessors that detect a shell report a named diagnostic in debug builds only (no checks under NDEBUG).
+        // every public mutable entry rejects calls on a shell and reports once per (type, method)
+        // in all build configurations; reads return default values and report once.
         // Diagnostic safety net only; the intended path is the SelfAction protocol (see ZeSelfAction.h).
         bool isMovedFrom() const { return movedFrom_; }
+
+        // Whether this widget currently has a parent widget (direct tree link).
+        bool hasParent() const {
+            if (rejectIfMovedFrom(__func__)) return false;
+            return parent_ != nullptr;
+        }
+
+        // Whether this widget is in a widget tree: under a parent, or attached directly to a window.
+        bool isAttached() const {
+            if (rejectIfMovedFrom(__func__)) return false;
+            return parent_ != nullptr || owner_ != nullptr;
+        }
 
         // Copy and assignment are deleted: widgets are movable but not copyable, and the address is fixed once attached.
         Widget(const Widget&) = delete;
@@ -140,7 +153,10 @@ namespace Kit {
         // Attach the widget to the tree first: geometry is used for drop hit testing, and if unattached only the state is recorded.
         void SetAcceptFileDrop(bool on = true);
         // Whether this widget accepts external file drops
-        bool acceptsFileDrop() const { return acceptFileDrop_; }
+        bool acceptsFileDrop() const {
+            if (rejectIfMovedFrom(__func__)) return false;
+            return acceptFileDrop_;
+        }
 
         // Called on first file drag enter; x,y are client coords, files are absolute UTF-8 paths (non-empty).
         // Return false to reject the batch (forbidden cursor, no Over/Drop dispatched); defaults to true.
@@ -174,6 +190,7 @@ namespace Kit {
         // Only used when the subclass does NOT override OnFileDrop (the default implementation calls it).
         // For enter/leave visual feedback, override the virtuals (or use FileDropZone).
         void SetOnFileDrop(std::function<void(const std::vector<std::string>&)> cb) {
+            if (rejectIfMovedFrom(__func__)) return;
             onFileDrop_ = std::move(cb);
         }
 
@@ -183,9 +200,15 @@ namespace Kit {
 
         // Declares the cursor shown while the mouse hovers this widget (default Cursor::Arrow).
         // Takes effect only after the next mouse-move hit test; disabled widgets fall back to the default arrow.
-        void SetCursor(Cursor c) { cursor_ = c;  RequestWindowRedraw();}
+        void SetCursor(Cursor c) {
+            if (rejectIfMovedFrom(__func__)) return;
+            cursor_ = c;  RequestWindowRedraw();
+        }
         // The cursor this widget declares
-        Cursor cursor() const { return cursor_; }
+        Cursor cursor() const {
+            if (rejectIfMovedFrom(__func__)) return Cursor::Arrow;
+            return cursor_;
+        }
 
         // Returns the cursor for absolute client point (x,y); default returns cursor(). Window calls this after hit testing.
         // During a drag, Window calls it on the pressed widget with the current pointer position, so the cursor does not revert.
@@ -210,16 +233,29 @@ namespace Kit {
         void ClearTooltip();
 
         // Current tooltip body (empty = none attached)
-        const std::string& tooltipText() const { return tooltipText_; }
+        const std::string& tooltipText() const {
+            static const std::string kEmpty;
+            if (rejectIfMovedFrom(__func__)) return kEmpty;
+            return tooltipText_;
+        }
 
         // Current tooltip title (empty = no title line)
-        const std::string& tooltipTitle() const { return tooltipTitle_; }
+        const std::string& tooltipTitle() const {
+            static const std::string kEmpty;
+            if (rejectIfMovedFrom(__func__)) return kEmpty;
+            return tooltipTitle_;
+        }
 
         // Current tooltip icon path (empty = no icon)
-        const std::string& tooltipIcon() const { return tooltipIcon_; }
+        const std::string& tooltipIcon() const {
+            static const std::string kEmpty;
+            if (rejectIfMovedFrom(__func__)) return kEmpty;
+            return tooltipIcon_;
+        }
 
         // Whether a tooltip is attached (body/title/icon any non-empty)
         bool hasTooltip() const {
+            if (rejectIfMovedFrom(__func__)) return false;
             return !tooltipText_.empty() || !tooltipTitle_.empty() || !tooltipIcon_.empty();
         }
 
@@ -285,6 +321,7 @@ namespace Kit {
         // Type is validated with dynamic_cast: a name match with wrong type keeps searching. Duplicates return the first found.
         template<class T>
         T* FindWidgetDeep(const std::string& name) {
+            if (rejectIfMovedFrom(__func__)) return nullptr;
             if (name.empty()) return nullptr;
             return findDeep<T>(name);
         }
@@ -295,6 +332,7 @@ namespace Kit {
         template<class T>
         std::vector<T*> FindAll(const std::string& name) {
             std::vector<T*> out;
+            if (rejectIfMovedFrom(__func__)) return out;
             if (name.empty()) return out;
             findAllInto(name, out);
             return out;
@@ -306,6 +344,7 @@ namespace Kit {
         // f's return value is ignored; to stop early use your own flag or FindWidgetDeep.
         template<class F>
         void VisitTree(F&& f) {
+            if (rejectIfMovedFrom(__func__)) return;
             visitTreeImpl(f, 0);
         }
 
@@ -317,6 +356,7 @@ namespace Kit {
         // Searches direct children only, no recursion into grandchildren.
         template<class T>
         T* FindWidget(const std::string& name) {
+            if (rejectIfMovedFrom(__func__)) return nullptr;
             Widget* w = findChildByName(name);      // Non-template bridge: loop compiled once, not per T
             return dynamic_cast<T*>(w);             // Type mismatch -> nullptr
         }
@@ -332,6 +372,10 @@ namespace Kit {
             static_assert(!std::is_abstract_v<std::decay_t<T>>,
                 "SetWidget cannot instantiate an abstract control (did you forget to implement Paint?)");
             using Plain = std::decay_t<T>;
+
+            if (rejectIfMovedFrom(__func__)) return static_cast<Plain&>(w);
+            if (!validateIncomingChild(*this, static_cast<const Widget&>(w)))
+                return static_cast<Plain&>(w);
 
             // Contract: name is the key to find the old widget and is stamped onto the new widget.
             // Otherwise the next SetWidget's findChildByName never finds the previous one, degrading to "always add, always stack".
@@ -365,13 +409,23 @@ namespace Kit {
         }
 
         // This widget's parent (nullptr for top-level widgets)
-        Widget* parent() const { return parent_; }
+        Widget* parent() const {
+            if (rejectIfMovedFrom(__func__)) return nullptr;
+            return parent_;
+        }
 
         // All children of this widget, in add order; usable for recursive painting and hit testing.
-        const std::vector<Widget*>& children() const { return children_; }
+        const std::vector<Widget*>& children() const {
+            static const std::vector<Widget*> kEmpty;
+            if (rejectIfMovedFrom(__func__)) return kEmpty;
+            return children_;
+        }
 
         // Whether this widget is top-level (attached directly to a window, no parent)
-        bool isTopLevel() const { return parent_ == nullptr; }
+        bool isTopLevel() const {
+            if (rejectIfMovedFrom(__func__)) return false;
+            return parent_ == nullptr;
+        }
 
         // Identity (objectName) gives a widget a stable logical name for FindWidget / SetWidget lookup.
         // Names need not be unique; FindWidget returns the first match. Use the same name for Set/Find.
@@ -379,13 +433,21 @@ namespace Kit {
 
         // Sets this widget's objectName (for FindWidget / SetWidget lookup).
         // Empty name = no identity (same as unset). The name travels with the value through AddWidget - findable after being handed over.
-        void SetObjectName(std::string name) { objectName_ = std::move(name);  RequestWindowRedraw();}
+        void SetObjectName(std::string name) {
+            if (rejectIfMovedFrom(__func__)) return;
+            objectName_ = std::move(name);  RequestWindowRedraw();
+        }
 
         // This widget's objectName (empty = unset)
-        const std::string& ObjectName() const { return objectName_; }
+        const std::string& ObjectName() const {
+            static const std::string kEmpty;
+            if (rejectIfMovedFrom(__func__)) return kEmpty;
+            return objectName_;
+        }
 
         // Whether this widget's objectName is exactly name (empty name never matches, avoiding false hits)
         bool hasObjectName(const std::string& name) const {
+            if (rejectIfMovedFrom(__func__)) return false;
             return !name.empty() && objectName_ == name;
         }
 
@@ -497,6 +559,7 @@ namespace Kit {
         // Hiding does not cascade to children, but layout only arranges visible children, so this notifies the parent to relayout.
         // Setting the current value returns immediately without disturbing the parent.
         void SetVisible(bool visible) {
+            if (rejectIfMovedFrom(__func__)) return;
             if (visible_ == visible) return;
             visible_ = visible;
             // Hidden = invisible AND must not keep keyboard focus;
@@ -508,14 +571,20 @@ namespace Kit {
         }
 
         // Whether visible
-        bool isVisible() const { return visible_; }
+        bool isVisible() const {
+            if (rejectIfMovedFrom(__func__)) return false;
+            return visible_;
+        }
 
         // Sets whether enabled (disabled widgets: no interaction, no focus, disabled-state colors).
         // Virtual: derived classes holding extra interaction state (e.g. BoxWidget hover/pressed) override it.
         // Call the base version first, then clear their own transients.
         virtual void SetEnabled(bool enabled);
         // Whether enabled
-        bool isEnabled() const { return !disabled_; }
+        bool isEnabled() const {
+            if (rejectIfMovedFrom(__func__)) return false;
+            return !disabled_;
+        }
 
         // Whether disabling this widget fades its painted content (and descendants) uniformly.
         // Opt-in so widgets that already carry their own disabled palette opt out (no double fade).
@@ -529,18 +598,30 @@ namespace Kit {
         // Sets whether this widget can take keyboard focus; focusable = true makes it a Tab-cycling candidate.
         // Default false - pure display widgets should not enter the Tab chain.
         // This is an eligibility declaration, not current ownership; query state with hasFocus().
-        void SetFocusable(bool focusable) { focusable_ = focusable;  RequestWindowRedraw();}
+        void SetFocusable(bool focusable) {
+            if (rejectIfMovedFrom(__func__)) return;
+            focusable_ = focusable;  RequestWindowRedraw();
+        }
 
         // Whether this widget is focusable (default false)
-        bool isFocusable() const { return focusable_; }
+        bool isFocusable() const {
+            if (rejectIfMovedFrom(__func__)) return false;
+            return focusable_;
+        }
 
         // Whether this widget can actually take focus right now (used by focus arbitration / Tab traversal).
         // Default = focusable AND not disabled. Click-to-focus and Tab traversal live on the Window side;
         // widgets must not grab focus via setFocused themselves.
-        virtual bool isFocusTarget() const { return focusable_ && !disabled_; }
+        virtual bool isFocusTarget() const {
+            if (movedFrom_) return false;
+            return focusable_ && !disabled_;
+        }
 
         // Whether this widget currently holds focus
-        bool hasFocus() const { return focused_; }
+        bool hasFocus() const {
+            if (rejectIfMovedFrom(__func__)) return false;
+            return focused_;
+        }
 
         // Called when focus is gained; override to highlight, select all text, open a candidate list, etc.
         virtual void OnFocusIn() {}
@@ -560,7 +641,10 @@ namespace Kit {
         // Whether this widget's style was set manually by the user. true =
         // a style setter was called (theme injection at attach time skips it).
         // See markStyled.
-        bool hasCustomStyle() const { return styled_; }
+        bool hasCustomStyle() const {
+            if (rejectIfMovedFrom(__func__)) return false;
+            return styled_;
+        }
 
         // Sets whether this instance follows the global per-type style;
         // false bypasses the global override for this widget only.
@@ -571,7 +655,10 @@ namespace Kit {
         // use = false -> bypass the global override for this widget only.
         void SetUseGlobalStyle(bool use);
         // Whether this instance follows the global per-type style (default true).
-        bool usesGlobalStyle() const { return useGlobalStyle_; }
+        bool usesGlobalStyle() const {
+            if (rejectIfMovedFrom(__func__)) return false;
+            return useGlobalStyle_;
+        }
 
         // Selects a style variant for this instance; Tag must be a type used with style<T, Tag>, default is void.
         // Also re-enables the global path (SetUseGlobalStyle(true)).
@@ -587,9 +674,15 @@ namespace Kit {
         void ClearStyle();
 
         // The tag this instance selected; typeid(void) = the unnamed default.
-        std::type_index styleTag() const { return styleTag_; }
+        std::type_index styleTag() const {
+            if (rejectIfMovedFrom(__func__)) return std::type_index(typeid(void));
+            return styleTag_;
+        }
         // Whether this instance selected a tag other than the default.
-        bool hasStyleTag() const { return styleTag_ != std::type_index(typeid(void)); }
+        bool hasStyleTag() const {
+            if (rejectIfMovedFrom(__func__)) return false;
+            return styleTag_ != std::type_index(typeid(void));
+        }
 
         // Library-internal global geometry bookkeeping; called by ZeGlobalStyle.h, not application code.
         // Push snapshots the current size intent the first time a geometry override lands on this widget.
@@ -702,7 +795,10 @@ namespace Kit {
         void SetFillWindow(bool on = true);
 
         // Whether auto-filling the window client area (default false)
-        bool fillWindow() const { return fillWindow_; }
+        bool fillWindow() const {
+            if (rejectIfMovedFrom(__func__)) return false;
+            return fillWindow_;
+        }
 
         // Sets the widget position (top-left corner). x = horizontal (pixels, relative to the window client area, Y down);
         // y = vertical (pixels).
@@ -784,31 +880,53 @@ namespace Kit {
         // priority: pref > measured > hint > defaultSize.
         // Call before attachment to give Button/Label a visible size; once the natural size is computable, it wins.
         void SetDefaultSize(float w, float h) {
-            defaultW_ = w > 0.0f ? w : 0.0f;
-            defaultH_ = h > 0.0f ? h : 0.0f;
+            if (rejectIfMovedFrom(__func__)) return;
+            defaultW_ = sanitizeDimension(*this, w, "SetDefaultSize", "width");
+            defaultH_ = sanitizeDimension(*this, h, "SetDefaultSize", "height");
             RequestWindowRedraw();
         }
 
         // Current fallback size (0 = unset). See SetDefaultSize.
-        float defaultWidth() const { return defaultW_; }
-        float defaultHeight() const { return defaultH_; }
+        float defaultWidth() const {
+            if (rejectIfMovedFrom(__func__)) return 0.0f;
+            return defaultW_;
+        }
+        float defaultHeight() const {
+            if (rejectIfMovedFrom(__func__)) return 0.0f;
+            return defaultH_;
+        }
 
         // Size policy: which axis of the widget is elastic. Namespace-level enum brought into class scope;
         // both Widget::SizePolicy::Expanding and Kit::SizePolicy::Expanding work, so old code is unaffected.
         using SizePolicy = Kit::SizePolicy;
 
         // Horizontal size policy (default Preferred)
-        SizePolicy horizontalPolicy() const { return hPolicy_; }
+        SizePolicy horizontalPolicy() const {
+            if (rejectIfMovedFrom(__func__)) return SizePolicy::Preferred;
+            return hPolicy_;
+        }
         // Vertical size policy (default Preferred)
-        SizePolicy verticalPolicy() const { return vPolicy_; }
+        SizePolicy verticalPolicy() const {
+            if (rejectIfMovedFrom(__func__)) return SizePolicy::Preferred;
+            return vPolicy_;
+        }
 
         // Sets the size policy for both axes. h = horizontal; v = vertical.
         // Only affects the PARENT container's allocation decision, not this widget's geometry, so no relayout notification is fired.
-        void SetSizePolicy(SizePolicy h, SizePolicy v) { hPolicy_ = h; vPolicy_ = v;  RequestWindowRedraw();}
+        void SetSizePolicy(SizePolicy h, SizePolicy v) {
+            if (rejectIfMovedFrom(__func__)) return;
+            hPolicy_ = h; vPolicy_ = v;  RequestWindowRedraw();
+        }
         // Sets only the horizontal policy
-        void SetHorizontalPolicy(SizePolicy p) { hPolicy_ = p;  RequestWindowRedraw();}
+        void SetHorizontalPolicy(SizePolicy p) {
+            if (rejectIfMovedFrom(__func__)) return;
+            hPolicy_ = p;  RequestWindowRedraw();
+        }
         // Sets only the vertical policy
-        void SetVerticalPolicy(SizePolicy p) { vPolicy_ = p;  RequestWindowRedraw();}
+        void SetVerticalPolicy(SizePolicy p) {
+            if (rejectIfMovedFrom(__func__)) return;
+            vPolicy_ = p;  RequestWindowRedraw();
+        }
 
         // Sets minimum size limits in pixels; 0 or negative means unlimited (normalized to 0).
         // Raises the maximum to match if the new minimum exceeds it, and grows the current size to the minimum if smaller.
@@ -853,12 +971,19 @@ namespace Kit {
         // Sets one margin per axis (left=right=h, top=bottom=v)
         void SetMargin(float horizontal, float vertical);
         // Gets the four-side outer margins
-        const Margin& margin() const { return margin_; }
+        const Margin& margin() const {
+            static const Margin kEmpty{};
+            if (rejectIfMovedFrom(__func__)) return kEmpty;
+            return margin_;
+        }
 
         // Sets the main-axis flex weight (share of leftover space; 0 = none)
         void SetFlexGrow(float grow);
         // Gets the main-axis flex weight
-        float flexGrow() const { return flexGrow_; }
+        float flexGrow() const {
+            if (rejectIfMovedFrom(__func__)) return 0.0f;
+            return flexGrow_;
+        }
 
         // Sets the cross-axis alignment (overrides the parent's alignItems)
         /// @note 父容器 AlignItems::Stretch 会覆盖交叉轴尺寸，需要 SetAlignSelf(AlignItems::Start/Center/End) 才生效。
@@ -868,9 +993,15 @@ namespace Kit {
         // The layout layer branches on hasAlignSelf(), so the parent's alignItems applies immediately.
         void ClearAlignSelf();
         // Returns whether an explicit alignSelf exists; false means inherit the parent's alignItems.
-        bool hasAlignSelf() const { return hasAlignSelf_; }
+        bool hasAlignSelf() const {
+            if (rejectIfMovedFrom(__func__)) return false;
+            return hasAlignSelf_;
+        }
         // Gets the cross-axis alignment; returns Stretch when not explicitly set, so check hasAlignSelf first.
-        AlignItems alignSelf() const { return alignSelf_; }
+        AlignItems alignSelf() const {
+            if (rejectIfMovedFrom(__func__)) return AlignItems::Stretch;
+            return alignSelf_;
+        }
 
     protected:
         // Common implementation of the AddWidget trio: moves a widget value into this widget's storage.
@@ -883,6 +1014,10 @@ namespace Kit {
             static_assert(!std::is_abstract_v<std::decay_t<T>>,
                 "AddWidget cannot instantiate an abstract control (did you forget to implement Paint?)");
             using Plain = std::decay_t<T>;                // Strip references: T is T& when an lvalue is passed
+
+            if (rejectIfMovedFrom(__func__)) return static_cast<Plain&>(w);
+            if (!validateIncomingChild(*this, static_cast<const Widget&>(w)))
+                return static_cast<Plain&>(w);
 
             // 改树入口：若本控件已挂载窗口，校验当前线程是否为创建窗口的 UI 线程（非热路径，仅改树时调用）。
             checkTreeMutationThread();
@@ -1093,6 +1228,15 @@ namespace Kit {
             visitTreeRaw(&Bridge::Thunk, &f, depth);
         }
 
+        // Validates adding `child` under `parent`; reports a DEF_PARENT violation once and returns false
+        // when the child is null/moved-from, the parent itself, an ancestor (cycle), already a child
+        // of this parent (duplicate), already parented elsewhere, or still attached to a window.
+        static bool validateIncomingChild(const Widget& parent, const Widget& child);
+        static void reportTreeViolation(const char* violation, const Widget& target, const Widget& child);
+        static void reportTreeViolationNull(const char* violation, const Widget& target);
+        static void reportTreeViolationForWindow(const char* violation, const Widget& child);
+        static float sanitizeDimension(const Widget& self, float v, const char* what, const char* axis);
+
         // Runtime diagnostic: reports once when a non-arranging widget is given a child; hostType/childType are typeid names.
         // Backstops AddWidget's [[deprecated]] check for AddWidgetUnchecked and prebuilt binaries;
         // output goes to OutputDebugStringA and stderr.
@@ -1163,10 +1307,18 @@ namespace Kit {
         // Call only from accessors on already-moved objects; de-duplicated to avoid spam on repeated reads.
         // Protected so derived widgets' accessors (e.g. TextWidget::Text()) can call it.
 
-        // Prints a diagnostic when a moved-away shell is accessed (debug only; empty in release).
+        // Prints a diagnostic when a moved-away shell is accessed (active in all builds).
         // @param what the accessed member name (e.g. "Text"), included in the diagnostic text.
-        // De-duplicated with a static local: the same (type, what) pair reports once.
+        // De-duplicated by (dynamic type, what): the same pair reports once.
         void diagnoseMovedFrom(const char* what) const;
+
+        // Unified moved-from guard: returns true (and reports once) when this is a shell.
+        // Callers return their API's default value; keeps rejection logic in one place.
+        bool rejectIfMovedFrom(const char* what) const {
+            if (!movedFrom_) return false;
+            diagnoseMovedFrom(what);
+            return true;
+        }
 
     protected:
         bool movedFrom_ = false;   // Whether already moved away (sole write point is the move ctor; see isMovedFrom)

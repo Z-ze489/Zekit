@@ -78,6 +78,7 @@ namespace Kit {
     }
 
     void Card::SetTitle(std::string title) {
+        if (rejectIfMovedFrom(__func__)) return;
         title_ = std::move(title);
         syncPadding();
         Invalidate();
@@ -85,6 +86,7 @@ namespace Kit {
     }
 
     void Card::SetTitleHeight(float h) {
+        if (rejectIfMovedFrom(__func__)) return;
         titleHeightOverride_ = (h > 0.0f) ? h : 0.0f;
         titleHeight_ = titleHeightOverride_;
         syncPadding();
@@ -93,12 +95,14 @@ namespace Kit {
     }
 
     void Card::SetShadowEnabled(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         shadowEnabled_ = on;
         markStyled();
         RequestWindowRedraw();
     }
 
     void Card::SetBackgroundImage(std::string path) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         cardBox_.imagePath = std::move(path);
         cardBox_.image = BackgroundImage{};
@@ -106,6 +110,7 @@ namespace Kit {
     }
 
     void Card::ClearBackgroundImage() {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         cardBox_.imagePath.clear();
         cardBox_.image = BackgroundImage{};
@@ -113,12 +118,14 @@ namespace Kit {
     }
 
     void Card::SetBackgroundDrawMode(BgImageDrawMode mode) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         cardBox_.drawMode = mode;
         RequestWindowRedraw();
     }
 
     void Card::SetBackgroundAlign(BgImageHAlign hAlign, BgImageVAlign vAlign) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         cardBox_.hAlign = hAlign;
         cardBox_.vAlign = vAlign;
@@ -126,6 +133,7 @@ namespace Kit {
     }
 
     void Card::SetBackgroundTint(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         cardBox_.tint = c;
         RequestWindowRedraw();

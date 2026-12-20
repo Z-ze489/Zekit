@@ -2508,6 +2508,8 @@ public:
     MarkdownUIDocument& operator=(MarkdownUIDocument&&) = delete;
 
     ~MarkdownUIDocument() override {
+        if (isMovedFrom()) return;
+        if (alive_) alive_->store(false, std::memory_order_release);
         if (pollTimer_ != 0) {
             if (Window* w = window()) w->ClearTimer(pollTimer_);
             pollTimer_ = 0;
@@ -2551,6 +2553,7 @@ private:
     void EnsureSomethingDirty() { /* style/content revision bumped by callers */ }
 
     std::shared_ptr<MarkdownUIData> data_;
+    std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
     mutable Window::TimerId pollTimer_ = 0;
 };
 
@@ -2590,7 +2593,11 @@ void MarkdownUIDocument::StartImageJobs() const {
     }
     if (spawned && pollTimer_ == 0) {
         if (Window* w = const_cast<MarkdownUIDocument*>(this)->window()) {
-            pollTimer_ = w->SetInterval(20, [this]() { PollImages(); });
+            auto alive = alive_;
+            pollTimer_ = w->SetInterval(20, [this, alive]() {
+                if (!alive || !alive->load(std::memory_order_acquire)) return;
+                PollImages();
+            });
         }
     }
 }
@@ -4023,6 +4030,7 @@ MarkdownUI::MarkdownUI(std::string markdown) : MarkdownUI() {
 }
 
 void MarkdownUI::SetMarkdown(std::string markdown) {
+    if (rejectIfMovedFrom(__func__)) return;
     if (!data_) return;
     const uint64_t h = Fnv1a(markdown);
     if (data_->parsed && h == data_->sourceHash && markdown == data_->source)
@@ -4047,11 +4055,13 @@ const std::string& MarkdownUI::markdown() const {
 }
 
 void MarkdownUI::Clear() {
+    if (rejectIfMovedFrom(__func__)) return;
     if (data_ && data_->parsed && data_->source.empty()) return;
     SetMarkdown(std::string());
 }
 
 void MarkdownUI::SetBasePath(std::string basePath) {
+    if (rejectIfMovedFrom(__func__)) return;
     if (!data_) return;
     data_->basePath = std::move(basePath);
     // Re-resolve already known jobs so a base path set after parsing still works.
@@ -4073,6 +4083,7 @@ const std::string& MarkdownUI::basePath() const {
 }
 
 void MarkdownUI::SetStyle(const MarkdownUIStyle& style) {
+    if (rejectIfMovedFrom(__func__)) return;
     if (!data_) return;
     MarkdownUIStyle s = style;
     const MarkdownUIStyle& old = data_->style;
@@ -4105,6 +4116,7 @@ const MarkdownUIStyle& MarkdownUI::style() const {
 }
 
 void MarkdownUI::SetBlockStyle(BlockKind kind, const BlockStyle& style) {
+    if (rejectIfMovedFrom(__func__)) return;
     if (!data_) return;
     data_->blockOverrides[kind] = style;
     data_->styleRev++;
@@ -4114,6 +4126,7 @@ void MarkdownUI::SetBlockStyle(BlockKind kind, const BlockStyle& style) {
 }
 
 void MarkdownUI::ClearBlockStyle(BlockKind kind) {
+    if (rejectIfMovedFrom(__func__)) return;
     if (!data_) return;
     if (data_->blockOverrides.erase(kind) == 0) return;
     data_->styleRev++;
@@ -4142,6 +4155,7 @@ Color4f MarkdownUI::effectiveTextColor(BlockKind kind, int headingLevel) const {
 }
 
 void MarkdownUI::SetCodeWrap(bool on) {
+    if (rejectIfMovedFrom(__func__)) return;
     if (!data_ || data_->style.codeWrap == on) return;
     data_->style.codeWrap = on;
     data_->styleRev++;
@@ -4155,6 +4169,7 @@ bool MarkdownUI::codeWrap() const {
 }
 
 void MarkdownUI::SetSelectable(bool on) {
+    if (rejectIfMovedFrom(__func__)) return;
     if (!data_) return;
     data_->selectable = on;
     if (!on) {
@@ -4194,6 +4209,7 @@ void MarkdownUI::SelectAll() {
 }
 
 void MarkdownUI::ClearSelection() {
+    if (rejectIfMovedFrom(__func__)) return;
     if (!data_) return;
     if (data_->selAnchor == 0 && data_->selCaret == 0) return;
     data_->selAnchor = 0;
@@ -4250,6 +4266,7 @@ std::string MarkdownUI::hoveredLink() const {
 }
 
 void MarkdownUI::SetCopyMode(CopyMode mode) {
+    if (rejectIfMovedFrom(__func__)) return;
     if (data_) data_->copyMode = mode;
 }
 
@@ -4258,6 +4275,7 @@ CopyMode MarkdownUI::copyMode() const {
 }
 
 void MarkdownUI::SetOnCopied(std::function<void(const std::string&)> cb) {
+    if (rejectIfMovedFrom(__func__)) return;
     if (data_) data_->onCopied = std::move(cb);
 }
 
@@ -4331,18 +4349,22 @@ bool MarkdownUI::Copy() const {
 }
 
 void MarkdownUI::SetOnLinkClick(std::function<void(std::string)> cb) {
+    if (rejectIfMovedFrom(__func__)) return;
     if (data_) data_->onLinkClick = std::move(cb);
 }
 
 void MarkdownUI::SetOnScrollTop(std::function<void()> cb) {
+    if (rejectIfMovedFrom(__func__)) return;
     if (data_) data_->onScrollTop = std::move(cb);
 }
 
 void MarkdownUI::SetOnScrollBottom(std::function<void()> cb) {
+    if (rejectIfMovedFrom(__func__)) return;
     if (data_) data_->onScrollBottom = std::move(cb);
 }
 
 void MarkdownUI::SetScrollY(float y) {
+    if (rejectIfMovedFrom(__func__)) return;
     ScrollView::SetScrollY(y);
     // Detect edge transitions immediately for programmatic calls.
     if (data_) {
@@ -4411,6 +4433,7 @@ void MarkdownUI::ApplyTheme(const Theme& theme) {
 }
 
 void MarkdownUI::SetEnabled(bool enabled) {
+    if (rejectIfMovedFrom(__func__)) return;
     ScrollView::SetEnabled(enabled);
     if (!enabled) {
         if (data_) {

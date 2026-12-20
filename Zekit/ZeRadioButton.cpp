@@ -26,6 +26,7 @@ namespace Kit {
     }
 
     void RadioButton::SetSelected(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (on) {
             uncheckSiblings(*this);
         }
@@ -36,6 +37,7 @@ namespace Kit {
     }
 
     void RadioButton::SetGroup(std::string name) {
+        if (rejectIfMovedFrom(__func__)) return;
         group_ = std::move(name);
         RequestWindowRedraw();
     }
@@ -71,20 +73,24 @@ namespace Kit {
     }
 
     void RadioButton::SetOnSelected(SelectedAction handler) {
+        if (rejectIfMovedFrom(__func__)) return;
         onSelected_ = std::move(handler);
     }
 
     void RadioButton::SetOnSelected(std::function<void(Widget&, bool)> handler) {
+        if (rejectIfMovedFrom(__func__)) return;
         onSelectedBool_ = std::move(handler);
     }
 
     void RadioButton::SetIndicatorSize(float size) {
+        if (rejectIfMovedFrom(__func__)) return;
         indicatorSize_ = (size < 0.0f) ? 0.0f : size;
         markStyled();
         RequestWindowRedraw();
     }
 
     void RadioButton::SetIndicatorShape(IndicatorShape shape) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (shape_ == shape) return;
         shape_ = shape;
         markStyled();
@@ -92,6 +98,7 @@ namespace Kit {
     }
 
     void RadioButton::SetMarkStyle(RadioMark mark) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (mark_ == mark) return;
         mark_ = mark;
         markStyled();
@@ -99,15 +106,19 @@ namespace Kit {
     }
 
     void RadioButton::SetSpacing(float gap) {
+        if (rejectIfMovedFrom(__func__)) return;
         spacing_ = (gap < 0.0f) ? 0.0f : gap;
         markStyled();
         RequestWindowRedraw();
     }
 
-    void RadioButton::SetIndicatorColor(const Color4f& c) { indicatorColor_ = c; markStyled();   RequestWindowRedraw();}
-    void RadioButton::SetIndicatorBorderColor(const Color4f& c) { indicatorBorderColor_ = c; markStyled();   RequestWindowRedraw();}
-    void RadioButton::SetMarkColor(const Color4f& c) { markColor_ = c; markStyled();   RequestWindowRedraw();}
-
+    void RadioButton::SetIndicatorColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
+            indicatorColor_ = c; markStyled();   RequestWindowRedraw();}    void RadioButton::SetIndicatorBorderColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
+            indicatorBorderColor_ = c; markStyled();   RequestWindowRedraw();}    void RadioButton::SetMarkColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
+            markColor_ = c; markStyled();   RequestWindowRedraw();}
     float RadioButton::resolvedIndicatorSize() const {
         if (indicatorSize_ > 0.0f) return indicatorSize_;
         if (const Window* w = window()) {

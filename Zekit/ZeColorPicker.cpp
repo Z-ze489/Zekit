@@ -110,6 +110,7 @@ namespace Kit {
     }
 
     void ColorPicker::SetColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         value_ = c;
         draft_ = c;
         syncHsvFromRgb();
@@ -148,18 +149,21 @@ namespace Kit {
     }
 
     void ColorPicker::SetHexUpperCase(bool upper) {
+        if (rejectIfMovedFrom(__func__)) return;
         hexUpper_ = upper;
         requestRepaint();
         RequestWindowRedraw();
     }
 
     void ColorPicker::SetShowHex(bool show) {
+        if (rejectIfMovedFrom(__func__)) return;
         showHex_ = show;
         markMeasureDirty();
         RequestWindowRedraw();
     }
 
     void ColorPicker::SetFormat(std::string fmt) {
+        if (rejectIfMovedFrom(__func__)) return;
         format_ = std::move(fmt);
         markMeasureDirty();
         RequestWindowRedraw();
@@ -198,6 +202,7 @@ namespace Kit {
     }
 
     void ColorPicker::SetPresets(const std::vector<Color4f>& presets) {
+        if (rejectIfMovedFrom(__func__)) return;
         presets_ = presets;
         requestRepaint();
         RequestWindowRedraw();

@@ -80,14 +80,17 @@ namespace Kit {
 
         /// @brief The user confirmed a new value ("OK" button / `Enter`)
         /// @note Triggered only on the user path; program `SetValue` does not send it.
-        void SetOnValueCommitted(SelfAction1<const DateTime&> cb) { onCommitted_ = std::move(cb); }
-        /// @brief User confirmation callback (form that only cares about the sender)
-        void SetOnValueCommitted(SelfAction cb) { onCommittedSelf_ = std::move(cb); }
-
+        void SetOnValueCommitted(SelfAction1<const DateTime&> cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onCommitted_ = std::move(cb); }        /// @brief User confirmation callback (form that only cares about the sender)
+        void SetOnValueCommitted(SelfAction cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onCommittedSelf_ = std::move(cb); }
         /// @brief Value changed (confirmation / cancel / programmatic set all count);
         /// only notifies that the display needs updating
-        void SetOnValueChanged(SelfAction1<const DateTime&> cb) { onChanged_ = std::move(cb); }
-
+        void SetOnValueChanged(SelfAction1<const DateTime&> cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onChanged_ = std::move(cb); }
         // Measurement protocol
         float hintWidth() const override;
         float hintHeight() const override;

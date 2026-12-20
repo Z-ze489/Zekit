@@ -92,10 +92,12 @@ namespace Kit {
         const Color4f& scrimColor() const { return scrimColor_; }
 
         /// @brief Whether **Esc** closes it (default true)
-        void SetCloseOnEscape(bool on) { closeOnEscape_ = on;  RequestWindowRedraw();}
-        /// @brief Whether clicking the scrim closes it (default true)
-        void SetCloseOnScrimClick(bool on) { closeOnScrimClick_ = on;  RequestWindowRedraw();}
-
+        void SetCloseOnEscape(bool on) {
+            if (rejectIfMovedFrom(__func__)) return;
+                closeOnEscape_ = on;  RequestWindowRedraw();}        /// @brief Whether clicking the scrim closes it (default true)
+        void SetCloseOnScrimClick(bool on) {
+            if (rejectIfMovedFrom(__func__)) return;
+                closeOnScrimClick_ = on;  RequestWindowRedraw();}
         // Content area
 
         /// @brief Content area container;
@@ -108,16 +110,19 @@ namespace Kit {
         // Callbacks
 
         /// @brief After opening (with sender)
-        void SetOnOpened(SelfAction cb) { onOpened_ = std::move(cb); }
-        /// @brief After closing (with sender)
-        void SetOnClosed(SelfAction cb) { onClosed_ = std::move(cb); }
-
+        void SetOnOpened(SelfAction cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onOpened_ = std::move(cb); }        /// @brief After closing (with sender)
+        void SetOnClosed(SelfAction cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onClosed_ = std::move(cb); }
         /// @brief User requests close (close button / `Esc` / click the scrim) -- query hook
         /// @note When unset, all three paths call `Close()` directly;
         /// once set, the library no longer closes for you, so call `Close()` in the callback.
         /// All three paths share this single exit, so behavior is always consistent.
-        void SetOnRequestClose(SelfAction cb) { onRequestClose_ = std::move(cb); }
-
+        void SetOnRequestClose(SelfAction cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onRequestClose_ = std::move(cb); }
         // Floating-layer protocol
 
         /// @brief Injects fallback values from theme section `drawer` (title bar height / panel thickness / scrim color)

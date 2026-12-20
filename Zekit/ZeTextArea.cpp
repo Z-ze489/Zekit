@@ -22,6 +22,7 @@ namespace Kit {
     }
 
     void TextArea::SetWordWrap(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (wordWrap_ == on) return;
         wordWrap_ = on;
         markLayoutDirty();
@@ -29,11 +30,13 @@ namespace Kit {
     }
 
     void TextArea::SetTabWidth(int spaces) {
+        if (rejectIfMovedFrom(__func__)) return;
         tabWidth_ = std::max(1, spaces);
         RequestWindowRedraw();
     }
 
     void TextArea::SetVisibleLines(int lines) {
+        if (rejectIfMovedFrom(__func__)) return;
         visibleLines_ = std::max(1, lines);
         RequestWindowRedraw();
     }

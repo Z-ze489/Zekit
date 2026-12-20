@@ -575,6 +575,7 @@ namespace Kit {
     // =====================================================================
 
     void DockPanel::SetPaneKey(Widget& content, std::string key) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (DockPane* p = paneOf(&content)) {
             p->key_ = std::move(key);
             RequestWindowRedraw();
@@ -827,6 +828,7 @@ namespace Kit {
     }
 
     void DockPanel::SetPaneTitle(Widget& content, std::string title) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (DockPane* p = paneOf(&content)) {
             p->SetTitle(std::move(title));
             RequestWindowRedraw();
@@ -870,6 +872,7 @@ namespace Kit {
     }
 
     void DockPanel::ClearPanes() {
+        if (rejectIfMovedFrom(__func__)) return;
         for (DockPane* p : panes_) {
             if (p) DestroyWidget(*p);
         }
@@ -1756,6 +1759,7 @@ namespace Kit {
     }
 
     void DockPanel::SetTitleBarHeight(float h) {
+        if (rejectIfMovedFrom(__func__)) return;
         titleBarSet_ = true;
         titleBarHeight_ = std::max(0.0f, h);
         for (DockPane* p : panes_) {
@@ -1766,6 +1770,7 @@ namespace Kit {
     }
 
     void DockPanel::SetSplitterWidth(float w) {
+        if (rejectIfMovedFrom(__func__)) return;
         splitterWSet_ = true;
         splitterW_ = std::max(0.0f, w);
         Invalidate();
@@ -1773,6 +1778,7 @@ namespace Kit {
     }
 
     void DockPanel::SetPaneMinSize(float minW, float minH) {
+        if (rejectIfMovedFrom(__func__)) return;
         minPaneSet_ = true;
         minPaneW_ = std::max(0.0f, minW);
         minPaneH_ = std::max(0.0f, minH);
@@ -1781,12 +1787,14 @@ namespace Kit {
     }
 
     void DockPanel::SetDefaultDockSize(float px) {
+        if (rejectIfMovedFrom(__func__)) return;
         dockSizeSet_ = true;
         defaultDockSize_ = std::max(0.0f, px);
         RequestWindowRedraw();
     }
 
     void DockPanel::SetPaneRadius(float r) {
+        if (rejectIfMovedFrom(__func__)) return;
         paneRadiusSet_ = true;
         paneRadius_ = std::max(0.0f, r);
         for (DockPane* p : panes_) {
@@ -1796,6 +1804,7 @@ namespace Kit {
     }
 
     void DockPanel::SetPaneBorder(float width, const Color4f& color) {
+        if (rejectIfMovedFrom(__func__)) return;
         paneBorderSet_ = true;
         paneBorderW_ = std::max(0.0f, width);
         paneBorderC_ = color;
@@ -1806,36 +1815,42 @@ namespace Kit {
     }
 
     void DockPanel::SetHandleAlwaysVisible(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         handleVisibleSet_ = true;
         handleAlwaysVisible_ = on;
         RequestWindowRedraw();
     }
 
     void DockPanel::SetHandleThickness(float px) {
+        if (rejectIfMovedFrom(__func__)) return;
         handleThicknessSet_ = true;
         handleThickness_ = std::max(0.0f, px);
         RequestWindowRedraw();
     }
 
     void DockPanel::SetDropIndicatorColor(const Color4f& color) {
+        if (rejectIfMovedFrom(__func__)) return;
         dropColorSet_ = true;
         dropColor_ = color;
         RequestWindowRedraw();
     }
 
     void DockPanel::SetDropIndicatorBorderWidth(float width) {
+        if (rejectIfMovedFrom(__func__)) return;
         dropBorderWidthSet_ = true;
         dropBorderWidth_ = std::max(0.0f, width);
         RequestWindowRedraw();
     }
 
     void DockPanel::SetDropIndicatorRadius(float radius) {
+        if (rejectIfMovedFrom(__func__)) return;
         dropRadiusSet_ = true;
         dropRadius_ = radius;   // negative restores the automatic radius
         RequestWindowRedraw();
     }
 
     void DockPanel::SetOnDrawDropIndicator(DrawDropIndicator cb) {
+        if (rejectIfMovedFrom(__func__)) return;
         onDrawDropIndicator_ = std::move(cb);
         RequestWindowRedraw();
     }

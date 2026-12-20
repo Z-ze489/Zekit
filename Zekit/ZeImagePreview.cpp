@@ -11,6 +11,8 @@
 #include "include/ZeImagePreview.h"
 #include "include/ZeOverlayWindow.h"
 #include "include/Zekit.h"
+#include "include/ZeLog.h"
+#include "ZeDefenseInternal.h"
 
 #include "ZeDrawUtil.h"
 #include "ZeValueAnim.h"
@@ -113,6 +115,7 @@ namespace Kit {
     }
 
     void ImagePreview::Show(std::string path) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (path.empty()) return;
         std::vector<std::string> one;
         one.push_back(std::move(path));
@@ -120,6 +123,7 @@ namespace Kit {
     }
 
     void ImagePreview::Show(std::vector<std::string> paths, int index) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (paths.empty()) return;
         SetSources(std::move(paths), index);
 
@@ -134,6 +138,7 @@ namespace Kit {
     }
 
     void ImagePreview::Close() {
+        if (rejectIfMovedFrom(__func__)) return;
         if (!open_) return;
         open_ = false;
         dragging_ = false;
@@ -147,6 +152,7 @@ namespace Kit {
     }
 
     void ImagePreview::SetSources(std::vector<std::string> paths, int index) {
+        if (rejectIfMovedFrom(__func__)) return;
         sources_ = std::move(paths);
 
         if (sources_.empty()) {
@@ -173,6 +179,7 @@ namespace Kit {
     }
 
     void ImagePreview::AddSource(std::string path) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (path.empty()) return;
         sources_.push_back(std::move(path));
         if (index_ < 0) {
@@ -189,6 +196,7 @@ namespace Kit {
     }
 
     void ImagePreview::Clear() {
+        if (rejectIfMovedFrom(__func__)) return;
         sources_.clear();
         index_ = -1;
         imgPxW_ = imgPxH_ = 0.0f;
@@ -203,6 +211,7 @@ namespace Kit {
     }
 
     void ImagePreview::SetIndex(int index) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (sources_.empty()) return;
         const int n = static_cast<int>(sources_.size());
         const int i = (index < 0) ? 0 : (index >= n ? n - 1 : index);
@@ -244,6 +253,7 @@ namespace Kit {
     }
 
     void ImagePreview::SetLoop(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         loop_ = on;
         requestRepaint();
     }
@@ -270,18 +280,33 @@ namespace Kit {
     }
 
     void ImagePreview::SetZoom(float zoomValue) {
+        if (rejectIfMovedFrom(__func__)) return;
         panX_ = panY_ = 0.0f;
         fitted_ = false;
 
+        float requested = zoomValue;
+        if (!std::isfinite(requested) || requested <= 0.0f) {
+            const char* kind = std::isnan(requested) ? "NaN"
+                : (std::isinf(requested) ? "Inf" : "non-positive");
+            requested = minZoom_;
+            const std::string type = Defense::Demangle(typeid(*this));
+            if (Defense::LogOnce("clamp:" + type + ":SetZoom:" + kind)) {
+                ZEKIT_LOGW("widget",
+                    "DEF_CLAMP %s::SetZoom value %g (%s) clamped to minZoom %g",
+                    type.c_str(), static_cast<double>(zoomValue), kind,
+                    static_cast<double>(minZoom_));
+            }
+        }
+
         const float f = fitScale();
         if (f <= 0.0f) {
-            wantZoom_ = (zoomValue > 0.0f) ? zoomValue : 1.0f;
+            wantZoom_ = requested;
             requestRepaint();
             return;
         }
 
         wantZoom_ = 0.0f;
-        scale_ = Clamp(f * zoomValue, f * minZoom_, f * maxZoom_);
+        scale_ = Clamp(f * requested, f * minZoom_, f * maxZoom_);
         clampView();
         requestRepaint();
     }
@@ -337,12 +362,32 @@ namespace Kit {
     }
 
     void ImagePreview::SetZoomStep(float step) {
-        zoomStep_ = Clamp(step, 1.01f, 3.0f);
+        if (rejectIfMovedFrom(__func__)) return;
+        if (!std::isfinite(step) || step <= 0.0f) {
+            const std::string type = Defense::Demangle(typeid(*this));
+            if (Defense::LogOnce("clamp:" + type + ":SetZoomStep:non-positive")) {
+                ZEKIT_LOGW("widget",
+                    "DEF_CLAMP %s::SetZoomStep value %g (non-positive/NaN) clamped to 1.15",
+                    type.c_str(), static_cast<double>(step));
+            }
+        }
+        zoomStep_ = std::isfinite(step) ? Clamp(step, 1.01f, 3.0f) : 1.15f;
     }
 
     void ImagePreview::SetZoomRange(float minZoom, float maxZoom) {
-        minZoom_ = (minZoom > 0.0f) ? minZoom : 0.1f;
-        maxZoom_ = (maxZoom > minZoom_) ? maxZoom : minZoom_ * 2.0f;
+        if (rejectIfMovedFrom(__func__)) return;
+        float lo = minZoom;
+        if (!std::isfinite(lo) || lo <= 0.0f) {
+            const std::string type = Defense::Demangle(typeid(*this));
+            if (Defense::LogOnce("clamp:" + type + ":SetZoomRange:min")) {
+                ZEKIT_LOGW("widget",
+                    "DEF_CLAMP %s::SetZoomRange minZoom %g (non-positive/NaN) clamped to 0.1",
+                    type.c_str(), static_cast<double>(minZoom));
+            }
+            lo = 0.1f;
+        }
+        minZoom_ = lo;
+        maxZoom_ = (std::isfinite(maxZoom) && maxZoom > minZoom_) ? maxZoom : minZoom_ * 2.0f;
     }
 
     void ImagePreview::CenterImage() {
@@ -485,48 +530,58 @@ namespace Kit {
     }
 
     void ImagePreview::SetScrimColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         scrim_ = c;
         requestRepaint();
     }
 
     void ImagePreview::SetShowTopBar(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         showTopBar_ = on;
         requestRepaint();
     }
 
     void ImagePreview::SetShowBottomBar(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         showBottomBar_ = on;
         requestRepaint();
     }
 
     void ImagePreview::SetShowCloseButton(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         showCloseButton_ = on;
         requestRepaint();
     }
 
     void ImagePreview::SetShowNavArrows(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         showNavArrows_ = on;
         requestRepaint();
     }
 
     void ImagePreview::SetTitle(std::string title) {
+        if (rejectIfMovedFrom(__func__)) return;
         title_ = std::move(title);
         requestRepaint();
     }
 
     void ImagePreview::SetDoubleClickTogglesFit(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         doubleClickTogglesFit_ = on;
     }
 
     void ImagePreview::SetClickBackgroundCloses(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         clickBgCloses_ = on;
     }
 
     void ImagePreview::SetOnClosed(SelfAction handler) {
+        if (rejectIfMovedFrom(__func__)) return;
         onClosed_ = std::move(handler);
     }
 
     void ImagePreview::SetOnIndexChanged(IndexAction handler) {
+        if (rejectIfMovedFrom(__func__)) return;
         onIndexChanged_ = std::move(handler);
     }
 

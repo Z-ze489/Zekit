@@ -685,6 +685,7 @@ namespace Kit {
     }
 
     void Tooltip::SetBackground(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         box_.colors.get(WidgetState::Normal).background = c;
         markStyled();
         requestRepaint();
@@ -692,6 +693,7 @@ namespace Kit {
     }
 
     void Tooltip::SetBorder(float width, const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         SetBorderWidth(width);
         SetBorderColor(c);
         requestRepaint();
@@ -699,6 +701,7 @@ namespace Kit {
     }
 
     void Tooltip::SetTextColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         textStyle_.colors.get(WidgetState::Normal).text = c;
         markStyled();
         requestRepaint();
@@ -706,6 +709,7 @@ namespace Kit {
     }
 
     void Tooltip::SetFontSize(unsigned int pixelSize) {
+        if (rejectIfMovedFrom(__func__)) return;
         textStyle_.font.pixelSize = pixelSize;
         markStyled();
         requestRepaint();
@@ -713,6 +717,7 @@ namespace Kit {
     }
 
     void Tooltip::SetTitleColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         titleColor_ = c;
         titleColorSet_ = true;
         requestRepaint();
@@ -720,60 +725,71 @@ namespace Kit {
     }
 
     void Tooltip::SetTitleFontSize(unsigned int pixelSize) {
+        if (rejectIfMovedFrom(__func__)) return;
         titlePixelSize_ = pixelSize;
         requestRepaint();
         RequestWindowRedraw();
     }
 
     void Tooltip::SetIconSize(float size) {
+        if (rejectIfMovedFrom(__func__)) return;
         iconSize_ = (size > 0.0f) ? size : 0.0f;
         requestRepaint();
         RequestWindowRedraw();
     }
 
     void Tooltip::SetRadius(float radius) {
+        if (rejectIfMovedFrom(__func__)) return;
         BoxWidget::SetRadius(radius);
         requestRepaint();
         RequestWindowRedraw();
     }
 
     void Tooltip::SetPadding(float all) {
+        if (rejectIfMovedFrom(__func__)) return;
         BoxWidget::SetPadding(all);
         requestRepaint();
         RequestWindowRedraw();
     }
 
     void Tooltip::SetOffset(float offset) {
+        if (rejectIfMovedFrom(__func__)) return;
         offset_ = (offset > 0.0f) ? offset : 0.0f;
         RequestWindowRedraw();
     }
 
     void Tooltip::SetWindowMargin(float margin) {
+        if (rejectIfMovedFrom(__func__)) return;
         winMargin_ = (margin > 0.0f) ? margin : 0.0f;
         RequestWindowRedraw();
     }
 
     void Tooltip::SetShowDelay(int ms) {
+        if (rejectIfMovedFrom(__func__)) return;
         delayMs_ = (ms > 0) ? ms : 0;
     }
 
     void Tooltip::SetFadeDuration(int ms) {
+        if (rejectIfMovedFrom(__func__)) return;
         fadeMs_ = (ms > 0) ? ms : 0;
     }
 
     void Tooltip::SetArrowEnabled(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         arrow_ = on;
         requestRepaint();
         RequestWindowRedraw();
     }
 
     void Tooltip::SetArrowSize(float size) {
+        if (rejectIfMovedFrom(__func__)) return;
         arrowSize_ = (size > 0.0f) ? size : 0.0f;
         requestRepaint();
         RequestWindowRedraw();
     }
 
     void Tooltip::SetShape(TooltipShape shape) {
+        if (rejectIfMovedFrom(__func__)) return;
         shape_ = shape;
         shapeSet_ = true;
         requestRepaint();
@@ -781,12 +797,14 @@ namespace Kit {
     }
 
     void Tooltip::SetBubbleImage(std::string path) {
+        if (rejectIfMovedFrom(__func__)) return;
         SetBackgroundImage(std::move(path));
         customImgW_ = customImgH_ = 0.0f;
         SetShape(TooltipShape::Custom);
     }
 
     void Tooltip::SetContentOffset(float dx, float dy) {
+        if (rejectIfMovedFrom(__func__)) return;
         contentDX_ = dx;
         contentDY_ = dy;
         requestRepaint();
@@ -794,6 +812,7 @@ namespace Kit {
     }
 
     void Tooltip::SetBubbleSize(float w, float h) {
+        if (rejectIfMovedFrom(__func__)) return;
         customW_ = (w > 0.0f) ? w : 0.0f;
         customH_ = (h > 0.0f) ? h : 0.0f;
         if (visible_) {
@@ -807,6 +826,7 @@ namespace Kit {
     }
 
     void Tooltip::SetPlacement(Placement p) {
+        if (rejectIfMovedFrom(__func__)) return;
         placement_ = p;
         requestRepaint();
         RequestWindowRedraw();

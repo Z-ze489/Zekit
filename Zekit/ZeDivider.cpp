@@ -24,6 +24,7 @@ namespace Kit {
     }
 
     void Divider::SetOrientation(DividerOrientation o) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (orientation_ == o) return;
         orientation_ = o;
         notifyLayoutInputChanged();
@@ -31,12 +32,14 @@ namespace Kit {
     }
 
     void Divider::SetColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         color_ = c;
         markStyled();
         RequestWindowRedraw();
     }
 
     void Divider::SetThickness(float px) {
+        if (rejectIfMovedFrom(__func__)) return;
         thickness_ = (px > 0.0f) ? px : 1.0f;
         markStyled();
         notifyLayoutInputChanged();
@@ -44,12 +47,14 @@ namespace Kit {
     }
 
     void Divider::SetGap(float gap) {
+        if (rejectIfMovedFrom(__func__)) return;
         gap_ = (gap > 0.0f) ? gap : 0.0f;
         markStyled();
         RequestWindowRedraw();
     }
 
     void Divider::SetLabel(std::string text) {
+        if (rejectIfMovedFrom(__func__)) return;
         label_ = std::move(text);
         markStyled();
         notifyLayoutInputChanged();

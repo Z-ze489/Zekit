@@ -74,8 +74,9 @@ namespace Kit {
         using TextWidget::Text;              // Text() comes straight from the base
 
         // Clears the content (same as SetText(""), also clears undo/redo history).
-        void Clear() { SetText(std::string()); }
-
+        void Clear() {
+            if (rejectIfMovedFrom(__func__)) return;
+                SetText(std::string()); }
         // Public editing helpers shared by all derived widgets; each edit is recorded in undo history.
         // InsertText inserts at the caret (replacing any selection), AppendText appends at the end.
         void InsertText(const std::string& utf8) { insertText(utf8); }
@@ -98,13 +99,15 @@ namespace Kit {
         int UndoLimit() const { return undoLimit_; }
 
         // Sets the placeholder text (shown when content is empty)
-        void SetPlaceholder(const std::string& text) { placeholder_ = text;  RequestWindowRedraw();}
-        const std::string& Placeholder() const { return placeholder_; }
+        void SetPlaceholder(const std::string& text) {
+            if (rejectIfMovedFrom(__func__)) return;
+                placeholder_ = text;  RequestWindowRedraw();}        const std::string& Placeholder() const { return placeholder_; }
 
         // Read-only: no input or deletion, but the caret still moves and Copy works. Enforced once at the data layer
         // (insertText / eraseChars / deleteSelection each check readOnly_), so every entry point including the IME
         // GCS_RESULTSTR commit path is blocked. Switching to read-only cancels any in-flight composition.
         void SetReadOnly(bool ro) {
+            if (rejectIfMovedFrom(__func__)) return;
             if (readOnly_ == ro) return;
             readOnly_ = ro;
             if (ro) cancelComposition();
@@ -120,8 +123,9 @@ namespace Kit {
         // Sets the content length limit in characters (UTF-8 code points); 0 = unlimited.
         // Enforced at the data layer (insertText / SetText), so keyboard, paste, IME and completions all pass through it.
         // Truncation cuts on complete characters only; existing content over the limit is not truncated immediately.
-        void SetMaxLength(std::size_t n) { maxLength_ = n;  RequestWindowRedraw();}
-        std::size_t MaxLength() const { return maxLength_; }
+        void SetMaxLength(std::size_t n) {
+            if (rejectIfMovedFrom(__func__)) return;
+                maxLength_ = n;  RequestWindowRedraw();}        std::size_t MaxLength() const { return maxLength_; }
 
         // Current character count (UTF-8 code points, same measure as MaxLength)
         std::size_t TextLength() const;
@@ -193,6 +197,7 @@ namespace Kit {
         void SetPadding(float all);
         // Convenience order: left, top, right, bottom (matching Padding struct / CSS shorthand).
         void SetContentPadding(float left, float top, float right, float bottom) {
+            if (rejectIfMovedFrom(__func__)) return;
             SetPadding(top, right, bottom, left);
         }
         const Padding& contentPadding() const { return box_.padding; }
@@ -203,25 +208,31 @@ namespace Kit {
         // Appearance: caret and placeholder colors default to the theme (primary and muted).
         // SetCaretColor and SetPlaceholderColor override the defaults and request a window redraw.
 
-        void SetCaretColor(const Color4f& c) { caretColor_ = c; caretColorSet_ = true;  RequestWindowRedraw();}
-        void SetPlaceholderColor(const Color4f& c) { placeholderColor_ = c; placeholderColorSet_ = true;  RequestWindowRedraw();}
-
+        void SetCaretColor(const Color4f& c) {
+            if (rejectIfMovedFrom(__func__)) return;
+                caretColor_ = c; caretColorSet_ = true;  RequestWindowRedraw();}        void SetPlaceholderColor(const Color4f& c) {
+            if (rejectIfMovedFrom(__func__)) return;
+                placeholderColor_ = c; placeholderColorSet_ = true;  RequestWindowRedraw();}
         // Callbacks (protocol types in ZeSelfAction.h, single library-wide copy).
         // Two signatures coexist: the plain one is simplest;
         // the self variant also receives the sender (Kit::As<T>(self) to recover the concrete interface).
         // self is injected by the library at dispatch and always points at the tree entity;
 
         // The commit key was pressed (single-line Enter / multi-line Ctrl+Enter)
-        void SetOnReturn(std::function<void(const std::string&)> cb) { onReturn_ = std::move(cb); }
-        // Text changed (typing / deleting / pasting / SetText all count)
-        void SetOnTextChanged(std::function<void(const std::string&)> cb) { onTextChanged_ = std::move(cb); }
-
+        void SetOnReturn(std::function<void(const std::string&)> cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onReturn_ = std::move(cb); }        // Text changed (typing / deleting / pasting / SetText all count)
+        void SetOnTextChanged(std::function<void(const std::string&)> cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onTextChanged_ = std::move(cb); }
         // Commit (sender variant)
-        void SetOnReturn(SelfAction1<const std::string&> cb) { selfOnReturn_ = std::move(cb); }
-        // Text changed (sender variant). Both variants may be registered at once;
+        void SetOnReturn(SelfAction1<const std::string&> cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                selfOnReturn_ = std::move(cb); }        // Text changed (sender variant). Both variants may be registered at once;
         // dispatch runs the plain one first, then the sender one.
-        void SetOnTextChanged(SelfAction1<const std::string&> cb) { selfOnTextChanged_ = std::move(cb); }
-
+        void SetOnTextChanged(SelfAction1<const std::string&> cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                selfOnTextChanged_ = std::move(cb); }
     protected:
         // Derived classes must implement layout.
 

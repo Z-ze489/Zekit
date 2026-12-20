@@ -139,12 +139,15 @@ namespace Kit {
         // Callbacks (triggered only on the user path)
 
         /// @brief Sets the "user expanded / collapsed an item" callback (with sender + index + new state)
-        void SetOnItemToggled(SelfAction2<int, bool> cb) { onToggled_ = std::move(cb); }
-        /// @brief Sets the "user expanded / collapsed an item" callback (with sender + index only)
-        void SetOnItemToggled(SelfAction1<int> cb) { onToggledIndex_ = std::move(cb); }
-        /// @brief Sets the "user expanded / collapsed an item" callback (sender only)
-        void SetOnItemToggled(SelfAction cb) { onToggledSelf_ = std::move(cb); }
-
+        void SetOnItemToggled(SelfAction2<int, bool> cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onToggled_ = std::move(cb); }        /// @brief Sets the "user expanded / collapsed an item" callback (with sender + index only)
+        void SetOnItemToggled(SelfAction1<int> cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onToggledIndex_ = std::move(cb); }        /// @brief Sets the "user expanded / collapsed an item" callback (sender only)
+        void SetOnItemToggled(SelfAction cb) {
+            if (rejectIfMovedFrom(__func__)) return;
+                onToggledSelf_ = std::move(cb); }
         // Measurement protocol
         float hintWidth() const override;
         float hintHeight() const override;

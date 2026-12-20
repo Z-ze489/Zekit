@@ -91,8 +91,9 @@ namespace Kit {
         // Value text (optional, shown above / beside the thumb)
 
         // Whether to show the value text on the slider (default false)
-        void SetShowText(bool show) { showText_ = show; markStyled(); RequestWindowRedraw();}
-        // Whether value text is shown
+        void SetShowText(bool show) {
+            if (rejectIfMovedFrom(__func__)) return;
+                showText_ = show; markStyled(); RequestWindowRedraw();}        // Whether value text is shown
         bool showText() const { return showText_; }
 
         // Value text format (default "{}", showing the integer of value).

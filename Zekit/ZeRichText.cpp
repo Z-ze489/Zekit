@@ -114,6 +114,7 @@ namespace Kit {
     }
 
     void RichText::SetRuns(std::vector<RichRun> runs) {
+        if (rejectIfMovedFrom(__func__)) return;
         runs_ = std::move(runs);
         invalidate();
         RequestWindowRedraw();
@@ -130,6 +131,7 @@ namespace Kit {
     }
 
     void RichText::Clear() {
+        if (rejectIfMovedFrom(__func__)) return;
         runs_.clear();
         hoverRun_ = -1;
         invalidate();
@@ -176,12 +178,14 @@ namespace Kit {
     }
 
     void RichText::SetLineSpacing(float gap) {
+        if (rejectIfMovedFrom(__func__)) return;
         lineSpacing_ = (gap > 0.0f) ? gap : 0.0f;
         invalidate();
         RequestWindowRedraw();
     }
 
     void RichText::SetHorizontalAlign(TextHAlign a) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (hAlign_ == a) return;
         hAlign_ = a;
         RequestWindowRedraw();
@@ -189,6 +193,7 @@ namespace Kit {
     }
 
     void RichText::SetBaseFontDesc(const FontDesc& f) {
+        if (rejectIfMovedFrom(__func__)) return;
         baseFont_ = f;
         hasBaseFont_ = true;
         invalidate();
@@ -196,6 +201,7 @@ namespace Kit {
     }
 
     void RichText::SetBaseFontSize(unsigned px) {
+        if (rejectIfMovedFrom(__func__)) return;
         baseFont_.pixelSize = (px > 0u) ? px : 1u;
         hasBaseFont_ = true;
         invalidate();
@@ -203,24 +209,32 @@ namespace Kit {
     }
 
     void RichText::SetMonoFontFile(std::string file) {
+        if (rejectIfMovedFrom(__func__)) return;
         monoFile_ = std::move(file);
         invalidate();
         RequestWindowRedraw();
     }
 
     void RichText::SetMonoFontScale(float scale) {
+        if (rejectIfMovedFrom(__func__)) return;
         monoScale_ = (scale > 0.0f) ? scale : 1.0f;
         invalidate();
         RequestWindowRedraw();
     }
 
-    void RichText::SetTextColor(const Color4f& c) { hasText_ = true; textColor_ = c; RequestWindowRedraw(); }
-    void RichText::SetCodeTextColor(const Color4f& c) { hasCodeText_ = true; codeTextColor_ = c; RequestWindowRedraw(); }
-    void RichText::SetCodeBackgroundColor(const Color4f& c) { hasCodeBg_ = true; codeBgColor_ = c; RequestWindowRedraw(); }
-    void RichText::SetLinkColor(const Color4f& c) { hasLink_ = true; linkColor_ = c; RequestWindowRedraw(); }
-    void RichText::SetLinkHoverColor(const Color4f& c) { hasLinkHover_ = true; linkHoverColor_ = c; RequestWindowRedraw(); }
-
+    void RichText::SetTextColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
+            hasText_ = true; textColor_ = c; RequestWindowRedraw(); }    void RichText::SetCodeTextColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
+            hasCodeText_ = true; codeTextColor_ = c; RequestWindowRedraw(); }    void RichText::SetCodeBackgroundColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
+            hasCodeBg_ = true; codeBgColor_ = c; RequestWindowRedraw(); }    void RichText::SetLinkColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
+            hasLink_ = true; linkColor_ = c; RequestWindowRedraw(); }    void RichText::SetLinkHoverColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
+            hasLinkHover_ = true; linkHoverColor_ = c; RequestWindowRedraw(); }
     void RichText::SetCodeBackgroundPadding(float padX) {
+        if (rejectIfMovedFrom(__func__)) return;
         codeBgPadX_ = (padX > 0.0f) ? padX : 0.0f;
         RequestWindowRedraw();
     }
@@ -562,6 +576,7 @@ namespace Kit {
     }
 
     void RichText::SetSelectable(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         selectable_ = on;
         SetFocusable(on);
         if (!on) selAnchor_ = caret_;
@@ -586,6 +601,7 @@ namespace Kit {
     }
 
     void RichText::ClearSelection() {
+        if (rejectIfMovedFrom(__func__)) return;
         if (selAnchor_ == caret_) return;
         selAnchor_ = caret_;
         RequestWindowRedraw();

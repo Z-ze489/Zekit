@@ -78,6 +78,7 @@ namespace Kit {
     }
 
     void DateTimePicker::SetValue(const DateTime& v) {
+        if (rejectIfMovedFrom(__func__)) return;
         value_ = v;
         ClampDateTime(value_);
         if (Less(value_, minValue_)) value_ = minValue_;
@@ -95,6 +96,7 @@ namespace Kit {
     }
 
     void DateTimePicker::SetRange(const DateTime& minValue, const DateTime& maxValue) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (Less(maxValue, minValue)) {
             minValue_ = maxValue;
             maxValue_ = minValue;
@@ -125,6 +127,7 @@ namespace Kit {
     }
 
     void DateTimePicker::SetShowTime(bool showTime, bool withSeconds) {
+        if (rejectIfMovedFrom(__func__)) return;
         showTime_ = showTime;
         showSeconds_ = showTime ? withSeconds : false;
         markMeasureDirty();
@@ -132,6 +135,7 @@ namespace Kit {
     }
 
     void DateTimePicker::SetFormat(std::string fmt) {
+        if (rejectIfMovedFrom(__func__)) return;
         format_ = std::move(fmt);
         markMeasureDirty();
         RequestWindowRedraw();

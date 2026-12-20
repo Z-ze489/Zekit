@@ -49,6 +49,7 @@ namespace Kit {
     }
 
     void Image::SetSource(std::string path) {
+        if (rejectIfMovedFrom(__func__)) return;
         path_ = std::move(path);
         if (hasSource() && sourceFileExists()) clearFrame();
         else restoreFrame();
@@ -56,28 +57,33 @@ namespace Kit {
     }
 
     void Image::SetDrawMode(BgImageDrawMode mode) {
+        if (rejectIfMovedFrom(__func__)) return;
         drawMode_ = mode;
         RequestWindowRedraw();
     }
 
     void Image::SetImageAlign(BgImageHAlign h, BgImageVAlign v) {
+        if (rejectIfMovedFrom(__func__)) return;
         hAlign_ = h;
         vAlign_ = v;
         RequestWindowRedraw();
     }
 
     void Image::SetTint(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         tint_ = c;
         RequestWindowRedraw();
     }
 
     void Image::SetAspectRatio(float ratio) {
+        if (rejectIfMovedFrom(__func__)) return;
         aspectRatio_ = (ratio > 0.0f) ? ratio : 0.0f;
         notifyLayoutInputChanged();
         RequestWindowRedraw();
     }
 
     void Image::SetCornerRadius(float radius) {
+        if (rejectIfMovedFrom(__func__)) return;
         box_.radiusMode = RadiusMode::Custom;
         box_.customRadius = (radius > 0.0f) ? radius : 0.0f;
         markStyled();
@@ -85,6 +91,7 @@ namespace Kit {
     }
 
     void Image::SetPlaceholderColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         placeholderSet_ = true;
         placeholderColor_ = c;
         markStyled();

@@ -17,28 +17,33 @@ namespace Kit {
     const BoxStyle& PlotView::themeBox(const Theme& t) const { return t.plot; }
 
     void PlotView::SetVertices(std::vector<PlotVertex> verts) {
+        if (rejectIfMovedFrom(__func__)) return;
         verts_ = std::move(verts);
         RequestWindowRedraw();
     }
 
     void PlotView::SetTexts(std::vector<PlotText> texts) {
+        if (rejectIfMovedFrom(__func__)) return;
         texts_ = std::move(texts);
         RequestWindowRedraw();
     }
 
     void PlotView::Clear() {
+        if (rejectIfMovedFrom(__func__)) return;
         verts_.clear();
         texts_.clear();
         RequestWindowRedraw();
     }
 
     void PlotView::SetTextColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         textColor_ = c;
         hasTextColor_ = true;
         RequestWindowRedraw();
     }
 
     void PlotView::SetEnabled(bool enabled) {
+        if (rejectIfMovedFrom(__func__)) return;
         // Skip BoxWidget's hover/press clearing so the box keeps the exact enabled appearance
         // across disable/enable; disabled interaction is already gated in the event handlers.
         Widget::SetEnabled(enabled);
@@ -121,11 +126,15 @@ namespace Kit {
         }
     }
 
-    void PlotView::SetOnMousePress(PlotMouseAction handler)   { onPress_   = std::move(handler); }
-    void PlotView::SetOnMouseMove(PlotMouseAction handler)    { onMove_    = std::move(handler); }
-    void PlotView::SetOnMouseRelease(PlotMouseAction handler) { onRelease_ = std::move(handler); }
-    void PlotView::SetOnMouseWheel(PlotMouseAction handler)   { onWheel_   = std::move(handler); }
-
+    void PlotView::SetOnMousePress(PlotMouseAction handler)   {
+        if (rejectIfMovedFrom(__func__)) return;
+            onPress_   = std::move(handler); }    void PlotView::SetOnMouseMove(PlotMouseAction handler)    {
+        if (rejectIfMovedFrom(__func__)) return;
+            onMove_    = std::move(handler); }    void PlotView::SetOnMouseRelease(PlotMouseAction handler) {
+        if (rejectIfMovedFrom(__func__)) return;
+            onRelease_ = std::move(handler); }    void PlotView::SetOnMouseWheel(PlotMouseAction handler)   {
+        if (rejectIfMovedFrom(__func__)) return;
+            onWheel_   = std::move(handler); }
     bool PlotView::OnMousePress(MouseEvent& e) {
         if (!isEnabled()) return false;
         if (!onPress_) return false;

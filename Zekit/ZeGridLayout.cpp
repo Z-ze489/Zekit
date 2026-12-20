@@ -12,6 +12,7 @@ namespace Kit {
     }
 
     void GridLayout::SetColumns(int columns) {
+        if (rejectIfMovedFrom(__func__)) return;
         const int v = (columns < 1) ? 1 : columns;
         if (columns_ == v) return;
         columns_ = v;

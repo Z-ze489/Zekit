@@ -46,12 +46,14 @@ namespace Kit {
     }
 
     void Collapse::SetHeadHeight(float h) {
+        if (rejectIfMovedFrom(__func__)) return;
         headHeight_ = (h > 0.0f) ? h : kDefaultHeadHeight;
         Invalidate();
         RequestWindowRedraw();
     }
 
     void Collapse::SetIndicator(float size, float thickness) {
+        if (rejectIfMovedFrom(__func__)) return;
         indicatorSize_ = (size > 0.0f) ? size : kDefaultIndicatorSize;
         indicatorThickness_ = (thickness > 0.0f) ? thickness : kDefaultIndicatorThickness;
         RequestWindowRedraw();
@@ -83,6 +85,7 @@ namespace Kit {
     }
 
     void Collapse::SetItemTitle(int index, std::string title) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (index < 0 || index >= static_cast<int>(items_.size())) return;
         items_[static_cast<std::size_t>(index)].title = std::move(title);
         requestRepaint();
@@ -96,6 +99,7 @@ namespace Kit {
     }
 
     void Collapse::ClearItems() {
+        if (rejectIfMovedFrom(__func__)) return;
         items_.clear();
         hover_ = -1;
         pressed_ = -1;
@@ -106,6 +110,7 @@ namespace Kit {
     }
 
     void Collapse::SetItemEnabled(int index, bool enabled) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (index < 0 || index >= static_cast<int>(items_.size())) return;
         Item& it = items_[static_cast<std::size_t>(index)];
         if (it.enabled == enabled) return;
@@ -123,6 +128,7 @@ namespace Kit {
     }
 
     void Collapse::SetItemExpanded(int index, bool expanded) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (index < 0 || index >= static_cast<int>(items_.size())) return;
 
         Item& it = items_[static_cast<std::size_t>(index)];
@@ -161,6 +167,7 @@ namespace Kit {
     }
 
     void Collapse::SetAccordion(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (accordion_ == on) return;
         accordion_ = on;
 

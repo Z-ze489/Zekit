@@ -49,6 +49,7 @@ namespace Kit {
     ComboBox::ComboBox(ComboBox&&) noexcept = default;
 
     void ComboBox::SetItems(std::vector<std::string> items) {
+        if (rejectIfMovedFrom(__func__)) return;
         const std::string prev = selectedText();
 
         items_ = std::move(items);
@@ -72,12 +73,14 @@ namespace Kit {
     }
 
     void ComboBox::AddItem(std::string text) {
+        if (rejectIfMovedFrom(__func__)) return;
         items_.push_back(std::move(text));
         notifyLayoutInputChanged();
         requestRepaint();
     }
 
     void ComboBox::ClearItems() {
+        if (rejectIfMovedFrom(__func__)) return;
         items_.clear();
         selected_ = -1;
         highlight_ = -1;
@@ -96,6 +99,7 @@ namespace Kit {
     }
 
     void ComboBox::SetSelectedIndex(int index) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (index < 0 || static_cast<std::size_t>(index) >= items_.size())
             index = -1;
 
@@ -115,6 +119,7 @@ namespace Kit {
     }
 
     void ComboBox::SetPlaceholder(std::string text) {
+        if (rejectIfMovedFrom(__func__)) return;
         placeholder_ = std::move(text);
         notifyLayoutInputChanged();
         requestRepaint();
@@ -158,13 +163,16 @@ namespace Kit {
     void ComboBox::dismissPopup() {
         Close();
     }
-    void ComboBox::Toggle() { SetOpen(!open_); }
-
+    void ComboBox::Toggle() {
+        if (rejectIfMovedFrom(__func__)) return;
+            SetOpen(!open_); }
     void ComboBox::SetOnSelectionChanged(SelectionChangedAction handler) {
+        if (rejectIfMovedFrom(__func__)) return;
         onChanged_ = std::move(handler);
     }
 
     void ComboBox::SetOnSelectionChanged(SelfAction handler) {
+        if (rejectIfMovedFrom(__func__)) return;
         onChangedSelf_ = std::move(handler);
     }
 
@@ -183,15 +191,18 @@ namespace Kit {
         if (changed) notifySelectionChanged(index);
     }
 
-    void ComboBox::SetMaxVisibleItems(int n) { maxVisibleItems_ = n; requestRepaint();   RequestWindowRedraw();}
-
+    void ComboBox::SetMaxVisibleItems(int n) {
+        if (rejectIfMovedFrom(__func__)) return;
+            maxVisibleItems_ = n; requestRepaint();   RequestWindowRedraw();}
     void ComboBox::SetItemHeight(float h) {
+        if (rejectIfMovedFrom(__func__)) return;
         itemHeightOverride_ = (h > 0.0f) ? h : 0.0f;
         requestRepaint();
         RequestWindowRedraw();
     }
 
     void ComboBox::SetArrowSize(float size) {
+        if (rejectIfMovedFrom(__func__)) return;
         arrowSize_ = (size > 0.0f) ? size : 0.0f;
         notifyLayoutInputChanged();
         requestRepaint();
@@ -199,16 +210,20 @@ namespace Kit {
     }
 
     void ComboBox::SetGap(float gap) {
+        if (rejectIfMovedFrom(__func__)) return;
         gap_ = (gap < 0.0f) ? 0.0f : gap;
         notifyLayoutInputChanged();
         requestRepaint();
         RequestWindowRedraw();
     }
 
-    void ComboBox::SetArrowColor(const Color4f& c) { arrowColor_ = c; markStyled(); requestRepaint();   RequestWindowRedraw();}
-    void ComboBox::SetItemHoverColor(const Color4f& c) { itemHoverColor_ = c; markStyled(); requestRepaint();   RequestWindowRedraw();}
-    void ComboBox::SetItemSelectedColor(const Color4f& c) { itemSelectedColor_ = c; markStyled(); requestRepaint();   RequestWindowRedraw();}
-
+    void ComboBox::SetArrowColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
+            arrowColor_ = c; markStyled(); requestRepaint();   RequestWindowRedraw();}    void ComboBox::SetItemHoverColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
+            itemHoverColor_ = c; markStyled(); requestRepaint();   RequestWindowRedraw();}    void ComboBox::SetItemSelectedColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
+            itemSelectedColor_ = c; markStyled(); requestRepaint();   RequestWindowRedraw();}
     float ComboBox::resolvedItemHeight() const {
         if (itemHeightOverride_ > 0.0f) return itemHeightOverride_;
         return themeItemHeight_ > 0.0f ? themeItemHeight_ : kDefaultItemHeight;

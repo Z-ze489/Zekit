@@ -316,6 +316,7 @@ namespace Kit {
     }
 
     void TreeView::Clear() {
+        if (rejectIfMovedFrom(__func__)) return;
         renaming_ = false;
         renameNode_ = -1;
         editor_ = nullptr;
@@ -336,6 +337,7 @@ namespace Kit {
     }
 
     void TreeView::SetNodeText(int id, std::string text) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (id < 0 || id >= static_cast<int>(nodes_.size())) return;
         nodes_[static_cast<std::size_t>(id)].text = std::move(text);
 
@@ -346,6 +348,7 @@ namespace Kit {
     }
 
     void TreeView::SetNodeIcon(int id, IconGlyph g) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (id < 0 || id >= static_cast<int>(nodes_.size())) return;
         Node& n = nodes_[static_cast<std::size_t>(id)];
         n.icon = g;
@@ -362,6 +365,7 @@ namespace Kit {
     }
 
     void TreeView::SetNodeIconColor(int id, Color4f c) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (id < 0 || id >= static_cast<int>(nodes_.size())) return;
         Node& n = nodes_[static_cast<std::size_t>(id)];
         n.iconColorSet = true;
@@ -372,6 +376,7 @@ namespace Kit {
     }
 
     void TreeView::ClearNodeIconColor(int id) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (id < 0 || id >= static_cast<int>(nodes_.size())) return;
         Node& n = nodes_[static_cast<std::size_t>(id)];
         n.iconColorSet = false;
@@ -400,6 +405,7 @@ namespace Kit {
     }
 
     void TreeView::SetExpanded(int id, bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (id < 0 || id >= static_cast<int>(nodes_.size())) return;
         if (nodes_[static_cast<std::size_t>(id)].expanded == on) return;
         nodes_[static_cast<std::size_t>(id)].expanded = on;
@@ -458,6 +464,7 @@ namespace Kit {
     }
 
     void TreeView::SetSelectedNode(int id) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (id < -1 || id >= static_cast<int>(nodes_.size())) id = -1;
         if (id == selected_) return;
 
@@ -571,6 +578,7 @@ namespace Kit {
     // -------------------------------------------------------------------
 
     void TreeView::SetCheckable(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (checkable_ == on) return;
         checkable_ = on;
         for (std::size_t i = 0; i < rows_.size(); ++i) {
@@ -606,6 +614,7 @@ namespace Kit {
     }
 
     void TreeView::SetNodeChecked(int id, bool checked, bool cascade) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (id < 0 || id >= static_cast<int>(nodes_.size())) return;
         if (cascade)
             setSubtreeChecked(id, checked);
@@ -677,12 +686,14 @@ namespace Kit {
     // -------------------------------------------------------------------
 
     void TreeView::SetRenamable(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (on && readOnly_) return;
         if (!on && renaming_) cancelRename();
         renamable_ = on;
     }
 
     void TreeView::SetReadOnly(bool ro) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (readOnly_ == ro) return;
         readOnly_ = ro;
         if (ro) {
@@ -947,6 +958,7 @@ namespace Kit {
     }
 
     void TreeView::SetRowHeight(float h) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (h <= 0.0f) return;
         rowHeight_ = h;
         for (Widget* r : rows_) AsRow(r)->SetRowHeight(rowHeight_);
@@ -956,6 +968,7 @@ namespace Kit {
     }
 
     void TreeView::SetIndentWidth(float w) {
+        if (rejectIfMovedFrom(__func__)) return;
         indentW_ = (w > 0.0f) ? w : 0.0f;
         for (Widget* r : rows_) AsRow(r)->SetLayout(indentW_, indicatorW_);
         Invalidate();
@@ -964,6 +977,7 @@ namespace Kit {
     }
 
     void TreeView::SetIndicatorWidth(float w) {
+        if (rejectIfMovedFrom(__func__)) return;
         indicatorW_ = (w > 0.0f) ? w : 0.0f;
         for (Widget* r : rows_) AsRow(r)->SetLayout(indentW_, indicatorW_);
         Invalidate();
@@ -972,6 +986,7 @@ namespace Kit {
     }
 
     void TreeView::SetRowHoverColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         rowHoverColor_ = c;
         for (Widget* r : rows_) AsRow(r)->SetRowColors(rowHoverColor_, rowSelectedColor_);
         markStyled();
@@ -980,6 +995,7 @@ namespace Kit {
     }
 
     void TreeView::SetRowSelectedColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         rowSelectedColor_ = c;
         for (Widget* r : rows_) AsRow(r)->SetRowColors(rowHoverColor_, rowSelectedColor_);
         markStyled();
@@ -988,6 +1004,7 @@ namespace Kit {
     }
 
     void TreeView::SetIndicatorColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         indicatorColor_ = c;
         for (Widget* r : rows_) AsRow(r)->SetIndicatorColor(indicatorColor_);
         markStyled();
@@ -996,6 +1013,7 @@ namespace Kit {
     }
 
     void TreeView::SetBackground(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         background_ = c;
         for (Widget* r : rows_) AsRow(r)->SetBackdropColor(background_);
         markStyled();
@@ -1004,6 +1022,7 @@ namespace Kit {
     }
 
     void TreeView::SetBorder(float width, const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         borderWidth_ = (width > 0.0f) ? width : 0.0f;
         borderColor_ = c;
         SetPadding(borderWidth_, borderWidth_);
@@ -1014,6 +1033,7 @@ namespace Kit {
     }
 
     void TreeView::SetRadius(float r) {
+        if (rejectIfMovedFrom(__func__)) return;
         radius_ = (r > 0.0f) ? r : 0.0f;
         markStyled();
         requestRedraw();

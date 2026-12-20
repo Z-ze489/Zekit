@@ -22,6 +22,7 @@ namespace Kit {
     }
 
     void Switch::SetChecked(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (checked_ == on) return;
         checked_ = on;
         startAnim();
@@ -30,6 +31,7 @@ namespace Kit {
     }
 
     void Switch::SetEnabled(bool enabled) {
+        if (rejectIfMovedFrom(__func__)) return;
         BoxWidget::SetEnabled(enabled);
         if (!enabled) {
             pressed_ = false;
@@ -40,6 +42,7 @@ namespace Kit {
     }
 
     void Switch::SetText(std::string text) {
+        if (rejectIfMovedFrom(__func__)) return;
         text_ = std::move(text);
         notifyLayoutInputChanged();
         requestRepaint();
@@ -47,6 +50,7 @@ namespace Kit {
     }
 
     void Switch::SetTrackSize(float w, float h) {
+        if (rejectIfMovedFrom(__func__)) return;
         trackW_ = (w > 0.0f) ? w : 0.0f;
         trackH_ = (h > 0.0f) ? h : 0.0f;
         markStyled();
@@ -56,6 +60,7 @@ namespace Kit {
     }
 
     void Switch::SetColors(const Color4f& onColor, const Color4f& offColor, const Color4f& knobColor) {
+        if (rejectIfMovedFrom(__func__)) return;
         colorsSet_ = true;
         onColor_ = onColor;
         offColor_ = offColor;
@@ -66,12 +71,14 @@ namespace Kit {
     }
 
     void Switch::SetAnimated(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         animated_ = on;
         if (!on) FinishAnimation();
         RequestWindowRedraw();
     }
 
     void Switch::SetAnimationDuration(int ms) {
+        if (rejectIfMovedFrom(__func__)) return;
         animMs_ = (ms < 1) ? 1 : ms;
         RequestWindowRedraw();
     }
@@ -127,9 +134,11 @@ namespace Kit {
         }
     }
 
-    void Switch::SetOnToggled(SelfAction1<bool> handler) { onToggled_ = std::move(handler); }
-    void Switch::SetOnToggled(SelfAction handler) { onToggledSelf_ = std::move(handler); }
-
+    void Switch::SetOnToggled(SelfAction1<bool> handler) {
+        if (rejectIfMovedFrom(__func__)) return;
+            onToggled_ = std::move(handler); }    void Switch::SetOnToggled(SelfAction handler) {
+        if (rejectIfMovedFrom(__func__)) return;
+            onToggledSelf_ = std::move(handler); }
     void Switch::notify(bool on) {
         if (onToggled_)     onToggled_(*this, on);
         if (onToggledSelf_) onToggledSelf_(*this);

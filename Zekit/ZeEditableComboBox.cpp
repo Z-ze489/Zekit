@@ -120,6 +120,7 @@ namespace Kit {
     }
 
     void EditableComboBox::SetValue(const std::string& text) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (!editor_) return;
 
         suppressTextNotify_ = true;
@@ -137,12 +138,14 @@ namespace Kit {
     }
 
     void EditableComboBox::SetPlaceholder(std::string text) {
+        if (rejectIfMovedFrom(__func__)) return;
         ComboBox::SetPlaceholder(text);
         if (editor_) editor_->SetPlaceholder(text);
         RequestWindowRedraw();
     }
 
     void EditableComboBox::SetEditorReadOnly(bool ro) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (editor_) editor_->SetReadOnly(ro);
         RequestWindowRedraw();
     }
@@ -158,6 +161,7 @@ namespace Kit {
     }
 
     void EditableComboBox::SetEnabled(bool enabled) {
+        if (rejectIfMovedFrom(__func__)) return;
         ComboBox::SetEnabled(enabled);
         if (editor_) editor_->SetEnabled(enabled);
     }
@@ -170,10 +174,12 @@ namespace Kit {
     }
 
     void EditableComboBox::SetOnTextChanged(std::function<void(const std::string&)> handler) {
+        if (rejectIfMovedFrom(__func__)) return;
         onText_ = std::move(handler);
     }
 
     void EditableComboBox::SetOnTextChanged(SelfAction1<const std::string&> handler) {
+        if (rejectIfMovedFrom(__func__)) return;
         onTextSelf_ = std::move(handler);
     }
 

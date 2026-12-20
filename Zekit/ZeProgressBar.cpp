@@ -54,6 +54,7 @@ namespace Kit {
     }
 
     void ProgressBar::SetMin(float min) {
+        if (rejectIfMovedFrom(__func__)) return;
         min_ = min;
         if (max_ < min_) std::swap(min_, max_);
         value_  = std::clamp(value_,  min_, max_);
@@ -62,6 +63,7 @@ namespace Kit {
     }
 
     void ProgressBar::SetMax(float max) {
+        if (rejectIfMovedFrom(__func__)) return;
         max_ = max;
         if (min_ > max_) std::swap(min_, max_);
         value_  = std::clamp(value_,  min_, max_);
@@ -70,6 +72,7 @@ namespace Kit {
     }
 
     void ProgressBar::SetRange(float min, float max) {
+        if (rejectIfMovedFrom(__func__)) return;
         min_ = min;
         max_ = max;
         if (min_ > max_) std::swap(min_, max_);
@@ -79,6 +82,7 @@ namespace Kit {
     }
 
     void ProgressBar::SetValue(float value) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (std::isnan(value)) value = min_;
         target_ = std::clamp(snapToStep(value), min_, max_);
 
@@ -108,6 +112,7 @@ namespace Kit {
     }
 
     void ProgressBar::SetProgress(float k) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (std::isnan(k)) k = 0.0f;
         k = std::clamp(k, 0.0f, 1.0f);
         SetValue(min_ + k * (max_ - min_));
@@ -115,6 +120,7 @@ namespace Kit {
     }
 
     void ProgressBar::SetIndeterminate(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (indeterminate_ == on) return;
         indeterminate_ = on;
         indetElapsedMs_ = 0.0f;
@@ -162,6 +168,7 @@ namespace Kit {
     float ProgressBar::percent() const { return progress() * 100.0f; }
 
     void ProgressBar::SetDraggable(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (draggable_ == on) return;
         draggable_ = on;
         if (!on) {
@@ -180,6 +187,7 @@ namespace Kit {
     }
 
     void ProgressBar::SetStep(float step) {
+        if (rejectIfMovedFrom(__func__)) return;
         step_ = (step > 0.0f) ? step : 0.0f;
         RequestWindowRedraw();
     }
@@ -191,6 +199,7 @@ namespace Kit {
     }
 
     void ProgressBar::SetOnValueChanged(ValueChangedAction handler) {
+        if (rejectIfMovedFrom(__func__)) return;
         onValueChanged_ = std::move(handler);
     }
 
@@ -198,10 +207,13 @@ namespace Kit {
         if (onValueChanged_) onValueChanged_(*this, value_);
     }
 
-    void ProgressBar::SetShowThumb(bool show) { showThumb_ = show; markStyled();   RequestWindowRedraw();}
-    void ProgressBar::SetThumbColor(const Color4f& c) { thumbColor_ = c; markStyled();   RequestWindowRedraw();}
-    void ProgressBar::SetThumbSize(float d) { thumbSize_ = (d > 0.0f) ? d : 0.0f; markStyled();   RequestWindowRedraw();}
-
+    void ProgressBar::SetShowThumb(bool show) {
+        if (rejectIfMovedFrom(__func__)) return;
+            showThumb_ = show; markStyled();   RequestWindowRedraw();}    void ProgressBar::SetThumbColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
+            thumbColor_ = c; markStyled();   RequestWindowRedraw();}    void ProgressBar::SetThumbSize(float d) {
+        if (rejectIfMovedFrom(__func__)) return;
+            thumbSize_ = (d > 0.0f) ? d : 0.0f; markStyled();   RequestWindowRedraw();}
     float ProgressBar::posToProgress(float local) const {
         const float cx = x() + box_.padding.left;
         const float cy = y() + box_.padding.top;
@@ -302,6 +314,7 @@ namespace Kit {
     }
 
     void ProgressBar::SetAnimated(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         animated_ = on;
         if (!on) {
             value_     = target_;
@@ -312,6 +325,7 @@ namespace Kit {
     }
 
     void ProgressBar::SetAnimationDuration(int ms) {
+        if (rejectIfMovedFrom(__func__)) return;
         animMs_ = (ms < 1) ? 1 : ms;
         RequestWindowRedraw();
     }
@@ -339,18 +353,24 @@ namespace Kit {
     }
 
     void ProgressBar::SetOrientation(ProgressOrientation o) {
+        if (rejectIfMovedFrom(__func__)) return;
         orientation_ = o;
         applyDragCursor();
         markStyled();
         RequestWindowRedraw();
     }
 
-    void ProgressBar::SetTrackColor(const Color4f& c) { trackColor_ = c; markStyled();   RequestWindowRedraw();}
-    void ProgressBar::SetFillColor(const Color4f& c) { fillColor_ = c; markStyled();   RequestWindowRedraw();}
-    void ProgressBar::SetTextColor(const Color4f& c) { textColor_ = c; markStyled();   RequestWindowRedraw();}
-    void ProgressBar::SetFontDesc(const FontDesc& font) { font_ = font;   RequestWindowRedraw();}
-    void ProgressBar::SetTextFormat(std::string fmt) { textFormat_ = std::move(fmt);   RequestWindowRedraw();}
-
+    void ProgressBar::SetTrackColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
+            trackColor_ = c; markStyled();   RequestWindowRedraw();}    void ProgressBar::SetFillColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
+            fillColor_ = c; markStyled();   RequestWindowRedraw();}    void ProgressBar::SetTextColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
+            textColor_ = c; markStyled();   RequestWindowRedraw();}    void ProgressBar::SetFontDesc(const FontDesc& font) {
+        if (rejectIfMovedFrom(__func__)) return;
+            font_ = font;   RequestWindowRedraw();}    void ProgressBar::SetTextFormat(std::string fmt) {
+        if (rejectIfMovedFrom(__func__)) return;
+            textFormat_ = std::move(fmt);   RequestWindowRedraw();}
     const BoxStyle& ProgressBar::themeBox(const Theme& t) const {
         return t.progress.track;
     }

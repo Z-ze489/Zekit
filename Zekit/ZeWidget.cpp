@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
 #include <set>
 #include <string>
 #include <typeinfo>
@@ -36,6 +38,33 @@ namespace Kit {
         // 全量重绘代次：独立于脏标记代次，只增不减。RequestRedraw/invalidateAllPaint 推进它，
         // 不再遍历整树标脏；下一帧 PaintEnv 携带新代次，fragment 对比不一致即重新录制。
         std::atomic<std::uint64_t> g_paintAllEpoch{ 1 };
+
+        // Shared de-duplication for one-shot defense diagnostics (thread-safe).
+        std::mutex& DefenseLogMutex() {
+            static std::mutex m;
+            return m;
+        }
+
+        bool DefenseLogOnce(const std::string& key) {
+            static std::set<std::string> seen;
+            std::lock_guard<std::mutex> lock(DefenseLogMutex());
+            return seen.insert(key).second;
+        }
+
+        std::string DemangleTypeName(const std::type_info& ti) {
+            const char* raw = ti.name();
+#if defined(__GNUG__)
+            int st = 0;
+            char* demangled = abi::__cxa_demangle(raw, nullptr, nullptr, &st);
+            if (st == 0 && demangled) {
+                std::string out(demangled);
+                std::free(demangled);
+                return out;
+            }
+            std::free(demangled);
+#endif
+            return raw ? std::string(raw) : std::string("?");
+        }
     }
 
     uint64_t LayoutEpochNow() {
@@ -141,29 +170,148 @@ namespace Kit {
 
         focused_ = false;
 
+        // Leave the source in a well-defined default state as defense in depth: reads are
+        // still intercepted by rejectIfMovedFrom(), but any unguarded internal read sees defaults.
+        other.x_ = other.y_ = other.w_ = other.h_ = 0.0f;
+        other.prefW_ = other.prefH_ = 0.0f;
+        other.minW_ = other.minH_ = 0.0f;
+        other.maxW_ = other.maxH_ = FLT_MAX;
+        other.geoBaseW_ = other.geoBaseH_ = 0.0f;
+        other.geoBaseMinW_ = other.geoBaseMinH_ = 0.0f;
+        other.geoBaseMaxW_ = other.geoBaseMaxH_ = FLT_MAX;
+        other.geoOverridden_ = false;
+        other.defaultW_ = other.defaultH_ = 0.0f;
+        other.hPolicy_ = other.vPolicy_ = SizePolicy::Preferred;
+        other.visible_ = true;
+        other.fillWindow_ = false;
+        other.nativeSurface_ = false;
+        other.cursor_ = Cursor::Arrow;
+        other.focusable_ = false;
+        other.focused_ = false;
+        other.disabled_ = false;
+        other.styled_ = false;
+        other.useGlobalStyle_ = true;
+        other.styleTag_ = std::type_index(typeid(void));
+        other.margin_ = Margin{};
+        other.flexGrow_ = 0.0f;
+        other.alignSelf_ = AlignItems::Stretch;
+        other.hasAlignSelf_ = false;
+        other.acceptFileDrop_ = false;
+        other.paintDirty_ = true;
+        other.paintTimed_ = false;
+
         other.movedFrom_ = true;
     }
 
     void Widget::diagnoseMovedFrom(const char* what) const {
-#if !defined(NDEBUG)
-        static std::set<std::string> reported;
-        std::string key = std::string(typeid(*this).name()) + "::" + what;
-        if (!reported.insert(key).second) return;
+        const std::string type = DemangleTypeName(typeid(*this));
+        const std::string key = "moved:" + type + "::" + (what ? what : "?");
+        if (!DefenseLogOnce(key)) return;
 
         ZEKIT_LOGE("widget",
-            "%s::%s() called on a moved-from widget: this object is the source of a move "
+            "DEF_MOVED %s::%s() called on a moved-from widget: this object is the source of a move "
             "and is now a hollow shell. Common cause: capturing a widget reference before "
             "mounting it, e.g. a.SetOnClick([&a]{ a.Text(); }); (&a dangles after return a). "
             "Fix: use the sender-parameter callback, e.g. "
             "a.SetOnClick([](Kit::Widget& self){ Kit::As<Kit::Button>(self).Text(); }); "
             "(see ZeSelfAction.h)",
-            typeid(*this).name(), what);
-#else
-        (void)what;
-#endif
+            type.c_str(), what ? what : "?");
+    }
+
+    bool Widget::validateIncomingChild(const Widget& parent, const Widget& child) {
+        if (child.movedFrom_) {
+            reportTreeViolation("moved-from", parent, child);
+            return false;
+        }
+        if (&child == &parent) {
+            reportTreeViolation("self", parent, child);
+            return false;
+        }
+        for (const Widget* a = &parent; a; a = a->parent_) {
+            if (a == &child) {
+                reportTreeViolation("cycle", parent, child);
+                return false;
+            }
+        }
+        if (child.parent_ == &parent ||
+            std::find(parent.children_.begin(), parent.children_.end(), &child) != parent.children_.end()) {
+            reportTreeViolation("duplicate", parent, child);
+            return false;
+        }
+        if (child.parent_ != nullptr) {
+            reportTreeViolation("existing-parent", parent, child);
+            return false;
+        }
+        if (child.owner_ != nullptr) {
+            reportTreeViolation("attached-to-window", parent, child);
+            return false;
+        }
+        return true;
+    }
+
+    void Widget::reportTreeViolation(const char* violation, const Widget& target, const Widget& child) {
+        const std::string targetName = DemangleTypeName(typeid(target));
+        const std::string childName = DemangleTypeName(typeid(child));
+        const std::string key = std::string("tree:") + violation + ":" + targetName + ":" + childName;
+        if (!DefenseLogOnce(key)) return;
+        ZEKIT_LOGE("widget",
+            "DEF_PARENT rejected widget attach (violation=%s): child=%s target=%s; "
+            "tree left unchanged (detach first, and never add self/ancestor/null/moved-from widgets)",
+            violation ? violation : "?", childName.c_str(), targetName.c_str());
+    }
+
+    void Widget::reportTreeViolationNull(const char* violation, const Widget& target) {
+        const std::string targetName = DemangleTypeName(typeid(target));
+        const std::string key = std::string("tree:") + violation + ":" + targetName + ":null";
+        if (!DefenseLogOnce(key)) return;
+        ZEKIT_LOGE("widget",
+            "DEF_PARENT rejected widget attach (violation=%s): child=nullptr target=%s; "
+            "tree left unchanged",
+            violation ? violation : "?", targetName.c_str());
+    }
+
+    void Widget::reportTreeViolationForWindow(const char* violation, const Widget& child) {
+        const std::string childName = DemangleTypeName(typeid(child));
+        const std::string key = std::string("tree:") + violation + ":Kit::Window:" + childName;
+        if (!DefenseLogOnce(key)) return;
+        ZEKIT_LOGE("widget",
+            "DEF_PARENT rejected widget attach (violation=%s): child=%s target=Kit::Window; "
+            "tree left unchanged",
+            violation ? violation : "?", childName.c_str());
+    }
+
+    float Widget::sanitizeDimension(const Widget& self, float v, const char* what, const char* axis) {
+        static constexpr float kMaxDimension = 65536.0f;
+        const char* kind = nullptr;
+        float out = v;
+        if (std::isnan(v)) {
+            kind = "NaN";
+            out = 0.0f;
+        } else if (std::isinf(v)) {
+            kind = (v > 0.0f) ? "+Inf" : "-Inf";
+            out = (v > 0.0f) ? kMaxDimension : 0.0f;
+        } else if (v < 0.0f) {
+            kind = "negative";
+            out = 0.0f;
+        } else if (v > kMaxDimension) {
+            kind = "too-large";
+            out = kMaxDimension;
+        }
+        if (!kind) return v;
+
+        const std::string type = DemangleTypeName(typeid(self));
+        const std::string key = "clamp:" + type + ":" + (what ? what : "?") + ":" + kind;
+        if (DefenseLogOnce(key)) {
+            ZEKIT_LOGW("widget",
+                "DEF_CLAMP %s::%s %s value %g (%s) clamped to %g",
+                type.c_str(), what ? what : "?", axis ? axis : "?",
+                static_cast<double>(v), kind, static_cast<double>(out));
+        }
+        return out;
     }
 
     void Widget::SetTooltip(std::string text) {
+        if (rejectIfMovedFrom(__func__)) return;
         tooltipTitle_.clear();
         tooltipIcon_.clear();
         tooltipText_ = std::move(text);
@@ -171,6 +319,7 @@ namespace Kit {
     }
 
     void Widget::SetTooltip(const TooltipContent& content) {
+        if (rejectIfMovedFrom(__func__)) return;
         tooltipTitle_ = content.title;
         tooltipText_ = content.text;
         tooltipIcon_ = content.icon;
@@ -178,6 +327,7 @@ namespace Kit {
     }
 
     void Widget::ClearTooltip() {
+        if (rejectIfMovedFrom(__func__)) return;
         tooltipText_.clear();
         tooltipTitle_.clear();
         tooltipIcon_.clear();
@@ -185,7 +335,7 @@ namespace Kit {
     }
 
     void Widget::SetEnabled(bool enabled) {
-        if (isMovedFrom()) diagnoseMovedFrom("SetEnabled");
+        if (rejectIfMovedFrom(__func__)) return;
         if (disabled_ == !enabled) return;
         disabled_ = !enabled;
 
@@ -219,87 +369,141 @@ namespace Kit {
     }
 
     Window* Widget::window() const {
+        // Intentionally silent on hollow shells: destructors and move-cleanup paths call window().
+        // A moved-from shell has parent_/owner_ cleared, so this still returns nullptr.
+        if (movedFrom_) return nullptr;
         for (const Widget* w = this; w; w = w->parent_) {
             if (w->owner_) return w->owner_;
         }
         return nullptr;
     }
 
-    void Widget::CloseWindow()     { if (Window* w = window()) w->Close(); }    void Widget::ShowWindow()      { if (Window* w = window()) w->Show(); }
-    void Widget::HideWindow()      { if (Window* w = window()) w->Hide(); }
-    void Widget::MinimizeWindow()  { if (Window* w = window()) w->Minimize(); }
-    void Widget::MaximizeWindow()  { if (Window* w = window()) w->Maximize(); }
-    void Widget::RestoreWindow()   { if (Window* w = window()) w->Restore(); }
+    void Widget::CloseWindow() {
+        if (rejectIfMovedFrom(__func__)) return;
+        if (Window* w = window()) w->Close();
+    }
+    void Widget::ShowWindow() {
+        if (rejectIfMovedFrom(__func__)) return;
+        if (Window* w = window()) w->Show();
+    }
+    void Widget::HideWindow() {
+        if (rejectIfMovedFrom(__func__)) return;
+        if (Window* w = window()) w->Hide();
+    }
+    void Widget::MinimizeWindow() {
+        if (rejectIfMovedFrom(__func__)) return;
+        if (Window* w = window()) w->Minimize();
+    }
+    void Widget::MaximizeWindow() {
+        if (rejectIfMovedFrom(__func__)) return;
+        if (Window* w = window()) w->Maximize();
+    }
+    void Widget::RestoreWindow() {
+        if (rejectIfMovedFrom(__func__)) return;
+        if (Window* w = window()) w->Restore();
+    }
 
     void Widget::SetWindowTitle(const std::string& title) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (Window* w = window()) w->SetTitle(title);
     }
     void Widget::SetWindowIcon(const std::string& path) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (Window* w = window()) w->SetWindowIcon(path);
     }
     void Widget::SetWindowIconFromResource(int resId) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (Window* w = window()) w->SetWindowIconFromResource(resId);
     }
 
     void Widget::SetWindowSize(int w, int h) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (Window* win = window()) win->SetSize(w, h);
     }
     void Widget::SetWindowPosition(int x, int y) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (Window* win = window()) win->SetPosition(x, y);
     }
     void Widget::SetWindowMinimumSize(int w, int h) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (Window* win = window()) win->SetMinimumSize(w, h);
     }
     void Widget::SetWindowMaximumSize(int w, int h) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (Window* win = window()) win->SetMaximumSize(w, h);
     }
     void Widget::GetWindowSize(int& w, int& h) const {
+        if (rejectIfMovedFrom(__func__)) { w = 0; h = 0; return; }
         if (Window* win = window()) win->GetClientSize(w, h);
         else { w = 0; h = 0; }
     }
-    int  Widget::GetWindowWidth() const  { return window() ? window()->width() : 0; }
-    int  Widget::GetWindowHeight() const { return window() ? window()->height() : 0; }
-    void Widget::AdjustWindowSize()      { if (Window* w = window()) w->adjustSize(); }
-    void Widget::CenterWindowOnScreen()  { if (Window* w = window()) w->CenterOnScreen(); }
+    int  Widget::GetWindowWidth() const  {
+        if (rejectIfMovedFrom(__func__)) return 0;
+        return window() ? window()->width() : 0;
+    }
+    int  Widget::GetWindowHeight() const {
+        if (rejectIfMovedFrom(__func__)) return 0;
+        return window() ? window()->height() : 0;
+    }
+    void Widget::AdjustWindowSize() {
+        if (rejectIfMovedFrom(__func__)) return;
+        if (Window* w = window()) w->adjustSize();
+    }
+    void Widget::CenterWindowOnScreen() {
+        if (rejectIfMovedFrom(__func__)) return;
+        if (Window* w = window()) w->CenterOnScreen();
+    }
 
     void Widget::SetWindowResizable(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (Window* w = window()) w->SetResizable(on);
     }
     void Widget::SetWindowBorderless(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (Window* w = window()) w->SetBorderless(on);
     }
     void Widget::SetWindowBorderlessResizable(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (Window* w = window()) w->SetBorderlessResizable(on);
     }
     void Widget::SetWindowTitleBarVisible(bool visible) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (Window* w = window()) w->SetTitleBarVisible(visible);
     }
     void Widget::SetWindowTopmost(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (Window* w = window()) w->SetTopmost(on);
     }
     void Widget::SetWindowFullscreen(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (Window* w = window()) w->SetFullscreen(on);
     }
     bool Widget::IsWindowFullscreen() const {
+        if (rejectIfMovedFrom(__func__)) return false;
         return window() ? window()->IsFullscreen() : false;
     }
     void Widget::SetWindowRoundedCorners(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (Window* w = window()) w->SetRoundedCorners(on);
     }
     bool Widget::IsWindowRoundedCorners() const {
+        if (rejectIfMovedFrom(__func__)) return false;
         return window() ? window()->IsRoundedCorners() : false;
     }
     void Widget::StartWindowDrag() {
+        if (rejectIfMovedFrom(__func__)) return;
         if (Window* w = window()) w->StartWindowDrag();
     }
 
     void Widget::RequestWindowRedraw() const {
+        if (rejectIfMovedFrom(__func__)) return;
         paintDirty_ = true;
         BumpPaintDirtyEpoch();
         if (Window* w = window()) w->requestFrameOnly(this);
     }
 
     void Widget::InvalidatePaint() const {
+        if (rejectIfMovedFrom(__func__)) return;
         paintDirty_ = true;
         BumpPaintDirtyEpoch();
     }
@@ -327,15 +531,18 @@ namespace Kit {
     void PaintCacheAccess::SetTimed(const Widget& w, bool v) { w.paintTimed_ = v; }
 
     void Widget::requestFocus() {
+        if (rejectIfMovedFrom(__func__)) return;
         if (Window* w = window()) w->setFocusedWidget(this);
     }
 
     void Widget::clearFocus() {
+        if (rejectIfMovedFrom(__func__)) return;
         if (!focused_) return;
         if (Window* w = window()) w->setFocusedWidget(nullptr);
     }
 
     Widget::FilterId Widget::InstallEventFilter(EventFilter& filter) {
+        if (rejectIfMovedFrom(__func__)) return 0;
         for (const FilterSlot& slot : filters_) {
             if (slot.filter == &filter) return slot.id;
         }
@@ -347,6 +554,7 @@ namespace Kit {
     }
 
     void Widget::RemoveEventFilter(FilterId id) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (id == 0) return;
         detachEventFilter(id);
     }
@@ -383,8 +591,13 @@ namespace Kit {
     }
 
     void Widget::RemoveWidget(Widget& child) {
+        if (rejectIfMovedFrom(__func__)) return;
         checkTreeMutationThread();
-        if (Window* win = window()) PurgeLayoutCallbacks(win, child);
+        if (&child == this) return;
+        if (Window* win = window()) {
+            win->DetachSubtree(child);
+            PurgeLayoutCallbacks(win, child);
+        }
         auto& v = children_;
         v.erase(std::remove(v.begin(), v.end(), &child), v.end());
         if (child.parent_ == this) child.parent_ = nullptr;
@@ -398,6 +611,7 @@ namespace Kit {
     }
 
     bool Widget::DestroyWidget(Widget& child) {
+        if (rejectIfMovedFrom(__func__)) return false;
         bool ownedHere = false;
         for (const std::unique_ptr<Widget>& p : owned_) {
             if (p.get() == &child) { ownedHere = true; break; }
@@ -409,6 +623,7 @@ namespace Kit {
     }
 
     void Widget::ClearChildren() {
+        if (rejectIfMovedFrom(__func__)) return;
         if (children_.empty() && owned_.empty()) return;
 
         if (Window* win = window()) {
@@ -429,12 +644,15 @@ namespace Kit {
     }
 
     std::unique_ptr<Widget> Widget::releaseChild(Widget& child) {
+        if (rejectIfMovedFrom(__func__)) return nullptr;
         checkTreeMutationThread();
+        if (&child == this) return nullptr;
         auto& owned = owned_;
         for (auto it = owned.begin(); it != owned.end(); ++it) {
             if (it->get() != &child) continue;
 
             if (Window* win = window()) {
+                win->DetachSubtree(child);
                 PurgeLayoutCallbacks(win, child);
                 for (Widget* f = win->focusedWidget(); f; f = f->parent()) {
                     if (f == &child) { win->setFocusedWidget(nullptr); break; }
@@ -456,7 +674,45 @@ namespace Kit {
     }
 
     Widget& Widget::adoptChild(std::unique_ptr<Widget> p) {
+        if (rejectIfMovedFrom(__func__)) return *this;
+        checkTreeMutationThread();
+        if (!p) {
+            reportTreeViolationNull("null", *this);
+            return *this;
+        }
         Widget& ref = *p;
+        bool isAncestor = (&ref == this);
+        if (!isAncestor) {
+            for (Widget* a = this; a; a = a->parent_) {
+                if (a == &ref) { isAncestor = true; break; }
+            }
+        }
+        if (isAncestor) {
+            reportTreeViolation((&ref == this) ? "self" : "cycle", *this, ref);
+            p.release();   // never delete self or an ancestor
+            return *this;
+        }
+        if (ref.movedFrom_) {
+            reportTreeViolation("moved-from", *this, ref);
+            return *this;
+        }
+        if (ref.parent_ == this ||
+            std::find(children_.begin(), children_.end(), &ref) != children_.end()) {
+            reportTreeViolation("duplicate", *this, ref);
+            p.release();   // the widget is already owned by this tree
+            return *this;
+        }
+        if (ref.parent_ != nullptr) {
+            reportTreeViolation("existing-parent", *this, ref);
+            p.release();   // the widget is owned by another parent
+            return *this;
+        }
+        if (ref.owner_ != nullptr) {
+            reportTreeViolation("attached-to-window", *this, ref);
+            p.release();   // the widget is owned by a window
+            return *this;
+        }
+
         ref.parent_ = this;
         children_.push_back(&ref);
         owned_.push_back(std::move(p));
@@ -541,10 +797,22 @@ namespace Kit {
     }
 
     void Widget::SetFillWindow(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         fillWindow_ = on;
     }
 
     void Widget::notifyLayoutInputChanged() {
+        if (movedFrom_) return;
+        if (!parent_) {
+            if (Window* win = window(); win && win->hostUnavailable()) {
+                const std::string type = DemangleTypeName(typeid(*this));
+                if (DefenseLogOnce("lifetime:state:" + type)) {
+                    ZEKIT_LOGD("widget",
+                        "DEF_LIFETIME widget state/data changed on a closed or destroying window "
+                        "(type=%s); change accepted, redraw/layout dropped", type.c_str());
+                }
+            }
+        }
         // L3：上行传播只标脏/登记回调，窗口侧动作（布局轮推进/帧请求/hover 重同步）
         // 整条传播只做一次；窗口定位惰性化——只有未被 laying_/propagating_ 门过滤的
         // 层级才真正做一次 window() 上行查找（布局写回路径整条链被门过滤，零额外开销）。
@@ -567,6 +835,7 @@ namespace Kit {
     }
 
     void Widget::SetPosition(float x, float y) {
+        if (rejectIfMovedFrom(__func__)) return;
         // 静默覆盖提示：父容器是布局容器时，位置每轮都会被排版结果重写（与 SetSize 交叉轴被 Stretch 覆盖同类）。
         // 只提示一次，不改变布局结果。
         if (parent_ && parent_->arrangesChildren() && (x_ != x || y_ != y)) {
@@ -608,6 +877,9 @@ namespace Kit {
     }
 
     void Widget::SetSize(float width, float height) {
+        if (rejectIfMovedFrom(__func__)) return;
+        width = sanitizeDimension(*this, width, __func__, "width");
+        height = sanitizeDimension(*this, height, __func__, "height");
         const float ow = w_, oh = h_;
         w_ = width;
         h_ = height;
@@ -619,24 +891,29 @@ namespace Kit {
     }
 
     void Widget::SetGeometry(float x, float y, float width, float height) {
+        if (rejectIfMovedFrom(__func__)) return;
         x_ = x;
         y_ = y;
         SetSize(width, height);
     }
 
     void Widget::SetX(float x) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (x_ == x) return;
         x_ = x;
         notifyLayoutInputChanged();
     }
 
     void Widget::SetY(float y) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (y_ == y) return;
         y_ = y;
         notifyLayoutInputChanged();
     }
 
     void Widget::SetWidth(float width) {
+        if (rejectIfMovedFrom(__func__)) return;
+        width = sanitizeDimension(*this, width, __func__, "width");
         const float ow = w_;
         w_ = width;
         clampSize();
@@ -646,6 +923,8 @@ namespace Kit {
     }
 
     void Widget::SetHeight(float height) {
+        if (rejectIfMovedFrom(__func__)) return;
+        height = sanitizeDimension(*this, height, __func__, "height");
         const float oh = h_;
         h_ = height;
         clampSize();
@@ -654,12 +933,25 @@ namespace Kit {
         notifyLayoutInputChanged();
     }
 
-    float Widget::x() const { return x_; }
-    float Widget::y() const { return y_; }
-    float Widget::width() const { return w_; }
-    float Widget::height() const { return h_; }
+    float Widget::x() const {
+        if (rejectIfMovedFrom(__func__)) return 0.0f;
+        return x_;
+    }
+    float Widget::y() const {
+        if (rejectIfMovedFrom(__func__)) return 0.0f;
+        return y_;
+    }
+    float Widget::width() const {
+        if (rejectIfMovedFrom(__func__)) return 0.0f;
+        return w_;
+    }
+    float Widget::height() const {
+        if (rejectIfMovedFrom(__func__)) return 0.0f;
+        return h_;
+    }
 
     float Widget::prefWidth() const {
+        if (rejectIfMovedFrom(__func__)) return 0.0f;
         float v = prefW_;
         if (v < minW_) v = minW_;
         if (v > maxW_) v = maxW_;
@@ -667,6 +959,7 @@ namespace Kit {
     }
 
     float Widget::prefHeight() const {
+        if (rejectIfMovedFrom(__func__)) return 0.0f;
         float v = prefH_;
         if (v < minH_) v = minH_;
         if (v > maxH_) v = maxH_;
@@ -674,6 +967,7 @@ namespace Kit {
     }
 
     bool Widget::AutoSize() {
+        if (rejectIfMovedFrom(__func__)) return false;
         if (prefW_ > 0.0f && prefH_ > 0.0f) return false;
 
         const float ow = w_, oh = h_;
@@ -723,8 +1017,9 @@ namespace Kit {
     }
 
     void Widget::SetMinSize(float minWidth, float minHeight) {
-        const float nw = (minWidth  > 0.0f) ? minWidth  : 0.0f;
-        const float nh = (minHeight > 0.0f) ? minHeight : 0.0f;
+        if (rejectIfMovedFrom(__func__)) return;
+        const float nw = (std::isfinite(minWidth)  && minWidth  > 0.0f) ? std::min(minWidth,  65536.0f) : 0.0f;
+        const float nh = (std::isfinite(minHeight) && minHeight > 0.0f) ? std::min(minHeight, 65536.0f) : 0.0f;
         if (minW_ == nw && minH_ == nh) return;
 
         minW_ = nw;
@@ -738,8 +1033,9 @@ namespace Kit {
     }
 
     void Widget::SetMaxSize(float maxWidth, float maxHeight) {
-        const float nw = (maxWidth  > 0.0f) ? maxWidth  : FLT_MAX;
-        const float nh = (maxHeight > 0.0f) ? maxHeight : FLT_MAX;
+        if (rejectIfMovedFrom(__func__)) return;
+        const float nw = (std::isfinite(maxWidth)  && maxWidth  > 0.0f) ? maxWidth  : FLT_MAX;
+        const float nh = (std::isfinite(maxHeight) && maxHeight > 0.0f) ? maxHeight : FLT_MAX;
         if (maxW_ == nw && maxH_ == nh) return;
 
         maxW_ = nw;
@@ -753,7 +1049,8 @@ namespace Kit {
     }
 
     void Widget::SetMinWidth(float w) {
-        const float v = (w > 0.0f) ? w : 0.0f;
+        if (rejectIfMovedFrom(__func__)) return;
+        const float v = (std::isfinite(w) && w > 0.0f) ? std::min(w, 65536.0f) : 0.0f;
         if (minW_ == v) return;
         minW_ = v;
         if (maxW_ < minW_) maxW_ = minW_;
@@ -762,7 +1059,8 @@ namespace Kit {
     }
 
     void Widget::SetMinHeight(float h) {
-        const float v = (h > 0.0f) ? h : 0.0f;
+        if (rejectIfMovedFrom(__func__)) return;
+        const float v = (std::isfinite(h) && h > 0.0f) ? std::min(h, 65536.0f) : 0.0f;
         if (minH_ == v) return;
         minH_ = v;
         if (maxH_ < minH_) maxH_ = minH_;
@@ -771,7 +1069,8 @@ namespace Kit {
     }
 
     void Widget::SetMaxWidth(float w) {
-        const float v = (w > 0.0f) ? w : FLT_MAX;
+        if (rejectIfMovedFrom(__func__)) return;
+        const float v = (std::isfinite(w) && w > 0.0f) ? w : FLT_MAX;
         if (maxW_ == v) return;
         maxW_ = v;
         if (minW_ > maxW_) minW_ = maxW_;
@@ -780,7 +1079,8 @@ namespace Kit {
     }
 
     void Widget::SetMaxHeight(float h) {
-        const float v = (h > 0.0f) ? h : FLT_MAX;
+        if (rejectIfMovedFrom(__func__)) return;
+        const float v = (std::isfinite(h) && h > 0.0f) ? h : FLT_MAX;
         if (maxH_ == v) return;
         maxH_ = v;
         if (minH_ > maxH_) minH_ = maxH_;
@@ -788,12 +1088,25 @@ namespace Kit {
         notifyLayoutInputChanged();
     }
 
-    float Widget::minWidth() const { return minW_; }
-    float Widget::maxWidth() const { return maxW_; }
-    float Widget::minHeight() const { return minH_; }
-    float Widget::maxHeight() const { return maxH_; }
+    float Widget::minWidth() const {
+        if (rejectIfMovedFrom(__func__)) return 0.0f;
+        return minW_;
+    }
+    float Widget::maxWidth() const {
+        if (rejectIfMovedFrom(__func__)) return FLT_MAX;
+        return maxW_;
+    }
+    float Widget::minHeight() const {
+        if (rejectIfMovedFrom(__func__)) return 0.0f;
+        return minH_;
+    }
+    float Widget::maxHeight() const {
+        if (rejectIfMovedFrom(__func__)) return FLT_MAX;
+        return maxH_;
+    }
 
     void Widget::SetMargin(float left, float top, float right, float bottom) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (margin_.left == left && margin_.top == top &&
             margin_.right == right && margin_.bottom == bottom) return;
         margin_ = { left, top, right, bottom };
@@ -801,6 +1114,7 @@ namespace Kit {
     }
 
     void Widget::SetMargin(float horizontal, float vertical) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (margin_.left == horizontal && margin_.top == vertical &&
             margin_.right == horizontal && margin_.bottom == vertical) return;
         margin_ = { horizontal, vertical, horizontal, vertical };
@@ -808,13 +1122,15 @@ namespace Kit {
     }
 
     void Widget::SetFlexGrow(float grow) {
-        const float v = (grow > 0.0f) ? grow : 0.0f;
+        if (rejectIfMovedFrom(__func__)) return;
+        const float v = (std::isfinite(grow) && grow > 0.0f) ? grow : 0.0f;
         if (flexGrow_ == v) return;
         flexGrow_ = v;
         notifyLayoutInputChanged();
     }
 
     void Widget::SetAlignSelf(AlignItems a) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (hasAlignSelf_ && alignSelf_ == a) return;
         alignSelf_ = a;
         hasAlignSelf_ = true;
@@ -822,6 +1138,7 @@ namespace Kit {
     }
 
     void Widget::ClearAlignSelf() {
+        if (rejectIfMovedFrom(__func__)) return;
         if (!hasAlignSelf_) return;
 
         alignSelf_ = AlignItems::Stretch;
@@ -830,6 +1147,7 @@ namespace Kit {
     }
 
     void Widget::SetAcceptFileDrop(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (acceptFileDrop_ == on) return;
         acceptFileDrop_ = on;
         if (on) {
@@ -839,6 +1157,7 @@ namespace Kit {
     }
 
     void Widget::SetUseGlobalStyle(bool use) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (useGlobalStyle_ == use) return;
         useGlobalStyle_ = use;
 
@@ -853,6 +1172,7 @@ namespace Kit {
     }
 
     void Widget::SetStyleTag(std::type_index tag) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (styleTag_ == tag && useGlobalStyle_) return;
         styleTag_ = tag;
         useGlobalStyle_ = true;      // "use this style" implies "use the global table"
@@ -864,6 +1184,7 @@ namespace Kit {
     }
 
     void Widget::ClearStyle() {
+        if (rejectIfMovedFrom(__func__)) return;
         if (!hasStyleTag()) return;
         styleTag_ = std::type_index(typeid(void));
 
@@ -874,6 +1195,7 @@ namespace Kit {
     }
 
     void Widget::PushGlobalGeometry() {
+        if (rejectIfMovedFrom(__func__)) return;
         if (geoOverridden_) return;
 
         // Save the size intent as it was BEFORE the override. prefW_/prefH_ are
@@ -889,6 +1211,7 @@ namespace Kit {
     }
 
     void Widget::PopGlobalGeometry() {
+        if (rejectIfMovedFrom(__func__)) return;
         if (!geoOverridden_) return;
         geoOverridden_ = false;
 

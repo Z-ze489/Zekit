@@ -18,26 +18,32 @@ namespace Kit {
     }
 
     void Button::SetOnPress(Action handler) {
+        if (rejectIfMovedFrom(__func__)) return;
         onPress_ = std::move(handler);
     }
 
     void Button::SetOnPress(SelfAction handler) {
+        if (rejectIfMovedFrom(__func__)) return;
         selfOnPress_ = std::move(handler);
     }
 
     void Button::SetOnRelease(Action handler) {
+        if (rejectIfMovedFrom(__func__)) return;
         onRelease_ = std::move(handler);
     }
 
     void Button::SetOnRelease(SelfAction handler) {
+        if (rejectIfMovedFrom(__func__)) return;
         selfOnRelease_ = std::move(handler);
     }
 
     void Button::SetOnClick(Action handler) {
+        if (rejectIfMovedFrom(__func__)) return;
         onClick_ = std::move(handler);
     }
 
     void Button::SetOnClick(SelfAction handler) {
+        if (rejectIfMovedFrom(__func__)) return;
         selfOnClick_ = std::move(handler);
     }
 
@@ -84,24 +90,28 @@ namespace Kit {
     }
 
     void Button::Activate() {
+        if (rejectIfMovedFrom(__func__)) return;
         if (!isEnabled()) return;
         if (onClick_)     onClick_();
         if (selfOnClick_) selfOnClick_(*this);
     }
 
     void Button::SetImage(std::string path) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         iconPath_ = std::move(path);
         RequestWindowRedraw();
     }
 
     void Button::SetIconPosition(IconPosition pos) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         iconPos_ = pos;
         RequestWindowRedraw();
     }
 
     void Button::SetIconSize(float w, float h) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         iconW_ = (w > 0.0f) ? w : 0.0f;
         iconH_ = (h > 0.0f) ? h : 0.0f;
@@ -109,18 +119,21 @@ namespace Kit {
     }
 
     void Button::SetIconSpacing(float gap) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         iconGap_ = (gap > 0.0f) ? gap : 0.0f;
         RequestWindowRedraw();
     }
 
     void Button::SetIconDrawMode(BgImageDrawMode mode) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         iconMode_ = mode;
         RequestWindowRedraw();
     }
 
     void Button::SetIconTint(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
         markStyled();
         iconTint_ = c;
         RequestWindowRedraw();
