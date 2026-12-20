@@ -29,6 +29,7 @@ set(ZEKIT_SRC  "${CMAKE_CURRENT_LIST_DIR}/../Zekit")
 set(ZEKIT_INC  "${CMAKE_CURRENT_LIST_DIR}/../inc")
 set(ZEKIT_INC3 "${CMAKE_CURRENT_LIST_DIR}/../inc/Include")
 set(ZEKIT_FT   "${ZEKIT_SRC}/third_party/freetype-2.14.1")
+set(ZEKIT_WEBP "${ZEKIT_SRC}/third_party/libwebp")
 
 # ---------------------------------------------------------------------
 #  Platform-only .cpp files (names relative to Zekit/)
@@ -193,5 +194,55 @@ function(zekit_freetype_sources out_var)
         message(WARNING "FreeType module count is ${_n} (expected 43) - check the _mods table in cmake/ZekitSources.cmake")
     endif()
 
+    set(${out_var} ${_out} PARENT_SCOPE)
+endfunction()
+
+
+# ---------------------------------------------------------------------
+#  zekit_webp_sources(<out_var>)
+# ---------------------------------------------------------------------
+#  Decode-only subset of libwebp 1.4.0: src/dec, src/dsp (decoder and
+#  cross-cutting DSP files only), src/utils (common + decoder utilities) and
+#  (demux is not needed: the wrapper parses RIFF/ANMF itself and reports the
+#  animation frame count). Encoder sources and encoder-only DSP/utils files
+#  are not vendored.
+function(zekit_webp_sources out_var)
+    set(_out "")
+    foreach(_f
+        dec/alpha_dec.c dec/buffer_dec.c dec/frame_dec.c dec/idec_dec.c
+        dec/io_dec.c dec/quant_dec.c dec/tree_dec.c dec/vp8_dec.c
+        dec/vp8l_dec.c dec/webp_dec.c
+
+        dsp/alpha_processing.c dsp/cpu.c dsp/dec.c dsp/dec_clip_tables.c
+        dsp/filters.c dsp/lossless.c dsp/rescaler.c dsp/upsampling.c
+        dsp/yuv.c
+        dsp/alpha_processing_sse2.c dsp/dec_sse2.c dsp/filters_sse2.c
+        dsp/lossless_sse2.c dsp/rescaler_sse2.c dsp/upsampling_sse2.c
+        dsp/yuv_sse2.c
+        dsp/alpha_processing_sse41.c dsp/dec_sse41.c
+        dsp/lossless_sse41.c dsp/upsampling_sse41.c dsp/yuv_sse41.c
+        dsp/alpha_processing_neon.c dsp/dec_neon.c dsp/filters_neon.c
+        dsp/lossless_neon.c dsp/rescaler_neon.c dsp/upsampling_neon.c
+        dsp/yuv_neon.c
+        dsp/dec_msa.c dsp/filters_msa.c dsp/lossless_msa.c
+        dsp/rescaler_msa.c dsp/upsampling_msa.c
+        dsp/dec_mips32.c dsp/rescaler_mips32.c dsp/yuv_mips32.c
+        dsp/alpha_processing_mips_dsp_r2.c dsp/dec_mips_dsp_r2.c
+        dsp/filters_mips_dsp_r2.c dsp/lossless_mips_dsp_r2.c
+        dsp/rescaler_mips_dsp_r2.c dsp/upsampling_mips_dsp_r2.c
+        dsp/yuv_mips_dsp_r2.c
+
+        utils/bit_reader_utils.c utils/color_cache_utils.c
+        utils/filters_utils.c utils/huffman_utils.c utils/palette.c
+        utils/quant_levels_dec_utils.c utils/rescaler_utils.c
+        utils/random_utils.c utils/thread_utils.c utils/utils.c
+    )
+        list(APPEND _out "${ZEKIT_WEBP}/src/${_f}")
+    endforeach()
+
+    list(LENGTH _out _n)
+    if(NOT _n EQUAL 63)
+        message(WARNING "libwebp decoder source count is ${_n} (expected 63) - check zekit_webp_sources")
+    endif()
     set(${out_var} ${_out} PARENT_SCOPE)
 endfunction()

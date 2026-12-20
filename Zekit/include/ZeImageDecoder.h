@@ -40,7 +40,8 @@ namespace Kit {
         Pnm,
         Hdr,
         Psd,
-        Svg
+        Svg,
+        Webp
     };
 
     // Lower-case name for logs and error text: "png", "jpeg", ... "unknown".
@@ -96,6 +97,11 @@ namespace Kit {
 
         // Color substituted for SVG "currentColor" (vector formats only).
         Color4f tint{ 0.0f, 0.0f, 0.0f, 1.0f };
+
+        // Optional output: number of frames in the source animation (1 for
+        // still images). Written by animated formats (WebP) on success;
+        // untouched for formats without animation support.
+        uint32_t* frameCount = nullptr;
     };
 
     // Header information of an image, obtainable without decoding any pixel.
@@ -106,6 +112,7 @@ namespace Kit {
         uint32_t channels = 0;  // channels in the file, palette entries not expanded
         uint32_t bitDepth = 0;  // bits per channel in the file
         bool interlaced = false;
+        uint32_t frameCount = 1; // frames in an animation; 1 for still images
     };
 
     // Decoding entry points.

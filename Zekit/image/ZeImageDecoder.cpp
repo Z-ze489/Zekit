@@ -39,6 +39,7 @@ const char* FormatName(ImageFormat format) {
         case ImageFormat::Hdr: return "hdr";
         case ImageFormat::Psd: return "psd";
         case ImageFormat::Svg: return "svg";
+        case ImageFormat::Webp: return "webp";
         default: return "unknown";
     }
 }
@@ -205,6 +206,8 @@ ImageFormat ImageDecoder::Sniff(const uint8_t* data, std::size_t size) {
     if (startsWith("qoif", 4)) return ImageFormat::Qoi;
     if (startsWith("DDS ", 4)) return ImageFormat::Dds;
     if (startsWith("8BPS", 4)) return ImageFormat::Psd;
+    if (size >= 12 && std::memcmp(data, "RIFF", 4) == 0 &&
+        std::memcmp(data + 8, "WEBP", 4) == 0) return ImageFormat::Webp;
     
     if (size >= 10 && std::memcmp(data, "#?RADIANCE", 10) == 0) return ImageFormat::Hdr;
     if (startsWith("#?RGBE", 6)) return ImageFormat::Hdr;
@@ -278,6 +281,23 @@ bool DecodeSvgBitmap(const uint8_t* data, std::size_t size,
     return true;
 }
 
+bool DecodeWebpBitmap(const uint8_t* data, std::size_t size,
+                      const ImageDecodeOptions& options, Bitmap& out, std::string& error) {
+    std::vector<uint8_t> rgba;
+    int w = 0, h = 0;
+    if (!Kit::detail::DecodeWebp(data, size, options, rgba, w, h, error)) return false;
+    if (w <= 0 || h <= 0 || rgba.size() != std::size_t(w) * std::size_t(h) * 4u) {
+        error = "bad webp decoder output";
+        return false;
+    }
+    out.width = static_cast<uint32_t>(w);
+    out.height = static_cast<uint32_t>(h);
+    out.format = PixelFormat::RGBA8888;
+    out.stride = out.width * 4;
+    out.pixels = std::move(rgba);
+    return true;
+}
+
 const Codec kCodecs[] = {
     {ImageFormat::Png, &Kit::detail::DecodePng, &Kit::detail::ProbePng},
     {ImageFormat::Jpeg, &Kit::detail::DecodeJpeg, &Kit::detail::ProbeJpeg},
@@ -290,6 +310,7 @@ const Codec kCodecs[] = {
     {ImageFormat::Hdr, &Kit::detail::DecodeHdr, &Kit::detail::ProbeHdr},
     {ImageFormat::Psd, &Kit::detail::DecodePsd, &Kit::detail::ProbePsd},
     {ImageFormat::Svg, &DecodeSvgBitmap, &Kit::detail::ProbeSvg},
+    {ImageFormat::Webp, &DecodeWebpBitmap, &Kit::detail::ProbeWebp},
 };
 
 const Codec* FindCodec(ImageFormat format) {
@@ -429,11 +450,49 @@ bool ImageDecoder::DecodeFile(std::string_view path, const ImageDecodeOptions& o
     // .svg is an explicit hint: try the vector decoder even when <svg> is
     // pushed past the 1 KB content-sniff window.
     bool svgExt = false;
+    bool webpExt = false;
     if (path.size() >= 4) {
         const std::string_view tail = path.substr(path.size() - 4);
         char e0 = tail[0], e1 = tail[1], e2 = tail[2], e3 = tail[3];
         auto lower = [](char c) { return (c >= 'A' && c <= 'Z') ? char(c - 'A' + 'a') : c; };
         svgExt = lower(e0) == '.' && lower(e1) == 's' && lower(e2) == 'v' && lower(e3) == 'g';
+    }
+    if (path.size() >= 5) {
+        const std::string_view tail = path.substr(path.size() - 5);
+        auto lower = [](char c) { return (c >= 'A' && c <= 'Z') ? char(c - 'A' + 'a') : c; };
+        webpExt = lower(tail[0]) == '.' && lower(tail[1]) == 'w' &&
+                  lower(tail[2]) == 'e' && lower(tail[3]) == 'b' &&
+                  lower(tail[4]) == 'p';
+    }
+    if (webpExt && DetectFormat(file.data(), file.size()) != ImageFormat::Webp) {
+        try {
+            if (!DecodeWebpBitmap(file.data(), file.size(), options, out, err)) {
+                out.Reset();
+                return false;
+            }
+            if (out.empty()) {
+                err = "decoded image is empty";
+                out.Reset();
+                return false;
+            }
+            if (options.want != PixelFormat::None && out.format != options.want) {
+                if (!out.ConvertTo(options.want)) {
+                    err = "cannot convert to the requested pixel format";
+                    out.Reset();
+                    return false;
+                }
+            }
+            if (options.flipVertical) out.FlipVertical();
+            return true;
+        } catch (const std::bad_alloc&) {
+            err = "out of memory while decoding";
+            out.Reset();
+            return false;
+        } catch (const std::length_error&) {
+            err = "image dimensions are out of range";
+            out.Reset();
+            return false;
+        }
     }
     if (svgExt && DetectFormat(file.data(), file.size()) != ImageFormat::Svg) {
         try {
@@ -509,6 +568,24 @@ bool ImageDecoder::ProbeFile(std::string_view path, ImageInfo& info, std::string
 
     std::vector<uint8_t> file;
     if (!ReadWholeFile(path, file, err)) return false;
+
+    bool webpExt = false;
+    if (path.size() >= 5) {
+        const std::string_view tail = path.substr(path.size() - 5);
+        auto lower = [](char c) { return (c >= 'A' && c <= 'Z') ? char(c - 'A' + 'a') : c; };
+        webpExt = lower(tail[0]) == '.' && lower(tail[1]) == 'w' &&
+                  lower(tail[2]) == 'e' && lower(tail[3]) == 'b' &&
+                  lower(tail[4]) == 'p';
+    }
+    if (webpExt && DetectFormat(file.data(), file.size()) != ImageFormat::Webp) {
+        info = ImageInfo{};
+        info.format = ImageFormat::Webp;
+        if (!Kit::detail::ProbeWebp(file.data(), file.size(), info)) {
+            err = "bad webp header";
+            return false;
+        }
+        return true;
+    }
     return Probe(file.data(), file.size(), info, &err);
 }
 

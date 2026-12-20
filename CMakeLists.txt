@@ -129,6 +129,27 @@ else()
 endif()
 
 # =====================================================================
+#  Third party: libwebp 1.4.0 (decode-only subset)
+# =====================================================================
+#  Vendored under Zekit/third_party/libwebp. Like FreeType, it is an OBJECT
+#  library spliced into the Zekit static archive so downstream links a single
+#  file with no libwebp dependency. Only the decoder, demuxer and the DSP /
+#  utility files they need are compiled; the encoder is not present.
+zekit_webp_sources(ZEKIT_WEBP_SOURCES)
+add_library(zekit_webp OBJECT ${ZEKIT_WEBP_SOURCES})
+target_include_directories(zekit_webp PRIVATE "${ZEKIT_WEBP}")
+if(MSVC)
+    target_compile_definitions(zekit_webp PRIVATE _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_WARNINGS)
+    target_compile_options(zekit_webp PRIVATE /w)
+else()
+    # WEBP_USE_THREAD guards libwebp's lazily initialized DSP tables with a
+    # pthread mutex, making concurrent first-time decodes race-free. The
+    # decoder itself is asked to run single-threaded per call.
+    target_compile_definitions(zekit_webp PRIVATE WEBP_USE_THREAD)
+    target_compile_options(zekit_webp PRIVATE -w)
+endif()
+
+# =====================================================================
 #  Zekit itself: Plat window layer + Kit widget layer + Rhi render layer
 # =====================================================================
 zekit_collect_sources(${ZEKIT_PLATFORM} ZEKIT_SOURCES)
@@ -141,6 +162,7 @@ set_target_properties(zekit PROPERTIES
     POSITION_INDEPENDENT_CODE ON)        # must be usable from shared libraries on Linux
 
 target_sources(zekit PRIVATE $<TARGET_OBJECTS:zekit_freetype>)
+target_sources(zekit PRIVATE $<TARGET_OBJECTS:zekit_webp>)
 
 # glad.c is C, not C++ (it relies on implicit void* conversions that are illegal
 # in C++). CMake picks the compiler by extension, so it can go straight into the

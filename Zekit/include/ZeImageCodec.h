@@ -10,6 +10,12 @@ namespace Kit {
 bool DecodeSvg(const uint8_t* data, std::size_t size, const ImageDecodeOptions& options,
                std::vector<uint8_t>& outRgba, int& outW, int& outH, std::string& error);
 
+// WebP entry point (same contract as detail::DecodeWebp; RGBA8888 output).
+// Decodes lossy, lossless and alpha; animated files decode their first frame
+// and report the source frame count through options.frameCount when non-null.
+bool DecodeWebp(const uint8_t* data, std::size_t size, const ImageDecodeOptions& options,
+                std::vector<uint8_t>& outRgba, int& outW, int& outH, std::string& error);
+
 namespace detail {
 
 // A codec always writes RGBA8888 and knows nothing about ImageDecodeOptions::want
@@ -59,6 +65,14 @@ bool ProbePsd(const uint8_t* data, std::size_t size, ImageInfo& info);
 bool DecodeSvg(const uint8_t* data, std::size_t size, const ImageDecodeOptions& options,
                std::vector<uint8_t>& outRgba, int& outW, int& outH, std::string& error);
 bool ProbeSvg(const uint8_t* data, std::size_t size, ImageInfo& info);
+
+// WebP codec (vendored libwebp decode subset). Always writes RGBA8888 into
+// outRgba (outW * outH * 4 bytes). options.targetWidth/targetHeight use
+// libwebp's built-in rescaling instead of a full-size decode followed by a
+// second copy.
+bool DecodeWebp(const uint8_t* data, std::size_t size, const ImageDecodeOptions& options,
+                std::vector<uint8_t>& outRgba, int& outW, int& outH, std::string& error);
+bool ProbeWebp(const uint8_t* data, std::size_t size, ImageInfo& info);
 
 // ---- shared helpers ----
 
