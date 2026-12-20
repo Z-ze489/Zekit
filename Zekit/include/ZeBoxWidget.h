@@ -132,6 +132,9 @@ namespace Kit {
         /// @brief Sets overall opacity (0 = fully transparent, 1 = opaque)
         void SetOpacity(float opacity);
 
+        /// @brief Current overall opacity (0..1); Widget::AnimateOpacity drives this value
+        float opacity() const override;
+
         /// @brief Sets the cursor shape on mouse hover; inherited from `Widget::SetCursor`.
         /// @note Not redeclared here: the cursor is widget-level semantics, so `Widget` is the single source of truth.
         /// Old code `box.SetCursor(c)` still works (inherited) and now actually changes the cursor.
@@ -158,6 +161,10 @@ namespace Kit {
         void OnMouseLeave() override;
 
     protected:
+        void setAnimatedOpacity(float value) override;
+        void setAnimatedColor(ColorTarget target, const Color4f& color) override;
+        Color4f animatedColor(ColorTarget target) const override;
+
         // Questions the derived class must answer.
 
         /// @brief Content paint hook (empty by default; pure box widgets Panel / Card need no code)

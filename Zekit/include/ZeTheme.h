@@ -790,6 +790,10 @@ namespace Kit {
         // 避免二次变淡且不改变既有控件基线。
         float disabledContentOpacity = 0.55f;
 
+        // Optional theme-side reduced-motion preference (default false). Windows apply it
+        // together with the OS preference; explicit SetReduceMotion(false) still wins.
+        bool reduceMotion = false;
+
         Color4f primary = Color4f::FromHex(0x2563EB);
         Color4f primaryHover = Color4f::FromHex(0x1D4ED8);
         Color4f primaryPress = Color4f::FromHex(0x1E40AF);

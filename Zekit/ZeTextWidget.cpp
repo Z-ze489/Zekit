@@ -222,6 +222,25 @@ namespace Kit {
         RequestWindowRedraw();
     }
 
+    void TextWidget::setAnimatedColor(ColorTarget target, const Color4f& color) {
+        if (rejectIfMovedFrom(__func__)) return;
+        if (target != ColorTarget::Text) {
+            BoxWidget::setAnimatedColor(target, color);
+            return;
+        }
+        snapColors();
+        textStyle_.colors.get(WidgetState::Normal).text = color;
+        markStyled();
+        InvalidatePaint();
+    }
+
+    Color4f TextWidget::animatedColor(ColorTarget target) const {
+        if (target == ColorTarget::Text) {
+            return textStyle_.colors.get(WidgetState::Normal).text;
+        }
+        return BoxWidget::animatedColor(target);
+    }
+
     const TextStyle& TextWidget::themeText(const Theme& t) const { return t.button.text; }
 
     void TextWidget::ApplyTheme(const Theme& t) {

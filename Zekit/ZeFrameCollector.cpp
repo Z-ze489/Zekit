@@ -17,6 +17,24 @@ namespace Kit {
         // 每层栈记录“压栈后的生效矩形”（已与下层求交），PopClip 可直接取新栈顶，O(1)。
         ClipRect raw = (w <= 0.f || h <= 0.f) ? ClipRect{ x, y, 0.f, 0.f }
                                              : ClipRect{ x, y, w, h };
+        if (xfDepth_ > 0) {
+            const Xf2D& m = xfStack_[xfDepth_ - 1];
+            const float xs[4] = { raw.x, raw.x + raw.w, raw.x + raw.w, raw.x };
+            const float ys[4] = { raw.y, raw.y, raw.y + raw.h, raw.y + raw.h };
+            float minX = 0.f, maxX = 0.f, minY = 0.f, maxY = 0.f;
+            for (int i = 0; i < 4; ++i) {
+                const float px = m.a * xs[i] + m.b * ys[i] + m.tx;
+                const float py = m.c * xs[i] + m.d * ys[i] + m.ty;
+                if (i == 0) { minX = maxX = px; minY = maxY = py; }
+                else {
+                    if (px < minX) minX = px;
+                    if (px > maxX) maxX = px;
+                    if (py < minY) minY = py;
+                    if (py > maxY) maxY = py;
+                }
+            }
+            raw = ClipRect{ minX, minY, maxX - minX, maxY - minY };
+        }
         if (clipStack_.empty()) {
             currentClip_ = raw;
             hasClip_ = true;
@@ -135,6 +153,60 @@ namespace Kit {
             for (int i = 0; i < count; ++i) out[i] = src[i];
             return count;
         }
+    }
+
+    void FrameCollector::PushTransform(float originX, float originY,
+        float scaleX, float scaleY, float rotationRadians) {
+        if (scaleX == 0.f && scaleY == 0.f) { scaleX = 1.f; scaleY = 1.f; }
+        const float cs = std::cos(rotationRadians);
+        const float sn = std::sin(rotationRadians);
+        const float a = cs * scaleX, b = -sn * scaleY;
+        const float c = sn * scaleX,  d = cs * scaleY;
+        Xf2D local;
+        local.a = a; local.b = b; local.c = c; local.d = d;
+        local.tx = originX - (a * originX + b * originY);
+        local.ty = originY - (c * originX + d * originY);
+        local.rotated = std::fabs(rotationRadians) > 1e-6f;
+
+        Xf2D out = local;
+        if (xfDepth_ > 0) {
+            const Xf2D& p = xfStack_[xfDepth_ - 1];
+            out.a = p.a * local.a + p.b * local.c;
+            out.b = p.a * local.b + p.b * local.d;
+            out.c = p.c * local.a + p.d * local.c;
+            out.d = p.c * local.b + p.d * local.d;
+            out.tx = p.a * local.tx + p.b * local.ty + p.tx;
+            out.ty = p.c * local.tx + p.d * local.ty + p.ty;
+            out.rotated = p.rotated || local.rotated;
+        }
+        if (xfDepth_ < kMaxTransformDepth)
+            xfStack_[xfDepth_++] = out;
+    }
+
+    void FrameCollector::PopTransform() {
+        if (xfDepth_ > 0) --xfDepth_;
+    }
+
+    void FrameCollector::ApplyCurrentTransform(UIVertex& v) const {
+        if (xfDepth_ <= 0) return;
+        const Xf2D& m = xfStack_[xfDepth_ - 1];
+        const float x = m.a * v.x + m.b * v.y + m.tx;
+        const float y = m.c * v.x + m.d * v.y + m.ty;
+        const float s = std::sqrt(std::fabs(m.a * m.d - m.b * m.c));
+        if (v.cx != 0.f || v.cy != 0.f || v.hw != 0.f || v.hh != 0.f || v.rad != 0.f) {
+            const float ccx = m.a * v.cx + m.b * v.cy + m.tx;
+            const float ccy = m.c * v.cx + m.d * v.cy + m.ty;
+            v.cx = ccx;
+            v.cy = ccy;
+            v.hw *= s;
+            v.hh *= s;
+            v.rad *= s;
+            if (m.rotated) {
+                v.cx = v.cy = v.hw = v.hh = v.rad = 0.f;
+            }
+        }
+        v.x = x;
+        v.y = y;
     }
 
     void FrameCollector::AddRect(float x, float y, float w, float h, const Color4f& c,
@@ -314,6 +386,13 @@ namespace Kit {
             return { cx + (p.x - cx) * kx, cy + (p.y - cy) * ky };
         };
 
+        auto makeV = [&](const Vec2& p) -> UIVertex {
+            const Vec2 q = mapP(p);
+            UIVertex v{ q.x, q.y, sc.r, sc.g, sc.b, sc.a, 0.f, 0.f, cx, cy, hw, hh, rad };
+            if (xfDepth_ > 0) ApplyCurrentTransform(v);
+            return v;
+        };
+
         if (hasClip_) {
             const float clx = currentClip_.x, cly = currentClip_.y;
             const float clw = currentClip_.w, clh = currentClip_.h;
@@ -324,22 +403,23 @@ namespace Kit {
             verts_.reserve(verts_.size() + geo.vertices.size());
 
             for (size_t i = 0; i + 2 < geo.indices.size(); i += 3) {
-                const Vec2 q0 = mapP(geo.vertices[geo.indices[i + 0]]);
-                const Vec2 q1 = mapP(geo.vertices[geo.indices[i + 1]]);
-                const Vec2 q2 = mapP(geo.vertices[geo.indices[i + 2]]);
+                const UIVertex v0 = makeV(geo.vertices[geo.indices[i + 0]]);
+                const UIVertex v1 = makeV(geo.vertices[geo.indices[i + 1]]);
+                const UIVertex v2 = makeV(geo.vertices[geo.indices[i + 2]]);
+                tri[0] = v0; tri[1] = v1; tri[2] = v2;
 
-                const float minX = std::min({ q0.x, q1.x, q2.x });
-                const float maxX = std::max({ q0.x, q1.x, q2.x });
-                const float minY = std::min({ q0.y, q1.y, q2.y });
-                const float maxY = std::max({ q0.y, q1.y, q2.y });
+                const float minX = std::min({ v0.x, v1.x, v2.x });
+                const float maxX = std::max({ v0.x, v1.x, v2.x });
+                const float minY = std::min({ v0.y, v1.y, v2.y });
+                const float maxY = std::max({ v0.y, v1.y, v2.y });
 
                 if (maxX <= clx || minX >= crx || maxY <= cly || minY >= cby) continue;
 
                 if (minX >= clx && maxX <= crx && minY >= cly && maxY <= cby) {
                     const uint32_t base = static_cast<uint32_t>(verts_.size());
-                    verts_.push_back({ q0.x, q0.y, sc.r, sc.g, sc.b, sc.a, 0.f, 0.f, cx, cy, hw, hh, rad });
-                    verts_.push_back({ q1.x, q1.y, sc.r, sc.g, sc.b, sc.a, 0.f, 0.f, cx, cy, hw, hh, rad });
-                    verts_.push_back({ q2.x, q2.y, sc.r, sc.g, sc.b, sc.a, 0.f, 0.f, cx, cy, hw, hh, rad });
+                    verts_.push_back(v0);
+                    verts_.push_back(v1);
+                    verts_.push_back(v2);
                     const uint32_t start = static_cast<uint32_t>(idx_.size());
                     idx_.push_back(base);
                     idx_.push_back(base + 1);
@@ -347,10 +427,6 @@ namespace Kit {
                     RegisterBatch(0u, false, start, 3);
                     continue;
                 }
-
-                tri[0] = { q0.x, q0.y, sc.r, sc.g, sc.b, sc.a, 0.f, 0.f, cx, cy, hw, hh, rad };
-                tri[1] = { q1.x, q1.y, sc.r, sc.g, sc.b, sc.a, 0.f, 0.f, cx, cy, hw, hh, rad };
-                tri[2] = { q2.x, q2.y, sc.r, sc.g, sc.b, sc.a, 0.f, 0.f, cx, cy, hw, hh, rad };
 
                 const int m = ClipPolygonToRect(tri, 3, clx, cly, clw, clh, clipped);
                 if (m < 3) continue;
@@ -373,8 +449,7 @@ namespace Kit {
 
         verts_.reserve(verts_.size() + geo.vertices.size());
         for (const Vec2& p : geo.vertices) {
-            const Vec2 q = mapP(p);
-            verts_.push_back({ q.x, q.y, sc.r, sc.g, sc.b, sc.a, 0.f, 0.f, cx, cy, hw, hh, rad });
+            verts_.push_back(makeV(p));
         }
 
         idx_.reserve(idx_.size() + geo.indices.size());
@@ -420,8 +495,10 @@ namespace Kit {
 
         const float op = CurrentOpacity();
         auto make = [&](const PlotVertex& v) -> UIVertex {
-            return UIVertex{ v.x + dx, v.y + dy, v.r, v.g, v.b, v.a * op,
-                             0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f };
+            UIVertex out{ v.x + dx, v.y + dy, v.r, v.g, v.b, v.a * op,
+                          0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f };
+            if (xfDepth_ > 0) ApplyCurrentTransform(out);
+            return out;
         };
 
         if (!hasClip_) {
@@ -730,7 +807,7 @@ namespace Kit {
         return true;
     }
 
-    void FrameCollector::AppendQuad(const UIVertex& a, const UIVertex& b,
+    void FrameCollector::AppendQuadRaw(const UIVertex& a, const UIVertex& b,
         const UIVertex& c, const UIVertex& d,
         uint32_t texture, bool isColor) {
         const uint32_t base = static_cast<uint32_t>(verts_.size());
@@ -746,11 +823,33 @@ namespace Kit {
         RegisterBatch(texture, isColor, start, 6);
     }
 
-    bool FrameCollector::AppendQuadClipped(const UIVertex& a, const UIVertex& b,
-        const UIVertex& c, const UIVertex& d,
+    void FrameCollector::AppendQuad(const UIVertex& a0, const UIVertex& b0,
+        const UIVertex& c0, const UIVertex& d0,
         uint32_t texture, bool isColor) {
+        if (xfDepth_ <= 0) {
+            AppendQuadRaw(a0, b0, c0, d0, texture, isColor);
+            return;
+        }
+        UIVertex a = a0, b = b0, c = c0, d = d0;
+        ApplyCurrentTransform(a);
+        ApplyCurrentTransform(b);
+        ApplyCurrentTransform(c);
+        ApplyCurrentTransform(d);
+        AppendQuadRaw(a, b, c, d, texture, isColor);
+    }
+
+    bool FrameCollector::AppendQuadClipped(const UIVertex& a0, const UIVertex& b0,
+        const UIVertex& c0, const UIVertex& d0,
+        uint32_t texture, bool isColor) {
+        UIVertex a = a0, b = b0, c = c0, d = d0;
+        if (xfDepth_ > 0) {
+            ApplyCurrentTransform(a);
+            ApplyCurrentTransform(b);
+            ApplyCurrentTransform(c);
+            ApplyCurrentTransform(d);
+        }
         if (!hasClip_) {
-            AppendQuad(a, b, c, d, texture, isColor);
+            AppendQuadRaw(a, b, c, d, texture, isColor);
             return true;
         }
 
@@ -766,7 +865,7 @@ namespace Kit {
             return false;
 
         if (minX >= cx && maxX <= cx + cw && minY >= cy && maxY <= cy + ch) {
-            AppendQuad(a, b, c, d, texture, isColor);
+            AppendQuadRaw(a, b, c, d, texture, isColor);
             return true;
         }
 
@@ -801,6 +900,7 @@ namespace Kit {
     void FrameCollector::Clear() {
         verts_.clear(); idx_.clear(); batches_.clear();
         opacityDepth_ = 0;
+        xfDepth_ = 0;
         clipStack_.clear();
         hasClip_ = false;
         currentClip_ = { 0, 0, 0, 0 };
@@ -819,6 +919,7 @@ namespace Kit {
         verts_.clear();
         idx_.clear();
         batches_.clear();
+        xfDepth_ = 0;
         clipStack_.clear();
         hasClip_ = false;
         currentClip_ = { 0, 0, 0, 0 };
@@ -867,17 +968,18 @@ namespace Kit {
         const uint32_t ibase = static_cast<uint32_t>(idx_.size());
 
         const float op = CurrentOpacity();
-        if (op >= 1.0f) {
+        if (op >= 1.0f && xfDepth_ <= 0) {
             verts_.insert(verts_.end(), f.verts.begin(), f.verts.end());
         } else {
-            // Cached fragments store unscaled colors; apply the active whole-widget opacity on append
-            // so toggling a disabled ancestor never needs to re-record descendant fragments.
+            // Cached fragments store unscaled colors; apply the active whole-widget opacity
+            // on append, and transform vertices when a widget transform is active.
             const std::size_t vn = f.verts.size();
             verts_.resize(vbase + vn);
             UIVertex* dst = verts_.data() + vbase;
             for (std::size_t i = 0; i < vn; ++i) {
                 UIVertex v = f.verts[i];
                 v.a *= op;
+                if (xfDepth_ > 0) ApplyCurrentTransform(v);
                 dst[i] = v;
             }
         }

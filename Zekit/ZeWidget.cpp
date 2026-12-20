@@ -116,6 +116,8 @@ namespace Kit {
     Widget::Widget(Widget&& other) noexcept
         : x_(other.x_), y_(other.y_), w_(other.w_), h_(other.h_)
         , prefW_(other.prefW_), prefH_(other.prefH_)
+        , animOpacity_(other.animOpacity_), animScale_(other.animScale_)
+        , animRotation_(other.animRotation_)
         , minW_(other.minW_), minH_(other.minH_)
         , maxW_(other.maxW_), maxH_(other.maxH_)
         // geoBase* / geoOverridden_ are declared before defaultW_ and the size-policy
@@ -199,6 +201,16 @@ namespace Kit {
         other.acceptFileDrop_ = false;
         other.paintDirty_ = true;
         other.paintTimed_ = false;
+        other.animOpacity_ = 1.0f;
+        other.animScale_ = 1.0f;
+        other.animRotation_ = 0.0f;
+        {
+            // Animations belong to the original object address; cancel rather than move.
+            auto oldAnims = std::move(other.animations_);
+            other.animations_.clear();
+            for (auto& entry : oldAnims)
+                if (entry.second && entry.second->isActive()) entry.second->Cancel();
+        }
 
         other.movedFrom_ = true;
     }
@@ -344,7 +356,209 @@ namespace Kit {
         RequestWindowRedraw();
     }
 
+    namespace {
+        enum WidgetAnimKey : int {
+            kAnimPosition = 1,
+            kAnimSize,
+            kAnimOpacity,
+            kAnimScale,
+            kAnimRotation,
+            kAnimBackground,
+            kAnimText,
+        };
+    }
+
+    void Widget::setAnimatedOpacity(float value) {
+        if (!(value >= 0.0f)) value = 0.0f;
+        if (value > 1.0f) value = 1.0f;
+        animOpacity_ = value;
+        InvalidatePaint();
+    }
+
+    void Widget::setAnimatedColor(ColorTarget, const Color4f&) {}
+    Color4f Widget::animatedColor(ColorTarget) const { return Color4f(0.0f, 0.0f, 0.0f, 0.0f); }
+
+    float Widget::opacity() const { return animOpacity_; }
+    float Widget::scale() const { return animScale_; }
+    float Widget::rotation() const { return animRotation_; }
+
+    Animation& Widget::launchAnimation(int key, float durationMs, Easing easing,
+        std::function<void(float)> update, std::function<void()> onDone) {
+        if (rejectIfMovedFrom(__func__)) {
+            static Animation dummy;
+            return dummy;
+        }
+        // Interrupt: cancel and remove any animation in the same property slot.
+        std::vector<std::shared_ptr<Animation>> old;
+        for (auto it = animations_.begin(); it != animations_.end();) {
+            if (it->first == key) {
+                old.push_back(it->second);
+                it = animations_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        for (auto& a : old)
+            if (a && a->isActive()) a->Cancel();  // OnCancel fires; OnDone does not
+
+        auto anim = std::make_shared<Animation>(durationMs, easing);
+        anim->OnUpdate(std::move(update));
+        if (onDone) anim->OnDone(std::move(onDone));
+        animations_.emplace_back(key, anim);
+        anim->Start();
+        if (!anim->isActive()) InvalidatePaint();
+        return *anim;
+    }
+
+    Animation& Widget::AnimateOpacity(float target, float durationMs, Easing easing,
+        std::function<void()> onDone) {
+        if (rejectIfMovedFrom(__func__)) { static Animation dummy; return dummy; }
+        const float start = opacity();
+        if (!(target >= 0.0f)) target = 0.0f;
+        if (target > 1.0f) target = 1.0f;
+        return launchAnimation(kAnimOpacity, durationMs, easing,
+            [this, start, target](float v) {
+                const float value = (v <= 0.0f) ? start
+                    : (v >= 1.0f) ? target
+                    : start + (target - start) * v;
+                setAnimatedOpacity(value);
+            }, std::move(onDone));
+    }
+
+    Animation& Widget::AnimatePosition(float x, float y, float durationMs, Easing easing,
+        std::function<void()> onDone) {
+        if (rejectIfMovedFrom(__func__)) { static Animation dummy; return dummy; }
+        const float sx = this->x();
+        const float sy = this->y();
+        return launchAnimation(kAnimPosition, durationMs, easing,
+            [this, sx, sy, x, y](float v) {
+                const float nx = (v <= 0.0f) ? sx : (v >= 1.0f) ? x : sx + (x - sx) * v;
+                const float ny = (v <= 0.0f) ? sy : (v >= 1.0f) ? y : sy + (y - sy) * v;
+                SetPosition(nx, ny);
+                InvalidatePaint();
+            }, std::move(onDone));
+    }
+
+    Animation& Widget::AnimateSize(float width, float height, float durationMs, Easing easing,
+        std::function<void()> onDone) {
+        if (rejectIfMovedFrom(__func__)) { static Animation dummy; return dummy; }
+        const float sw = this->width();
+        const float sh = this->height();
+        return launchAnimation(kAnimSize, durationMs, easing,
+            [this, sw, sh, width, height](float v) {
+                const float nw = (v <= 0.0f) ? sw : (v >= 1.0f) ? width : sw + (width - sw) * v;
+                const float nh = (v <= 0.0f) ? sh : (v >= 1.0f) ? height : sh + (height - sh) * v;
+                SetSize(nw, nh);
+                InvalidatePaint();
+            }, std::move(onDone));
+    }
+
+    Animation& Widget::AnimateScale(float target, float durationMs, Easing easing,
+        std::function<void()> onDone) {
+        if (rejectIfMovedFrom(__func__)) { static Animation dummy; return dummy; }
+        const float start = animScale_;
+        return launchAnimation(kAnimScale, durationMs, easing,
+            [this, start, target](float v) {
+                animScale_ = (v <= 0.0f) ? start : (v >= 1.0f) ? target
+                    : start + (target - start) * v;
+                InvalidatePaint();
+            }, std::move(onDone));
+    }
+
+    Animation& Widget::AnimateRotation(float targetDegrees, float durationMs, Easing easing,
+        std::function<void()> onDone) {
+        if (rejectIfMovedFrom(__func__)) { static Animation dummy; return dummy; }
+        const float start = animRotation_;
+        return launchAnimation(kAnimRotation, durationMs, easing,
+            [this, start, targetDegrees](float v) {
+                animRotation_ = (v <= 0.0f) ? start : (v >= 1.0f) ? targetDegrees
+                    : start + (targetDegrees - start) * v;
+                InvalidatePaint();
+            }, std::move(onDone));
+    }
+
+    Animation& Widget::AnimateColor(ColorTarget target, const Color4f& color,
+        float durationMs, Easing easing, std::function<void()> onDone) {
+        if (rejectIfMovedFrom(__func__)) { static Animation dummy; return dummy; }
+        const Color4f start = animatedColor(target);
+        const int key = (target == ColorTarget::Text) ? kAnimText : kAnimBackground;
+        return launchAnimation(key, durationMs, easing,
+            [this, target, start, color](float v) {
+                Color4f c;
+                if (v <= 0.0f) c = start;
+                else if (v >= 1.0f) c = color;
+                else {
+                    c.r = start.r + (color.r - start.r) * v;
+                    c.g = start.g + (color.g - start.g) * v;
+                    c.b = start.b + (color.b - start.b) * v;
+                    c.a = start.a + (color.a - start.a) * v;
+                }
+                setAnimatedColor(target, c);
+            }, std::move(onDone));
+    }
+
+    Animation& Widget::AnimateColor(const Color4f& color, ColorTarget target,
+        float durationMs, Easing easing, std::function<void()> onDone) {
+        return AnimateColor(target, color, durationMs, easing, std::move(onDone));
+    }
+
+    Animation& Widget::AnimateColor(const Color4f& backgroundColor, const Color4f& textColor,
+        float durationMs, Easing easing, std::function<void()> onDone) {
+        if (rejectIfMovedFrom(__func__)) { static Animation dummy; return dummy; }
+        auto remaining = std::make_shared<int>(2);
+        auto userDone = std::make_shared<std::function<void()>>(std::move(onDone));
+        auto stepDone = [remaining, userDone]() {
+            if (--(*remaining) != 0) return;
+            if (userDone && *userDone) {
+                std::function<void()> cb = std::move(*userDone);
+                *userDone = nullptr;
+                cb();
+            }
+        };
+        Animation& bg = AnimateColor(ColorTarget::Background, backgroundColor,
+            durationMs, easing, stepDone);
+        AnimateColor(ColorTarget::Text, textColor, durationMs, easing, stepDone);
+        return bg;
+    }
+
+    Animation& Widget::AnimateColor(const Color4f& color, bool textSlot,
+        float durationMs, Easing easing, std::function<void()> onDone) {
+        return AnimateColor(textSlot ? ColorTarget::Text : ColorTarget::Background,
+            color, durationMs, easing, std::move(onDone));
+    }
+
+    Animation& Widget::AnimateColor(const Color4f& color,
+        float durationMs, Easing easing, std::function<void()> onDone) {
+        return AnimateColor(ColorTarget::Background, color, durationMs, easing, std::move(onDone));
+    }
+
+    Animation& Widget::AnimateBackgroundColor(const Color4f& color,
+        float durationMs, Easing easing, std::function<void()> onDone) {
+        return AnimateColor(ColorTarget::Background, color, durationMs, easing, std::move(onDone));
+    }
+
+    Animation& Widget::AnimateTextColor(const Color4f& color,
+        float durationMs, Easing easing, std::function<void()> onDone) {
+        return AnimateColor(ColorTarget::Text, color, durationMs, easing, std::move(onDone));
+    }
+
+    void Widget::cancelAnimations() {
+        auto entries = std::move(animations_);
+        animations_.clear();
+        for (auto& entry : entries) {
+            auto& anim = entry.second;
+            if (anim && anim->isActive()) anim->Cancel();
+        }
+    }
+
+    bool Widget::isAnimating() const {
+        for (const auto& entry : animations_)
+            if (entry.second && entry.second->isActive()) return true;
+        return false;
+    }
+
     Widget::~Widget() {
+        cancelAnimations();
         delete paintCache_;
         paintCache_ = nullptr;
         // 先清空窗口指向本控件的 hover / pressed / focus 弱指针，

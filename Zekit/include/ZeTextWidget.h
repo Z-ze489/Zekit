@@ -114,6 +114,9 @@ namespace Kit {
         void snapColors();
 
     protected:
+        void setAnimatedColor(ColorTarget target, const Color4f& color) override;
+        Color4f animatedColor(ColorTarget target) const override;
+
         /// @brief Default content paint: draws one line of text in the content rect (aligned by hAlign/vAlign, including decoration line)
         /// @note Label uses this directly and needs no paint code;
         /// to lay out combinations like icon + text, override it (see Button::paintContent).

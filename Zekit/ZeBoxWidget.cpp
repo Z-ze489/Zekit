@@ -305,6 +305,30 @@ namespace Kit {
         RequestWindowRedraw();
     }
 
+    float BoxWidget::opacity() const { return box_.opacity; }
+
+    void BoxWidget::setAnimatedOpacity(float value) {
+        if (rejectIfMovedFrom(__func__)) return;
+        if (!(value >= 0.0f)) value = 0.0f;
+        if (value > 1.0f) value = 1.0f;
+        markStyled();
+        box_.opacity = value;
+        InvalidatePaint();
+    }
+
+    void BoxWidget::setAnimatedColor(ColorTarget target, const Color4f& color) {
+        if (rejectIfMovedFrom(__func__)) return;
+        if (target != ColorTarget::Background) return;
+        markStyled();
+        box_.colors.get(WidgetState::Normal).background = color;
+        InvalidatePaint();
+    }
+
+    Color4f BoxWidget::animatedColor(ColorTarget target) const {
+        if (target != ColorTarget::Background) return Color4f(0.0f, 0.0f, 0.0f, 0.0f);
+        return box_.colors.get(WidgetState::Normal).background;
+    }
+
     const BoxStyle& BoxWidget::themeBox(const Theme& t) const { return t.button.box; }
 
     void BoxWidget::ApplyTheme(const Theme& t) {

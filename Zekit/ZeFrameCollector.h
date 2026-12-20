@@ -246,6 +246,17 @@ namespace Kit {
         void PushAlpha(float mul) { PushOpacity(mul); }
         void PopAlpha() { PopOpacity(); }
 
+        // ---- 2D transform stack (used by widget scale / rotation animations) ----
+        // The transform applies to primitives appended while active. When the stack is empty
+        // (the normal case) every append path takes the original zero-overhead route.
+        void PushTransform(float originX, float originY,
+                           float scaleX, float scaleY, float rotationRadians);
+        void PopTransform();
+        bool HasTransform() const { return xfDepth_ > 0; }
+        bool HasRotation() const {
+            return xfDepth_ > 0 && xfStack_[xfDepth_ - 1].rotated;
+        }
+
         // RAII 守卫：mul >= 1 时不入栈（normal 状态零开销、像素零变化）；析构自动出栈。
         class OpacityGuard {
         public:
@@ -294,6 +305,18 @@ namespace Kit {
         float opacityStack_[kMaxOpacityDepth] = {};
         int   opacityDepth_ = 0;
 
+        // ---- 2D affine transform stack (identity fast path when empty) ----
+        struct Xf2D {
+            float a = 1.f, b = 0.f, c = 0.f, d = 1.f;
+            float tx = 0.f, ty = 0.f;
+            bool rotated = false;
+        };
+        static constexpr int kMaxTransformDepth = 16;
+        Xf2D xfStack_[kMaxTransformDepth] = {};
+        int  xfDepth_ = 0;
+
+        void ApplyCurrentTransform(UIVertex& v) const;
+
         // ---- Clip stack ----
         // 每层存储“压栈后的生效矩形”（已与下层求交），PopClip 直接取新栈顶，O(1)。
         // currentClip_ 始终等于栈顶生效矩形；空栈表示无裁剪（hasClip_ == false）。
@@ -309,6 +332,11 @@ namespace Kit {
         // Clip a single quad against the current clip domain, or append it as is.
         // Returns false when the quad lies entirely outside the domain (skipped).
         bool AppendQuadClipped(const UIVertex& a, const UIVertex& b,
+            const UIVertex& c, const UIVertex& d,
+            uint32_t texture, bool isColor);
+
+        // Raw append without applying the active transform (callers already transformed).
+        void AppendQuadRaw(const UIVertex& a, const UIVertex& b,
             const UIVertex& c, const UIVertex& d,
             uint32_t texture, bool isColor);
 

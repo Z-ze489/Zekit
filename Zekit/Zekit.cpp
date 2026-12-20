@@ -2,6 +2,8 @@
 #include "framework.h"
 
 #include "include/Zekit.h"
+#include "ZeAnimationInternal.h"
+#include "include/ZeAnimation.h"
 #include "include/ZeLog.h"
 #include "ZePlatformWindow.h"
 #include "ZeRhiBackend.h"
@@ -1205,6 +1207,17 @@ namespace Kit {
 
                 dismissOwnedSurfaces();
 
+                // Window close cancels every animation owned by its widget tree.
+                {
+                    auto cancelDeep = [](auto&& self, Widget* w) -> void {
+                        if (!w) return;
+                        w->cancelAnimations();
+                        for (Widget* c : w->children()) self(self, c);
+                    };
+                    for (Widget* w : m_widgets) cancelDeep(cancelDeep, w);
+                }
+                AnimRuntime::CancelAll();
+
                 if (!sharedDeps) shutdownRenderer();
                 return false;
             }
@@ -1533,6 +1546,7 @@ namespace Kit {
 
         void applyTheme(const Theme& t) {
             m_theme = t;
+            if (t.reduceMotion) Kit::SetReduceMotion(true);
 
             // Fold the global per-type overrides into the copy that widgets
             // are injected with. Recomputed on every theme application, so
@@ -1703,6 +1717,23 @@ namespace Kit {
             m_redrawPending.store(false, std::memory_order_relaxed);
             m_frameRequestLogs = 0;
 
+            // Advance the animation runtime on the UI thread with real elapsed time.
+            // AdvanceAll is a cheap empty check when no animation is active.
+            const bool animHadActive = AnimRuntime::HasActive();
+            {
+                const double nowSec = std::chrono::duration<double>(
+                    std::chrono::steady_clock::now().time_since_epoch()).count();
+                AnimRuntime::AdvanceAll(nowSec);
+            }
+            const bool animActiveThisFrame = animHadActive || AnimRuntime::HasActive();
+            if (animHadActive) {
+                // Animation-driven property updates mark the widget dirty; this frame
+                // paints them, so clear the queued redraw bits to avoid a trailing
+                // no-op frame after the animation finishes.
+                m_frameRequests.store(0, std::memory_order_relaxed);
+                m_redrawPending.store(false, std::memory_order_relaxed);
+            }
+
             // L1：新布局轮开始——推进全局版本号，使上一轮的 hint 测量缓存统一失效。
             // 这是保守兜底：即使个别内容变化点漏标，缓存也只会多活一帧而非永久卡旧尺寸；
             // 帧内（布局稳定期）的多次查询则共享本轮缓存，O(n²)→O(n)。
@@ -1761,6 +1792,7 @@ namespace Kit {
                 && PaintAllEpochNow() == m_lastPaintAllEpoch      // 无全量重绘请求（主题/RequestRedraw 等）
                 && m_native->RenderScale() == m_lastPaintRenderScale
                 && !m_canvasRoot
+                && !animActiveThisFrame
                 && !m_hoverStale;
 
             if (canEarlySkip) {
@@ -1943,7 +1975,7 @@ namespace Kit {
                 }
                 ++paintedNodes;
 
-                const bool animating = w->wantsAnimationFrame();
+                const bool animating = w->wantsAnimationFrame() || w->isAnimating();
                 if (animating) ++animatingNodes;
 
                 // 统一 disabled 淡出：仅 opt-in 控件触发，容器禁用时向子树传播且不变更子控件状态。
@@ -1964,6 +1996,17 @@ namespace Kit {
                 const float wx = w->x(), wy = w->y(), ww = w->width(), wh = w->height();
                 float clx = 0.0f, cly = 0.0f, clw = 0.0f, clh = 0.0f;
                 const bool hasClip = fc.CurrentClip(clx, cly, clw, clh);
+
+                // Widget-level opacity / transform animations (identity = zero overhead).
+                const float animOpacity = w->animationOpacity();
+                const bool pushWidgetOpacity = animOpacity < 1.0f;
+                const float animScale = w->scale();
+                const float animRot = w->rotation();
+                const bool pushWidgetTransform = (animScale != 1.0f || animRot != 0.0f);
+                if (pushWidgetOpacity) fc.PushOpacity(animOpacity);
+                if (pushWidgetTransform)
+                    fc.PushTransform(wx + ww * 0.5f, wy + wh * 0.5f,
+                                     animScale, animScale, animRot * 3.14159265358979f / 180.0f);
 
                 bool outsideView = false;
                 if (ww > 0.0f && wh > 0.0f) {
@@ -1991,7 +2034,8 @@ namespace Kit {
                             static_cast<double>(wh));
                 }
                 else {
-                    const bool cacheable = !animating && !onTop && PaintCacheOff() == false;
+                    const bool cacheable = !animating && !onTop && !pushWidgetTransform
+                        && PaintCacheOff() == false;
                     PaintFragment* pf = cacheable ? PaintCacheAccess::Get(*w) : nullptr;
 
                     if (pf && !PaintCacheAccess::IsDirty(*w)
@@ -2074,6 +2118,8 @@ namespace Kit {
                     self(self, kids[i], overlayPass, fadeActive);
                 }
                 if (clip) fc.PopClip();
+                if (pushWidgetTransform) fc.PopTransform();
+                if (pushWidgetOpacity) fc.PopOpacity();
             };
 
             if (m_canvasRoot) {
@@ -2093,7 +2139,7 @@ namespace Kit {
                     if (!w->isVisible()) return;
                     ++paintedNodes;
 
-                    const bool animating = w->wantsAnimationFrame();
+                    const bool animating = w->wantsAnimationFrame() || w->isAnimating();
                     if (animating) ++animatingNodes;
 
                     const bool fadeActive = ancestorFade ||
@@ -2111,7 +2157,19 @@ namespace Kit {
                         return;
                     }
 
+                    const float cwx = w->x(), cwy = w->y(), cww = w->width(), cwh = w->height();
+                    const float cAnimOpacity = w->animationOpacity();
+                    const bool pushWidgetOpacity = cAnimOpacity < 1.0f;
+                    const float cAnimScale = w->scale();
+                    const float cAnimRot = w->rotation();
+                    const bool pushWidgetTransform = (cAnimScale != 1.0f || cAnimRot != 0.0f);
+
                     if (fadeMul < 1.0f) sfc.PushOpacity(fadeMul);
+                    if (pushWidgetOpacity) sfc.PushOpacity(cAnimOpacity);
+                    if (pushWidgetTransform)
+                        sfc.PushTransform(cwx + cww * 0.5f, cwy + cwh * 0.5f,
+                                          cAnimScale, cAnimScale,
+                                          cAnimRot * 3.14159265358979f / 180.0f);
                     if (w == srcRoot) {
                         if (auto* cv = dynamic_cast<CanvasView*>(w))
                             cv->PaintSurface(sfc);
@@ -2120,7 +2178,6 @@ namespace Kit {
                     } else {
                         w->Paint(sfc);
                     }
-                    if (fadeMul < 1.0f) sfc.PopOpacity();
 
                     float cx = 0.0f, cy = 0.0f, cw = 0.0f, ch = 0.0f;
                     const bool clip = w->clipChildrenRect(cx, cy, cw, ch);
@@ -2132,6 +2189,9 @@ namespace Kit {
                         self(self, kids[i], overlayPass, fadeActive);
                     }
                     if (clip) sfc.PopClip();
+                    if (pushWidgetTransform) sfc.PopTransform();
+                    if (pushWidgetOpacity) sfc.PopOpacity();
+                    if (fadeMul < 1.0f) sfc.PopOpacity();
                 };
 
                 paintCanvasTree(paintCanvasTree, srcRoot, false, false);
@@ -2196,6 +2256,7 @@ namespace Kit {
                 && fc.Vertices().size() == m_lastDrawVertCount // 顶点流规模与上一帧一致（防隐藏/移除漏检）
                 && m_frameRequests.load(std::memory_order_relaxed) == 0 // 帧内无新的重绘请求
                 && !m_canvasRoot                                  // 内建画布表面每帧重建子树显示列表
+                && !animActiveThisFrame                           // active animations require a real draw this frame
                 && !m_redrawPending.load(std::memory_order_acquire);    // 无待处理的重绘请求
 
             if (canSkipFrame) {
@@ -2307,7 +2368,7 @@ namespace Kit {
                 const Widget* w = stack.back();
                 stack.pop_back();
                 if (!w || !w->isVisible()) continue;
-                if (w->wantsAnimationFrame()) return true;
+                if (w->wantsAnimationFrame() || w->isAnimating()) return true;
                 for (Widget* c : w->children()) if (c) stack.push_back(c);
             }
             return false;
@@ -2398,19 +2459,22 @@ namespace Kit {
 
             const bool immediate = (m_driveMode == Window::DriveMode::Immediate);
             const bool onDemand = (m_driveMode == Window::DriveMode::OnDemand);
-            const auto frameDelta = std::chrono::milliseconds(1000 / std::max(1, m_frameRate));
+            const auto frameDelta = std::chrono::microseconds(1000000 / std::max(1, m_frameRate));
 
             const bool heirWants = AnyHeirWantsFrame();
-            const bool pacedNow = immediate
+            const bool animActive = AnimRuntime::HasActive();
+            if (animActive) acquireTimerPrecision();
+            const bool pacedNow = immediate || animActive
                 || (onDemand && (anyWidgetWantsFrame() || heirWants));
 
             int waitMs = -1;
             if (pacedNow) {
                 const auto target = m_paceT0 + frameDelta * m_paceNextFrame;
-                waitMs = static_cast<int>(
-                    std::chrono::duration_cast<std::chrono::milliseconds>(
-                        target - std::chrono::steady_clock::now()).count());
-                if (waitMs < 0) waitMs = 0;
+                const auto remain = target - std::chrono::steady_clock::now();
+                const auto remainUs =
+                    std::chrono::duration_cast<std::chrono::microseconds>(remain).count();
+                waitMs = remainUs <= 0 ? 0
+                    : static_cast<int>((remainUs + 999) / 1000);
             }
             if (m_wakePending) {
                 const int wakeMs = static_cast<int>(
@@ -3487,6 +3551,10 @@ namespace Kit {
         :m_impl(std::make_unique<Impl>()) {
         m_impl->m_ownerWindow = this;
         Detail::RegisterLiveWindow(this);
+        AnimRuntime::RegisterWindow(this, [this]() {
+            if (!m_impl || !m_impl->m_native || m_impl->m_native->IsClosed()) return;
+            requestFrameOnly(nullptr);
+        });
 
         m_impl->m_native = std::unique_ptr<Plat::IWindow>(Plat::CreateNativeWindow());
 
@@ -3519,6 +3587,10 @@ namespace Kit {
         : m_impl(std::make_unique<Impl>()) {
         m_impl->m_ownerWindow = this;
         Detail::RegisterLiveWindow(this);
+        AnimRuntime::RegisterWindow(this, [this]() {
+            if (!m_impl || !m_impl->m_native || m_impl->m_native->IsClosed()) return;
+            requestFrameOnly(nullptr);
+        });
 
 #if ZEKIT_HAS_COMPOSITION_API
         m_impl->m_api = Rhi::Api::D3D12;
@@ -3577,6 +3649,10 @@ namespace Kit {
         : m_impl(std::make_unique<Impl>()) {
         m_impl->m_ownerWindow = this;
         Detail::RegisterLiveWindow(this);
+        AnimRuntime::RegisterWindow(this, [this]() {
+            if (!m_impl || !m_impl->m_native || m_impl->m_native->IsClosed()) return;
+            requestFrameOnly(nullptr);
+        });
         m_impl->m_isChild = true;
         m_impl->m_parentImpl = parent.m_impl.get();
 
@@ -4868,6 +4944,7 @@ namespace Kit {
 
     Window::~Window() {
         if (m_impl) m_impl->m_destroying = true;
+        AnimRuntime::UnregisterWindow(this);
         Detail::UnregisterLiveWindow(this);
         Impl::UnregisterHeir(m_impl.get());
         m_impl->m_onInherited = nullptr;
@@ -4884,6 +4961,18 @@ namespace Kit {
             if (m_impl->m_parentImpl && m_impl->m_parentImpl->m_ownerWindow)
                 m_impl->m_parentImpl->m_ownerWindow->RemoveWidget(*m_impl->m_emulated);
             m_impl->m_emulated = nullptr;
+        }
+
+        // Window destruction cancels every animation belonging to its widgets.
+        {
+            auto cancelDeep = [](auto&& self, Widget* w) -> void {
+                if (!w) return;
+                w->cancelAnimations();
+                for (Widget* c : w->children_) self(self, c);
+            };
+            for (const auto& owned : m_impl->m_owned)
+                if (owned) cancelDeep(cancelDeep, owned.get());
+            for (Widget* w : m_impl->m_widgets) cancelDeep(cancelDeep, w);
         }
 
         // Clear owner_ on the whole tree (not just top-levels), leaving movedFrom_ untouched.

@@ -16,6 +16,7 @@
 #include "ZeInputEvents.h"  // MouseEvent / KeyEvent (parameter types of event virtuals)
 #include "ZeFlexStyle.h"    // AlignItems and other enums (for the child alignSelf property)
 #include "ZeCursorKind.h"   // Kit::Cursor (mouse cursor declaration, see SetCursor below)
+#include "ZeAnimation.h"    // Easing / Animation / AnimationGroup (widget animation API)
 
 namespace Kit {
     class Window;
@@ -64,8 +65,20 @@ namespace Kit {
     struct TooltipContent;   // Tooltip content (ZeTooltip.h) - forward declaration only,
                              // avoids the ZeWidget -> ZeTooltip -> ZeTextWidget -> ZeWidget cycle
 
+    /// @brief Which color slot Widget::AnimateColor drives
+    enum class ColorTarget {
+        Background,   /// < background color (BoxWidget Normal state)
+        Text          /// < text color (TextWidget Normal state)
+    };
+    using ColorSlot = ColorTarget;
+    using ColorRole = ColorTarget;
+
     class Widget {
     public:
+        using ColorTarget = Kit::ColorTarget;
+        using ColorSlot = Kit::ColorTarget;
+        using ColorRole = Kit::ColorTarget;
+
         Widget() = default;
 
         // Unregisters itself from its parent widget and owning window on destruction.
@@ -817,6 +830,75 @@ namespace Kit {
         // width/height in pixels.
         void SetGeometry(float x, float y, float width, float height);
 
+        // ---- Animation convenience API (additive) ----
+        // Each property has its own animation slot: starting a new animation for the same
+        // property interrupts the previous one (old animation is cancelled, its OnDone is
+        // NOT called; OnCancel fires if installed, otherwise silently).
+        // All methods return the underlying Animation so callers can attach OnCancel etc.
+        // (The returned reference stays valid while the widget is alive.)
+
+        /// @brief Animates this widget's opacity toward target (0..1) over durationMs milliseconds
+        Animation& AnimateOpacity(float target, float durationMs = 300.0f,
+            Easing easing = Easing::OutQuad, std::function<void()> onDone = nullptr);
+
+        /// @brief Animates this widget's position toward (x, y)
+        Animation& AnimatePosition(float x, float y, float durationMs = 300.0f,
+            Easing easing = Easing::OutQuad, std::function<void()> onDone = nullptr);
+
+        /// @brief Animates this widget's size toward (width, height)
+        Animation& AnimateSize(float width, float height, float durationMs = 300.0f,
+            Easing easing = Easing::OutQuad, std::function<void()> onDone = nullptr);
+
+        /// @brief Animates this widget's uniform scale toward target (1 = original size)
+        Animation& AnimateScale(float target, float durationMs = 300.0f,
+            Easing easing = Easing::OutQuad, std::function<void()> onDone = nullptr);
+
+        /// @brief Animates this widget's rotation toward targetDegrees (clockwise, degrees)
+        Animation& AnimateRotation(float targetDegrees, float durationMs = 300.0f,
+            Easing easing = Easing::OutQuad, std::function<void()> onDone = nullptr);
+
+        /// @brief Animates a background or text color toward color (linear RGBA interpolation)
+        Animation& AnimateColor(ColorTarget target, const Color4f& color,
+            float durationMs = 300.0f, Easing easing = Easing::OutQuad,
+            std::function<void()> onDone = nullptr);
+        /// @brief Alternate argument order (color first, then slot)
+        Animation& AnimateColor(const Color4f& color, ColorTarget target,
+            float durationMs = 300.0f, Easing easing = Easing::OutQuad,
+            std::function<void()> onDone = nullptr);
+        /// @brief Animate background and text colors together
+        Animation& AnimateColor(const Color4f& backgroundColor, const Color4f& textColor,
+            float durationMs = 300.0f, Easing easing = Easing::OutQuad,
+            std::function<void()> onDone = nullptr);
+        /// @brief Animate one slot selected by boolean (true = text, false = background)
+        Animation& AnimateColor(const Color4f& color, bool textSlot,
+            float durationMs = 300.0f, Easing easing = Easing::OutQuad,
+            std::function<void()> onDone = nullptr);
+        /// @brief Single-color shorthand: animates the background color
+        Animation& AnimateColor(const Color4f& color,
+            float durationMs = 300.0f, Easing easing = Easing::OutQuad,
+            std::function<void()> onDone = nullptr);
+        Animation& AnimateBackgroundColor(const Color4f& color,
+            float durationMs = 300.0f, Easing easing = Easing::OutQuad,
+            std::function<void()> onDone = nullptr);
+        Animation& AnimateTextColor(const Color4f& color,
+            float durationMs = 300.0f, Easing easing = Easing::OutQuad,
+            std::function<void()> onDone = nullptr);
+
+        /// @brief Cancels every animation owned by this widget (OnCancel fires, OnDone does not)
+        void cancelAnimations();
+        void CancelAnimations() { cancelAnimations(); }
+        /// @brief Whether any animation owned by this widget is running or paused
+        bool isAnimating() const;
+
+        /// @brief Current animated opacity (0..1)
+        virtual float opacity() const;
+        /// @brief Current animated scale (1 = original size)
+        float scale() const;
+        /// @brief Current animated rotation in degrees
+        float rotation() const;
+        /// @brief Widget-level opacity multiplier applied by the renderer (base opacity slot)
+        float animationOpacity() const { return animOpacity_; }
+
         // Sets the X coordinate (pixels)
         void SetX(float x);
 
@@ -1072,11 +1154,28 @@ namespace Kit {
         // The bit moves with value-semantics relocation, so it survives AddWidget.
         void markNativeSurface() { nativeSurface_ = true; }
 
+        // ---- Animation hooks (overridden by visual widgets; default no-ops) ----
+        /// @brief Applies an animated opacity value (clamped 0..1); base widgets use the render multiplier
+        virtual void setAnimatedOpacity(float value);
+        /// @brief Applies an animated color to the background/text slot
+        virtual void setAnimatedColor(ColorTarget target, const Color4f& color);
+        /// @brief Reads the current color of a slot (start value for AnimateColor)
+        virtual Color4f animatedColor(ColorTarget target) const;
+
     private:
         float x_ = 0.0f, y_ = 0.0f, w_ = 0.0f, h_ = 0.0f;
         // User-intent size, written by SetSize/SetWidth/SetHeight; layout only reads it.
         // The move constructor MUST carry these.
         float prefW_ = 0.0f, prefH_ = 0.0f;
+
+        // ---- Animation state (base opacity multiplier, transform, owned animations) ----
+        float animOpacity_ = 1.0f;      // whole-widget opacity multiplier (base Widget only)
+        float animScale_ = 1.0f;        // uniform scale (1 = identity)
+        float animRotation_ = 0.0f;     // degrees, clockwise
+        std::vector<std::pair<int, std::shared_ptr<Animation>>> animations_;  // key + owned animation
+        // Launches a keyed animation: cancels any existing animation in the same property slot.
+        Animation& launchAnimation(int key, float durationMs, Easing easing,
+            std::function<void(float)> update, std::function<void()> onDone);
         float minW_ = 0.0f, minH_ = 0.0f;                 // 0 = unlimited
         float maxW_ = FLT_MAX, maxH_ = FLT_MAX;           // FLT_MAX = unlimited
 
