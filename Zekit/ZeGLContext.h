@@ -43,6 +43,9 @@ namespace GL {
         // Swaps buffers (needs the window's HDC, which is actually the internal m_hDC)
         void SwapBuffers();
 
+        /// @brief Same as SwapBuffers(), reporting whether ::SwapBuffers succeeded.
+        bool SwapBuffersChecked();
+
         /// @brief Sets the swap interval: 0 = do not wait for vertical blank, 1 = wait (default)
         /// @note Goes through `wglSwapIntervalEXT`;
         /// silently does nothing when the extension is unsupported, so it is only best-effort.
@@ -58,6 +61,7 @@ namespace GL {
         // Queries
         HDC   GetHDC() const { return m_hDC; }
         HGLRC GetHGLRC() const { return m_hRC; }
+        HWND  GetHWND() const { return m_hwnd; }
         bool  IsValid() const { return m_hRC != nullptr; }
 
         /// @brief Actively releases the GL context / DC and returns the HWND to the window system.

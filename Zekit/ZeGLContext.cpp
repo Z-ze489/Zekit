@@ -219,8 +219,12 @@ namespace GL {
     }
 
     void GLContext::SwapBuffers(){
-        if (m_hDC)
-            ::SwapBuffers(m_hDC);
+        (void)SwapBuffersChecked();
+    }
+
+    bool GLContext::SwapBuffersChecked(){
+        if (!m_hDC) return false;
+        return ::SwapBuffers(m_hDC) != FALSE;
     }
 
     void GLContext::SetSwapInterval(int interval) {

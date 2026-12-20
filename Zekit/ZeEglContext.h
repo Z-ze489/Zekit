@@ -76,6 +76,15 @@ namespace GL {
         /// @brief Swaps the front and back buffers (on EGL this is `eglSwapBuffers`)
         void SwapBuffers();
 
+        /// @brief Same as SwapBuffers(), reporting whether eglSwapBuffers succeeded.
+        bool SwapBuffersChecked();
+
+        /// @brief Narrow accessors exposing native handles to the public wrapper.
+        void* nativeDisplayHandle() const { return m_dpy; }
+        void* nativeSurfaceHandle() const { return m_surf; }
+        void* nativeConfigHandle()  const { return m_config; }
+        void* nativeContextHandle() const { return m_ctx; }
+
         /// @brief Sets the swap interval: 0 = do not wait for vertical blank, 1 = wait (default)
         /// @note Idempotent: if the value equals the last one, it is not sent again.
         void SetSwapInterval(int interval);

@@ -212,6 +212,22 @@ if(ZEKIT_PLATFORM STREQUAL "WINDOWS")
         _CRT_NONSTDC_NO_WARNINGS)
 endif()
 
+# Public render-context availability macros. PUBLIC so downstream targets
+# built through CMake see the same values the installed headers default to.
+if(ZEKIT_PLATFORM STREQUAL "WINDOWS")
+    target_compile_definitions(zekit PUBLIC
+        ZEKIT_RENDER_GL=1 ZEKIT_RENDER_VULKAN=1 ZEKIT_RENDER_D3D12=1)
+elseif(ZEKIT_PLATFORM STREQUAL "LINUX")
+    target_compile_definitions(zekit PUBLIC
+        ZEKIT_RENDER_GL=1 ZEKIT_RENDER_VULKAN=1 ZEKIT_RENDER_D3D12=0)
+elseif(ZEKIT_PLATFORM STREQUAL "ANDROID")
+    target_compile_definitions(zekit PUBLIC
+        ZEKIT_RENDER_GL=0 ZEKIT_RENDER_VULKAN=1 ZEKIT_RENDER_D3D12=0)
+else()
+    target_compile_definitions(zekit PUBLIC
+        ZEKIT_RENDER_GL=0 ZEKIT_RENDER_VULKAN=0 ZEKIT_RENDER_D3D12=0)
+endif()
+
 target_compile_features(zekit PUBLIC cxx_std_20)
 
 if(MSVC)

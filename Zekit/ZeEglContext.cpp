@@ -748,7 +748,11 @@ namespace GL {
     }
 
     void EglContext::SwapBuffers() {
-        if (!m_dpy || !m_surf) return;
+        (void)SwapBuffersChecked();
+    }
+
+    bool EglContext::SwapBuffersChecked() {
+        if (!m_dpy || !m_surf) return false;
         const EGLBoolean ok = eglSwapBuffers(static_cast<EGLDisplay>(m_dpy),
                                              static_cast<EGLSurface>(m_surf));
         if (ok != EGL_TRUE) {
@@ -756,7 +760,9 @@ namespace GL {
             if (logged.fetch_add(1) < 5)
                 ZEKIT_LOGD("gl", "eglSwapBuffers failed err=0x%x (surf=%p)",
                     static_cast<unsigned>(pEglGetError()), m_surf);
+            return false;
         }
+        return true;
     }
 
     void EglContext::SetSwapInterval(int interval) {

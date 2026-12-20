@@ -24,6 +24,7 @@
 #include "ZeCapability.h"      // Kit::Capability - platform capability bits (used by Supports())
 #include "ZeFileDialog.h"      // FileDialogDesc / FileDialog - native file dialogs
 #include "ZeRenderBackend.h"   // Rhi::Api - render backend choice (enum values restricted per platform)
+#include "render/ZeRenderContext.h" // Public render context API (GL / Vulkan / D3D12 facade)
 #include "ZeEmbeddedRes.h"     // Embedded resource registry - the only source of "fetch a built-in
                                //   image by ID" on non-Windows (Windows uses .rc and skips this
                                //   table). The header is light (<cstddef> only); keeping it in
