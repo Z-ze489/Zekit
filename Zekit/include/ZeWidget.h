@@ -700,7 +700,8 @@ namespace Kit {
 
         // Keyboard focus (desktop only): this side only declares eligibility and state; Window arbitrates focus.
         // SetFocusable(true) makes the widget a Tab-chain candidate; Window calls setFocused() and OnFocusIn/OnFocusOut.
-        // Use WidgetState::Focused for focused colors and BoxStyle::Outline for the focus ring.
+        // Use WidgetState::Focused for focused colors; paint focus rings only when showsFocusRing(theme)
+        // returns true, styled from Theme::focusRing (keyboard navigation only, never on mouse-only focus).
 
         // Sets whether this widget can take keyboard focus; focusable = true makes it a Tab-cycling candidate.
         // Default false - pure display widgets should not enter the Tab chain.
@@ -729,6 +730,12 @@ namespace Kit {
             if (rejectIfMovedFrom(__func__)) return false;
             return focused_;
         }
+
+        // Whether the keyboard focus ring should be painted for this widget under `theme`.
+        // Requires: enabled, currently focused, attached to a window whose last input was
+        // keyboard navigation, and Theme::focusRing.enabled with a positive width.
+        // Mouse-only focus returns false so clicking never leaves a permanent outline.
+        bool showsFocusRing(const Theme& theme) const;
 
         // Called when focus is gained; override to highlight, select all text, open a candidate list, etc.
         virtual void OnFocusIn() {}

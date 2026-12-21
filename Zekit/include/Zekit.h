@@ -1164,6 +1164,11 @@ namespace Kit {
 		// Returns the current focused widget, or null if it was detached from the tree.
 		Widget* focusedWidget() const;
 
+		// Whether keyboard focus rings should be painted right now: true after keyboard
+		// input, cleared by a mouse press so click-to-focus never leaves a permanent outline.
+		// Widgets query this indirectly through Widget::showsFocusRing(theme).
+		bool focusRingVisible() const;
+
 	private:
 
 		// Hit-test convenience entry: finds the topmost widget hit at this point among the window's top-level widgets.

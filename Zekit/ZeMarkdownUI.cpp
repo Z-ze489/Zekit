@@ -4462,14 +4462,15 @@ void MarkdownUI::DoLayout() {
 
 void MarkdownUI::Paint(FrameCollector& fc) const {
     if (!data_) { ScrollView::Paint(fc); return; }
-    const bool focused = hasFocus();
+    const Theme& th = fc.GetTheme();
+    const bool focused = showsFocusRing(th);
     if (width() > 0.0f && height() > 0.0f) {
         if (data_->style.backgroundColor.a > 0.0f)
             fc.AddFlatRect(x(), y(), width(), height(), data_->style.backgroundColor);
         if (focused) {
-            const Theme& th = fc.GetTheme();
-            const Color4f ring = th.primary.withAlpha(0.55f);
-            const float t = 2.0f;
+            Color4f ring = FocusRingColor(th);
+            ring.a *= 0.55f;
+            const float t = th.focusRing.width;
             fc.AddFlatRect(x(), y(), width(), t, ring);
             fc.AddFlatRect(x(), y() + height() - t, width(), t, ring);
             fc.AddFlatRect(x(), y(), t, height(), ring);

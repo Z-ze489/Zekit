@@ -411,14 +411,18 @@ namespace Kit {
         const FrameCollector::OpacityGuard disabledFade(fc,
             isEnabled() ? 1.0f : disabledMul);
 
-        // Focus ring: a 2px primary ring around the track, independent of whether the thumb is shown.
+        // Focus ring: theme-driven ring around the track, keyboard navigation only.
         // Disabled widgets never draw the ring. The track content is inset by the ring width so the ring stays visible.
-        const bool focusRing = isEnabled() && hasFocus();
-        const float ringW = focusRing ? std::min(2.0f, std::min(w, h) * 0.5f) : 0.0f;
+        const Theme& theme = fc.GetTheme();
+        const bool focusRing = showsFocusRing(theme);
+        const float ringW = focusRing
+            ? std::min(theme.focusRing.width + std::max(0.0f, theme.focusRing.offset),
+                       std::min(w, h) * 0.5f)
+            : 0.0f;
         float cx = x, cy = y, cw = w, ch = h;
-        if (focusRing) {
+        if (focusRing && ringW > 0.0f) {
             drawutil::PaintRoundedRect(fc, x, y, w, h,
-                drawutil::CapsuleRadius(w, h), fc.GetTheme().primary);
+                drawutil::CapsuleRadius(w, h), FocusRingColor(theme));
             cx += ringW; cy += ringW;
             cw -= ringW * 2.0f; ch -= ringW * 2.0f;
             if (cw <= 0.0f || ch <= 0.0f) return;

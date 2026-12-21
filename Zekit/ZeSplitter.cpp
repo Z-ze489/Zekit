@@ -387,7 +387,8 @@ namespace Kit {
             float rx, ry, rw, rh;
             if (!handleRect(i, rx, ry, rw, rh)) continue;
 
-            const bool focusedBar = hasFocus() && (i == focusHandle_ || handleCount() == 1);
+            const bool focusedBar = showsFocusRing(fc.GetTheme())
+                && (i == focusHandle_ || handleCount() == 1);
             const bool active = (dragging_ && dragHandle_ == i)
                 || (!dragging_ && hoverHandle_ == i)
                 || focusedBar;

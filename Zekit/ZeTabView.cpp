@@ -643,6 +643,7 @@ namespace Kit {
         const float w = width();
         const float barH = barHeight_;
         if (w <= 0.0f || barH <= 0.0f) return;
+        const Theme& th = fc.GetTheme();
 
         const Color4f normalText = headTextStyle_.colors.get(WidgetState::Normal).text;
         const Color4f activeText = headActiveTextStyle_.colors.get(WidgetState::Normal).text;
@@ -681,6 +682,19 @@ namespace Kit {
                     else {
                         drawutil::PaintRoundedRect(fc, rx, y() + barH - indicatorHeight_,
                             rw, indicatorHeight_, indicatorHeight_ * 0.5f, indicatorColor_);
+                    }
+                    // Keyboard focus cue: outline only the active tab header instead of the
+                    // whole control, so focusing a TabView no longer frames the entire page.
+                    if (showsFocusRing(th)) {
+                        const float fw = th.focusRing.width;
+                        const float inset = 2.0f + std::max(0.0f, th.focusRing.offset);
+                        const float fwBox = rw - inset * 2.0f;
+                        const float fhBox = barH - inset * 2.0f;
+                        if (fwBox > fw * 2.0f && fhBox > fw * 2.0f) {
+                            drawutil::PaintBox(fc, rx + inset, y() + inset, fwBox, fhBox,
+                                std::max(0.0f, tabRadius_ - inset), fw,
+                                FocusRingColor(th), Color4f{ 0.0f, 0.0f, 0.0f, 0.0f });
+                        }
                     }
                 }
                 else if (i == hoverTab_) {
@@ -790,14 +804,6 @@ namespace Kit {
                 const float ty = areaY + (areaH - tm.height) * 0.5f;
                 fc.AddText(emptyMsg, headTextStyle_.font, tx, ty + tm.ascent, col);
             }
-        }
-
-        // Focus ring: TabView is keyboard-navigable (Left/Right/Home/End); show a 2px primary
-        // outline around the whole control while it holds focus, matching ListView/TreeView.
-        if (isEnabled() && hasFocus()) {
-            const Theme& th = fc.GetTheme();
-            drawutil::PaintBox(fc, x(), y(), width(), height(), 0.0f, 2.0f,
-                th.primary, Color4f{ 0.0f, 0.0f, 0.0f, 0.0f });
         }
     }
 

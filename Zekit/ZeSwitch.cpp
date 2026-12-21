@@ -275,10 +275,14 @@ namespace Kit {
         track.a *= box_.opacity;
         knob.a *= box_.opacity;
 
-        // Focus ring: 3px halo behind the track.
-        if (on && hasFocus()) {
-            drawutil::PaintRoundedRect(fc, x() - 3.0f, ty - 3.0f, tw + 6.0f, th + 6.0f,
-                (th + 6.0f) * 0.5f, onColor_.withAlpha(0.30f));
+        // Focus ring: halo behind the track, keyboard navigation only (also shown when off).
+        const Theme& theme = fc.GetTheme();
+        if (showsFocusRing(theme)) {
+            const float halo = theme.focusRing.width + 1.0f + std::max(0.0f, theme.focusRing.offset);
+            Color4f ring = FocusRingColor(theme);
+            ring.a *= 0.30f;
+            drawutil::PaintRoundedRect(fc, x() - halo, ty - halo, tw + halo * 2.0f, th + halo * 2.0f,
+                (th + halo * 2.0f) * 0.5f, ring);
         }
 
         drawutil::PaintRoundedRect(fc, x(), ty, tw, th, th * 0.5f, track);

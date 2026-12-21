@@ -375,12 +375,14 @@ namespace Kit {
             const bool enabled = it.enabled;
             const bool expanded = it.expanded;
             const bool hovered = enabled && (i == hover_);
+            const Theme& theme = fc.GetTheme();
+            const bool ringActive = showsFocusRing(theme);
             int focusedHeader = focus_;
-            if (focusedHeader < 0 && hasFocus()) {
+            if (focusedHeader < 0 && ringActive) {
                 for (int k = 0; k < static_cast<int>(items_.size()); ++k)
                     if (items_[static_cast<std::size_t>(k)].enabled) { focusedHeader = k; break; }
             }
-            const bool focusedHere = enabled && hasFocus() && i == focusedHeader;
+            const bool focusedHere = enabled && ringActive && i == focusedHeader;
 
             Color4f headBg{ 0.0f, 0.0f, 0.0f, 0.0f };
             if (expanded)                              headBg = styleTheme_.headActiveColor;
@@ -390,10 +392,11 @@ namespace Kit {
                 drawutil::PaintRoundedRect(fc, hx, hy, hw, hh, 0.0f, headBg);
 
             if (focusedHere) {
-                // 键盘焦点环：2px primary 内描边（深/浅主题均跟 primary token，保证 dark 下可见）
+                // 键盘焦点环：按主题 focusRing 绘制内描边（仅键盘导航时可见）。
+                const float fw = theme.focusRing.width;
                 drawutil::PaintBox(fc, hx + 1.0f, hy + 1.0f,
                     std::max(0.0f, hw - 2.0f), std::max(0.0f, hh - 2.0f),
-                    0.0f, 2.0f, fc.GetTheme().primary, Color4f{ 0.0f, 0.0f, 0.0f, 0.0f });
+                    0.0f, fw, FocusRingColor(theme), Color4f{ 0.0f, 0.0f, 0.0f, 0.0f });
             }
 
             const bool lastItem = (i + 1 == static_cast<int>(items_.size()));

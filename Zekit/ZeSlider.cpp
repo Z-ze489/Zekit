@@ -419,9 +419,13 @@ namespace Kit {
         const Color4f bwColor = thumbBorderColors_.get(st).border;
         const float   bw = thumbBorderWidth_;
 
-        if (enabled && hasFocus()) {
-            drawutil::PaintRoundedRect(fc, tx - 3.0f, ty - 3.0f, d + 6.0f, d + 6.0f,
-                r + 3.0f, bwColor.withAlpha(bwColor.a * 0.30f));
+        const Theme& theme = fc.GetTheme();
+        if (showsFocusRing(theme)) {
+            const float halo = theme.focusRing.width + 1.0f + std::max(0.0f, theme.focusRing.offset);
+            Color4f ring = FocusRingColor(theme);
+            ring.a *= 0.30f;
+            drawutil::PaintRoundedRect(fc, tx - halo, ty - halo, d + halo * 2.0f, d + halo * 2.0f,
+                r + halo, ring);
         }
 
         if (bw > 0.0f && bwColor.a > 0.0f) {

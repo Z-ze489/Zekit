@@ -385,17 +385,16 @@ namespace Kit {
     // =====================================================================
 
     void DockPanel::SplitterHandle::Paint(FrameCollector& fc) const {
-        if (!owner_ || !hasFocus()) return;
+        const Theme& th = fc.GetTheme();
+        if (!owner_ || !showsFocusRing(th)) return;
         if (nodeIdx_ < 0 || nodeIdx_ >= static_cast<int>(owner_->nodes_.size())) return;
         const Node& n = owner_->nodes_[static_cast<std::size_t>(nodeIdx_)];
         if (n.leaf || n.hw <= 0.0f || n.hh <= 0.0f) return;
 
-        // Focus ring: outline the whole splitter track. At rest the track is
-        // invisible, so the ring doubles as the "keyboard focus is here" cue.
-        Color4f c = owner_->handleActiveColor_;
-        if (c.a <= 0.0f) c = owner_->handleColor_;
+        // Focus ring: outline the whole splitter track using the theme focusRing style.
+        // At rest the track is invisible, so the ring doubles as the "keyboard focus is here" cue.
+        Color4f c = FocusRingColor(th);
         if (c.a <= 0.0f) c = Color4f{ 0.35f, 0.55f, 0.95f, 0.9f };
-        c.a = std::min(1.0f, c.a * 1.25f + 0.20f);
 
         const float inset = 1.0f;
         const float w = n.hw - inset * 2.0f;
@@ -403,7 +402,8 @@ namespace Kit {
         if (w <= 0.0f || h <= 0.0f) return;
         const float rad = std::min(4.0f, std::min(w, h) * 0.5f);
         const Color4f clear{ c.r, c.g, c.b, 0.0f };
-        drawutil::PaintBox(fc, n.hx + inset, n.hy + inset, w, h, rad, 2.0f, c, clear);
+        drawutil::PaintBox(fc, n.hx + inset, n.hy + inset, w, h, rad,
+            th.focusRing.width, c, clear);
     }
 
     bool DockPanel::SplitterHandle::OnKeyPress(KeyEvent& e) {
@@ -1675,7 +1675,7 @@ namespace Kit {
             const bool hover = (!splitDragging_ && hoverSplitNode_ == static_cast<int>(i));
             bool keyboardFocus = false;
             for (SplitterHandle* h : splitterHandles_) {
-                if (h && h->hasFocus() && h->nodeIdx_ == static_cast<int>(i)) {
+                if (h && h->showsFocusRing(fc.GetTheme()) && h->nodeIdx_ == static_cast<int>(i)) {
                     keyboardFocus = true;
                     break;
                 }

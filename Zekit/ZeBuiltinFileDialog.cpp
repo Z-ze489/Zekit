@@ -622,9 +622,10 @@ namespace Kit {
 
                 ScrollView::Paint(fc);
 
-                if (isEnabled() && hasFocus()) {
+                if (showsFocusRing(fc.GetTheme())) {
+                    const Theme& th = fc.GetTheme();
                     drawutil::PaintBox(fc, x(), y(), width(), height(), 6.0f,
-                        2.0f, focusColor_, Color4f{ 0.0f, 0.0f, 0.0f, 0.0f });
+                        th.focusRing.width, FocusRingColor(th), Color4f{ 0.0f, 0.0f, 0.0f, 0.0f });
                 }
             }
 

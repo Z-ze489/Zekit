@@ -244,10 +244,15 @@ namespace Kit {
             if (st == WidgetState::Pressed || st == WidgetState::Hover) border = accent;
         }
 
-        // Focus ring: 3px halo painted behind the indicator (accent @ 30%).
-        if (enabled && hasFocus()) {
-            indicator::PaintContainer(fc, shape_, ix - 3.0f, iy - 3.0f, ind + 6.0f,
-                accent.withAlpha(0.30f), Color4f{ 0.0f, 0.0f, 0.0f, 0.0f }, 0.0f);
+        // Focus ring: halo painted behind the indicator (theme focusRing color @ 30%),
+        // keyboard navigation only so a mouse click never leaves it behind.
+        const Theme& th = fc.GetTheme();
+        if (showsFocusRing(th)) {
+            const float halo = th.focusRing.width + 1.0f + std::max(0.0f, th.focusRing.offset);
+            Color4f ring = FocusRingColor(th);
+            ring.a *= 0.30f;
+            indicator::PaintContainer(fc, shape_, ix - halo, iy - halo, ind + halo * 2.0f,
+                ring, Color4f{ 0.0f, 0.0f, 0.0f, 0.0f }, 0.0f);
         }
 
         indicator::PaintContainer(fc, shape_, ix, iy, ind, fill, border, bw);

@@ -693,6 +693,9 @@ namespace Kit {
         Widget*    m_hover = nullptr;
         Widget*    m_pressed = nullptr;
         Widget*    m_focused = nullptr;
+        // Keyboard-navigation modality: focus rings appear only after a key event and
+        // are dismissed by a mouse press, so mouse click-to-focus stays outline-free.
+        bool       m_focusRingVisible = false;
 
         static constexpr const char* kAutoTooltipName = "__zekit_auto_tooltip";
         Widget* m_tipTarget = nullptr;
@@ -3476,6 +3479,11 @@ namespace Kit {
     void Window::dispatchMousePress(float x, float y, MouseButton button, KeyboardModifiers mods) {
         m_impl->m_lastInputAt = std::chrono::steady_clock::now();
         m_impl->m_pointerX = x; m_impl->m_pointerY = y; m_impl->m_pointerInside = true;
+        // Pointer input switches focus rings off again (keyboard modality ends).
+        if (m_impl->m_focusRingVisible) {
+            m_impl->m_focusRingVisible = false;
+            RequestRedraw();
+        }
         if (Inspector::IsEnabled()) {
             InspectorDetail::OnMousePress(*this, x, y, button, mods);
             m_impl->frameAfterInput();
@@ -3595,6 +3603,13 @@ namespace Kit {
     void Window::dispatchKey(EventType type, Key key, uint32_t virtualKey,
         uint32_t scanCode, bool isRepeat, KeyboardModifiers mods, char32_t ch) {
         m_impl->m_lastInputAt = std::chrono::steady_clock::now();
+        // Any key interaction enables keyboard focus rings (focus-visible semantics).
+        if (type == EventType::KeyPress || type == EventType::CharInput) {
+            if (!m_impl->m_focusRingVisible) {
+                m_impl->m_focusRingVisible = true;
+                RequestRedraw();
+            }
+        }
 
         KeyEvent e;
         e.type = type;
@@ -4037,6 +4052,10 @@ namespace Kit {
         }
         m_impl->m_focused = nullptr;
         return nullptr;
+    }
+
+    bool Window::focusRingVisible() const {
+        return m_impl && m_impl->m_focusRingVisible;
     }
 
     void Window::SetTheme(const Theme& theme) {

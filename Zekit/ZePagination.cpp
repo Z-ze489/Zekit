@@ -312,12 +312,12 @@ namespace Kit {
     void Pagination::Paint(FrameCollector& fc) const {
         ItemStripBase::Paint(fc);
 
-        // Focus ring: 2px primary rounded outline around the whole control while focused
-        // (same visual language as TabView / ListView / TreeView).
-        if (isEnabled() && hasFocus()) {
-            const Theme& th = fc.GetTheme();
-            drawutil::PaintBox(fc, x(), y(), width(), height(), styleTheme_.radius, 2.0f,
-                th.primary, Color4f{ 0.0f, 0.0f, 0.0f, 0.0f });
+        // Focus ring: theme-driven outline around the whole control, keyboard navigation only.
+        const Theme& th = fc.GetTheme();
+        if (showsFocusRing(th)) {
+            const float fw = th.focusRing.width;
+            drawutil::PaintBox(fc, x(), y(), width(), height(), styleTheme_.radius, fw,
+                FocusRingColor(th), Color4f{ 0.0f, 0.0f, 0.0f, 0.0f });
         }
     }
 

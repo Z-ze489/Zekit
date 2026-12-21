@@ -383,10 +383,12 @@ namespace Kit {
         if (!enabled && styleTheme_.disabledColor.a > 0.0f)
             fg = styleTheme_.disabledColor;
 
-        // Focus indicator: 2px underline under the current item while the strip holds keyboard focus.
-        if (widgetEnabled && hasFocus() && active && styleTheme_.itemActiveColor.a > 0.0f) {
-            drawutil::PaintRoundedRect(fc, r.x + 2.0f, r.y + r.h - 2.0f,
-                std::max(0.0f, r.w - 4.0f), 2.0f, 1.0f, styleTheme_.itemActiveColor);
+        // Focus indicator: underline under the current item while the strip holds keyboard focus.
+        const Theme& theme = fc.GetTheme();
+        if (widgetEnabled && active && showsFocusRing(theme) && FocusRingColor(theme).a > 0.0f) {
+            const float fw = theme.focusRing.width;
+            drawutil::PaintRoundedRect(fc, r.x + 2.0f, r.y + r.h - fw,
+                std::max(0.0f, r.w - 4.0f), fw, fw * 0.5f, FocusRingColor(theme));
         }
 
         const FontDesc& font = ts.font;

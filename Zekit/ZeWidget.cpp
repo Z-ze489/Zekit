@@ -691,6 +691,13 @@ namespace Kit {
         return nullptr;
     }
 
+    bool Widget::showsFocusRing(const Theme& theme) const {
+        if (movedFrom_ || disabled_ || !focused_) return false;
+        if (!theme.focusRing.enabled || theme.focusRing.width <= 0.0f) return false;
+        const Window* w = window();
+        return w && w->focusRingVisible();
+    }
+
     void Widget::CloseWindow() {
         if (rejectIfMovedFrom(__func__)) return;
         if (Window* w = window()) w->Close();

@@ -772,6 +772,17 @@ namespace Kit {
 
     // Theme
 
+    // Keyboard focus-ring style: shared by all widgets that draw a keyboard focus cue.
+    // Rings are only painted while the window is in keyboard-navigation mode, so a
+    // mouse-only click never leaves an outline behind. Set enabled=false to turn the
+    // whole library's focus rings off (useful for kiosk / touch / heavily custom UIs).
+    struct FocusRingStyle {
+        bool    enabled{ true };                  // Master switch for keyboard focus rings
+        float   width{ 2.0f };                    // Ring stroke width in pixels (<= 0 disables drawing)
+        float   offset{ 0.0f };                   // Extra outset/inset around the ring (>= 0); inner rings clamp to bounds
+        Color4f color{ 0.0f, 0.0f, 0.0f, 0.0f };  // Ring color; transparent = follow theme primary
+    };
+
     struct Theme {
         std::string name = "custom";   // Theme name (built-ins all carry one; SetThemeByName looks it up)
 
@@ -818,6 +829,9 @@ namespace Kit {
         float radiusS = 4.0f, radiusM = 8.0f, radiusL = 12.0f;
         float spaceS = 8.0f, spaceM = 16.0f, spaceL = 24.0f;
         float ctrlHS = 28.0f, ctrlHM = 36.0f, ctrlHL = 44.0f;
+
+        // ---- Keyboard focus ring ----
+        FocusRingStyle focusRing;
 
         // ---- Font size tokens ----
         unsigned fontS = 12, fontM = 14, fontL = 16, fontXL = 20;
@@ -887,6 +901,12 @@ namespace Kit {
         // ---- 2026-10-28: file drop zone ----
         FileDropZoneStyle fileDropZone;  // File drop zone (Kit::FileDropZone)
     };
+
+    // Resolved keyboard focus-ring color: an explicit FocusRingStyle::color wins,
+    // otherwise transparent falls back to the theme primary accent.
+    inline Color4f FocusRingColor(const Theme& t) {
+        return t.focusRing.color.a > 0.0f ? t.focusRing.color : t.primary;
+    }
 
     // Built-in themes
 

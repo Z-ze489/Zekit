@@ -58,25 +58,18 @@ namespace Kit {
     }
 
     void Button::Paint(FrameCollector& fc) const {
-        // 焦点环：外侧 2px primary 实线 + 实心深色底上再叠 2px 白色内描边。
-        // 白色内描边只在白/前景对比 >= 3:1 时绘制（primary 实心按钮），浅色 ghost 按钮保持 primary 外环即可。
-        // Pressed suppresses the ring so held-down visuals stay identical to the pre-focus-ring baseline.
-        const bool focused = isEnabled() && hasFocus() && !isPressed();
+        // 焦点环：仅键盘导航时显示（showsFocusRing 已含窗口模态与主题开关）。
+        // 外侧按主题 focusRing 的 width/offset/color 绘制，不再叠加白色内描边。
         const Theme& th = fc.GetTheme();
+        const bool focused = !isPressed() && showsFocusRing(th);
         const float r = BoxWidget::resolveRadius(box_, th);
         if (focused) {
-            fc.AddRectUnclipped(x() - 2.0f, y() - 2.0f,
-                width() + 4.0f, height() + 4.0f, th.primary, r + 2.0f);
+            const float expand = th.focusRing.width + std::max(0.0f, th.focusRing.offset);
+            fc.AddRectUnclipped(x() - expand, y() - expand,
+                width() + expand * 2.0f, height() + expand * 2.0f,
+                FocusRingColor(th), r + expand);
         }
         BoxWidget::Paint(fc);
-        if (focused) {
-            const ColorSet cs = resolvedColors(currentState());
-            if (Themes::WcagContrast(Color4f::White(), cs.background) >= 3.0f) {
-                // 单段虚线沿圆角矩形描边：宽度 2px，完全落在按钮外侧 2px 环之内。
-                fc.AddDashedRect(x(), y(), width(), height(), r, 2.0f,
-                    1.0e6f, 1.0f, Color4f::White());
-            }
-        }
     }
 
     WidgetState Button::currentState() const {

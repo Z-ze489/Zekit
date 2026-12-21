@@ -405,20 +405,13 @@ namespace Kit {
             fc.PopClip();
         }
 
-        // Focus indicator drawn last and fully inside the widget rect, so the default
-        // 120x22 size never clips the right/top edges (same 2px primary + 2px white-inner
-        // convention as the modal buttons; AddRect respects the active clip).
-        if (isEnabled() && hasFocus()) {
-            const Theme& th = fc.GetTheme();
+        // Focus ring: theme-driven inner outline, keyboard navigation only (no white inner stroke).
+        const Theme& th = fc.GetTheme();
+        if (showsFocusRing(th)) {
+            const float fw = th.focusRing.width;
             const float rr = std::min(4.0f, std::min(w, h) * 0.25f);
-            drawutil::PaintBox(fc, x(), y(), w, h, rr, 2.0f,
-                th.primary, Color4f{ 0.0f, 0.0f, 0.0f, 0.0f });
-            if (w > 4.0f && h > 4.0f &&
-                Themes::WcagContrast(Color4f::White(), th.bg) >= 3.0f) {
-                drawutil::PaintBox(fc, x() + 2.0f, y() + 2.0f, w - 4.0f, h - 4.0f,
-                    std::max(0.0f, rr - 2.0f), 2.0f,
-                    Color4f::White(), Color4f{ 0.0f, 0.0f, 0.0f, 0.0f });
-            }
+            drawutil::PaintBox(fc, x(), y(), w, h, rr, fw,
+                FocusRingColor(th), Color4f{ 0.0f, 0.0f, 0.0f, 0.0f });
         }
     }
 

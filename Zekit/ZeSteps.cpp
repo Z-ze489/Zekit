@@ -232,9 +232,11 @@ namespace Kit {
         if (tm.width <= 0.0f) return;
 
         const float ty = r.y + (r.h - tm.height) * 0.5f;
-        if (widgetEnabled && hasFocus() && active && accent.a > 0.0f) {
+        const Theme& theme = fc.GetTheme();
+        if (widgetEnabled && active && showsFocusRing(theme) && FocusRingColor(theme).a > 0.0f) {
+            const float fw = theme.focusRing.width;
             drawutil::PaintRoundedRect(fc, textX, ty + tm.height + 1.0f,
-                std::min(textW, tm.width), 2.0f, 1.0f, accent);
+                std::min(textW, tm.width), fw, fw * 0.5f, FocusRingColor(theme));
         }
         fc.AddText(shown, font, textX, ty + tm.ascent, fg);
     }
