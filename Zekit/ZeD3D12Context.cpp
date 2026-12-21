@@ -121,15 +121,17 @@ namespace Dx {
     }
 
     void D3D12Context::createFactory() {
-#ifdef _DEBUG
-        if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&m_debugController)))) {
-            m_debugController->EnableDebugLayer();
-        }
-#endif
-
         UINT flags = 0;
 #ifdef _DEBUG
-        flags |= DXGI_CREATE_FACTORY_DEBUG;
+        // DXGI_CREATE_FACTORY_DEBUG requires the Graphics Tools / D3D12 debug
+        // layer. Only ask for the debug factory when the debug layer actually
+        // loaded: otherwise CreateDXGIFactory2 fails with
+        // DXGI_ERROR_SDK_COMPONENT_MISSING and every Debug build loses D3D12 on
+        // machines without Graphics Tools.
+        if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&m_debugController)))) {
+            m_debugController->EnableDebugLayer();
+            flags |= DXGI_CREATE_FACTORY_DEBUG;
+        }
 #endif
 
         ThrowIfFailed(

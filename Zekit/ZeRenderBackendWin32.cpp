@@ -19,6 +19,7 @@
 #include "ZeTextureSink.h"
 #include "include/ZeLog.h"
 
+#include <cstdio>
 #include <iostream>
 
 namespace Rhi {
@@ -30,6 +31,9 @@ namespace Rhi {
 
         Api  api()     const override { return Api::OpenGL; }
         bool IsReady() const override { return m_gl.IsValid() && m_uiReady; }
+
+        /// @brief GL device actually selected by WGL (driver/renderer strings cached at Init)
+        DeviceInfo deviceInfo() const override { return m_info; }
 
         bool Init(void* nativeHandle, int width, int height) override {
             return InitImpl(nativeHandle, width, height, nullptr);
@@ -51,6 +55,7 @@ namespace Rhi {
         void Shutdown() override {
             if (!m_gl.IsValid()) {
                 m_uiReady = false;
+                m_info = {};
                 return;
             }
             m_gl.MakeCurrent();
@@ -60,6 +65,7 @@ namespace Rhi {
             }
             m_gl.DoneCurrent();
             m_gl.Release();
+            m_info = {};
         }
 
         bool Resize(int width, int height) override {
@@ -122,8 +128,20 @@ namespace Rhi {
             if (!m_ui.Init()) {
                 m_gl.DoneCurrent();
                 m_gl.Release();
+                m_info = {};
                 return false;
             }
+            // The context is current right after Create/CreateShared; read the
+            // renderer once and cache it, so deviceInfo() keeps working when a
+            // different context (e.g. a CanvasView GL context) is current later.
+            const GL::RendererInfo ri = m_gl.GetRendererInfo();
+            std::snprintf(m_info.name, sizeof(m_info.name), "%s",
+                          ri.renderer && *ri.renderer ? ri.renderer : "(unknown renderer)");
+            std::snprintf(m_info.driver, sizeof(m_info.driver), "%s",
+                          ri.version && *ri.version ? ri.version : "(unknown version)");
+            std::snprintf(m_info.api, sizeof(m_info.api), "OpenGL");
+            m_info.isDiscrete = ri.isDiscrete;
+            m_info.valid = true;
             m_uiReady = true;
             m_w = width;
             m_h = height;
@@ -133,6 +151,7 @@ namespace Rhi {
         GL::GLContext   m_gl;
         Kit::UIRenderer m_ui;
         GlTextureSink   m_sink;
+        Rhi::DeviceInfo m_info{};
         bool m_uiReady = false;
         int  m_w = 0;
         int  m_h = 0;
@@ -177,7 +196,12 @@ namespace Rhi {
                 m_ctx.setClearAlpha(m_clearAlpha);
                 m_ctx.init(nw, m_gpu);
                 m_ctx.setClientSize(width, height);
-            } catch (const std::exception&) {
+            } catch (const std::exception& e) {
+                ZEKIT_LOGE("render", "VulkanBackend init failed: %s", e.what());
+                m_ctx.cleanup();
+                return false;
+            } catch (...) {
+                ZEKIT_LOGE("render", "VulkanBackend init failed: unknown error");
                 m_ctx.cleanup();
                 return false;
             }
@@ -292,7 +316,12 @@ namespace Rhi {
             try {
                 m_ctx.setClearAlpha(m_clearAlpha);
                 m_ctx.init(GetModuleHandle(nullptr), static_cast<HWND>(nativeHandle), m_gpu);
-            } catch (const std::exception&) {
+            } catch (const std::exception& e) {
+                ZEKIT_LOGE("render", "D3D12Backend init failed: %s", e.what());
+                m_ctx.cleanup();
+                return false;
+            } catch (...) {
+                ZEKIT_LOGE("render", "D3D12Backend init failed: unknown error");
                 m_ctx.cleanup();
                 return false;
             }
