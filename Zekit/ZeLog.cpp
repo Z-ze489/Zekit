@@ -32,6 +32,18 @@ namespace Log {
         std::atomic<bool> g_hasSink{ false };
         std::recursive_mutex g_writeMutex;
 
+        // Crash ring buffer. Every emitted record is copied here with a
+        // seqlock per slot: writers store an odd sequence number while
+        // formatting, then an even one when the line is complete. The crash
+        // handler reads without locks and simply skips any slot that is being
+        // written (or has already been overwritten) at the moment of crash.
+        struct CrashRingSlot {
+            std::atomic<uint32_t> seq{ 0 };
+            char text[Detail::kCrashRingLineBytes]{};
+        };
+        CrashRingSlot g_crashRing[Detail::kCrashRingLines];
+        std::atomic<uint64_t> g_crashRingSeq{ 0 };
+
         struct FileSinkState {
             FILE* file = nullptr;
             bool initialized = false;
@@ -64,6 +76,24 @@ namespace Log {
             case Level::Trace: return 'T';
             default:           return '?';
             }
+        }
+
+        void CaptureCrashRing(const LogRecord& rec) noexcept {
+            const uint64_t ordinal =
+                g_crashRingSeq.fetch_add(1, std::memory_order_relaxed);
+            CrashRingSlot& slot = g_crashRing[ordinal % Detail::kCrashRingLines];
+            const uint32_t base = static_cast<uint32_t>(ordinal) * 2u;
+            slot.seq.store(base + 1u, std::memory_order_relaxed);
+            std::atomic_thread_fence(std::memory_order_release);
+            std::snprintf(slot.text, Detail::kCrashRingLineBytes,
+                "[%c][%.32s] t=%llu th=%u %s",
+                LevelChar(rec.level),
+                rec.category ? rec.category : "",
+                static_cast<unsigned long long>(rec.timestampMs),
+                static_cast<unsigned>(rec.threadId),
+                rec.message ? rec.message : "");
+            slot.text[Detail::kCrashRingLineBytes - 1] = '\0';
+            slot.seq.store(base + 2u, std::memory_order_release);
         }
 
         void WriteStderr(const char* line, std::size_t len) noexcept {
@@ -211,6 +241,8 @@ namespace Log {
                 CurrentThreadId()
             };
 
+            CaptureCrashRing(rec);
+
             if (g_hasSink.load(std::memory_order_acquire)) {
                 Sink sink;
                 bool has = false;
@@ -292,6 +324,40 @@ namespace Log {
     }
 
     namespace Detail {
+
+        std::size_t CopyCrashRingLog(char (*dst)[kCrashRingLineBytes],
+                                     std::size_t maxLines) noexcept {
+            if (!dst || maxLines == 0) return 0;
+
+            const uint64_t total = g_crashRingSeq.load(std::memory_order_acquire);
+            std::size_t count = total < kCrashRingLines
+                ? static_cast<std::size_t>(total)
+                : kCrashRingLines;
+            if (count > maxLines) count = maxLines;
+
+            const uint64_t start = total - count;
+            std::size_t out = 0;
+            for (uint64_t i = 0; i < count; ++i) {
+                const uint64_t ordinal = start + i;
+                CrashRingSlot& slot = g_crashRing[ordinal % kCrashRingLines];
+                const uint32_t expected =
+                    static_cast<uint32_t>(ordinal) * 2u + 2u;
+                bool ok = false;
+                for (int attempt = 0; attempt < 2; ++attempt) {
+                    const uint32_t before = slot.seq.load(std::memory_order_acquire);
+                    if (before != expected) continue;  // writing or overwritten
+                    std::memcpy(dst[out], slot.text, kCrashRingLineBytes);
+                    dst[out][kCrashRingLineBytes - 1] = '\0';
+                    std::atomic_thread_fence(std::memory_order_acquire);
+                    if (slot.seq.load(std::memory_order_acquire) == expected) {
+                        ok = true;
+                        break;
+                    }
+                }
+                if (ok) ++out;
+            }
+            return out;
+        }
 
         void Logf(Level level, const char* category, const char* fmt, ...) noexcept {
             if (!IsEnabled(level)) return;
