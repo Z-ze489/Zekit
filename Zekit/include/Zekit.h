@@ -15,6 +15,7 @@
 
 #include "ZeInputEvents.h"
 #include "ZeLog.h"
+#include "ZeCrash.h"
 #include "ZeWidget.h"
 #include "FontDesc.h"          // TextMetrics / FontDesc (public contract of MeasureText)
 #include "ZeTheme.h"

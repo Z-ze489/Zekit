@@ -111,6 +111,19 @@ namespace Log {
     const char* LevelName(Level level) noexcept;
 
     namespace Detail {
+        // Fixed-size crash ring buffer: the most recent 64 emitted records,
+        // each truncated to 255 bytes + NUL. The log path copies every enabled
+        // record into it without allocating or taking a lock (a per-slot
+        // seqlock lets a crash handler read it safely without blocking).
+        inline constexpr std::size_t kCrashRingLines = 64;
+        inline constexpr std::size_t kCrashRingLineBytes = 256;
+
+        // Copies retained ring lines oldest-first into dst (each row is
+        // kCrashRingLineBytes, NUL-terminated). Returns the number copied.
+        // Safe to call from a signal handler: no heap, no locks.
+        std::size_t CopyCrashRingLog(char (*dst)[kCrashRingLineBytes],
+                                     std::size_t maxLines) noexcept;
+
         void Logf(Level level, const char* category, const char* fmt, ...) noexcept
 #if defined(__GNUC__) || defined(__clang__)
             __attribute__((format(printf, 3, 4)))

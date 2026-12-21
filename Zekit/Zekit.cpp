@@ -6,6 +6,7 @@
 #include "ZeAnimationInternal.h"
 #include "ZeInspectorInternal.h"
 #include "include/ZeLog.h"
+#include "include/ZeCrash.h"
 #include "ZePlatformWindow.h"
 #include "ZeRhiBackend.h"
 #include "ZeExternalBackend.h"
@@ -404,6 +405,7 @@ namespace Kit {
                 // 永远返回空指针，条体/图标能画而文字一个顶点都产不出来。
                 // 重复挂接只是指针赋值，幂等且开销可忽略。
                 m_renderBackend->AttachTextureSinks(&m_fontRenderer, &m_imageStore);
+                publishCrashSummary();
                 return true;
             }
             if (!m_renderEnabled) return false;
@@ -479,6 +481,7 @@ namespace Kit {
 
             // 新后端/重建后端的交换链内容是未知的，必须真实绘制一帧，禁止早退/跳过。
             m_lastDrawOk = false;
+            publishCrashSummary();
             return true;
         }
 
@@ -1490,6 +1493,7 @@ namespace Kit {
                     "or all main windows are closed while a loop is running)",
                     LiveWindowCount(), AnchorWindowCount(), ExecLoopCount(),
                     m_native ? "present" : "null");
+            publishCrashSummary();
 
             if (m_onClosed && m_ownerWindow) {
                 std::function<void(Window&)> cb = m_onClosed;
@@ -1580,6 +1584,24 @@ namespace Kit {
             }
             m_fontRenderer.Shutdown();
             m_lastDrawOk = false;
+        }
+
+        // Feeds the crash reporter's fixed preallocated summary. Called on
+        // window lifecycle and renderer changes; the crash handler only reads
+        // this lock-free snapshot, never touches Window state.
+        void publishCrashSummary() const {
+            int W = 0, H = 0;
+            if (m_native) m_native->GetClientSize(W, H);
+            const char* active = m_renderBackend
+                ? Rhi::ApiName(m_renderBackend->api())
+                : Rhi::ApiName(m_api);
+            const bool ready = m_renderBackend && m_renderBackend->IsReady();
+            char buf[320];
+            std::snprintf(buf, sizeof buf,
+                "windows=%d anchors=%d backend=%s configured=%s window=%dx%d ready=%d gadget=%d",
+                LiveWindowCount(), AnchorWindowCount(), active,
+                Rhi::ApiName(m_api), W, H, ready ? 1 : 0, m_gadget ? 1 : 0);
+            Kit::CrashDetail::SetRuntimeSummary(buf);
         }
 
         void syncBackdropColor() {
@@ -4288,6 +4310,7 @@ namespace Kit {
 
         m_impl->m_dark = m_impl->m_followSystem ? Plat::SystemPrefersDark() : m_impl->m_dark;
         m_impl->applyTheme(Themes::ForDarkMode(m_impl->m_dark));
+        m_impl->publishCrashSummary();
 
     }
 
@@ -4336,6 +4359,7 @@ namespace Kit {
 
         m_impl->m_dark = m_impl->m_followSystem ? Plat::SystemPrefersDark() : m_impl->m_dark;
         m_impl->applyTheme(Themes::ForDarkMode(m_impl->m_dark));
+        m_impl->publishCrashSummary();
     }
 
     bool Window::IsGadget() const {
@@ -4451,6 +4475,7 @@ namespace Kit {
 
         m_impl->m_api = parent.m_impl->m_api;
         m_impl->m_gpu = parent.m_impl->m_gpu;
+        m_impl->publishCrashSummary();
 
     }
 
@@ -5417,6 +5442,7 @@ namespace Kit {
             return false;
         }
 
+        m_impl->publishCrashSummary();
         const bool fellBack = (m_impl->m_renderBackend->api() != api);
         return !fellBack;
     }
@@ -5454,6 +5480,7 @@ namespace Kit {
 
         m_impl->m_externalRenderer = std::move(renderer);
         m_impl->m_api = Rhi::Api::External;
+        m_impl->publishCrashSummary();
         return true;
     }
 
@@ -5675,6 +5702,7 @@ namespace Kit {
 
         if (m_impl)
             m_impl->shutdownRenderer();
+        if (m_impl) m_impl->publishCrashSummary();
 
         if (m_impl) m_impl->m_childWindows.clear();
 
