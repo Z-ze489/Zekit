@@ -175,6 +175,9 @@ namespace Kit {
         owned_ = std::move(other.owned_);
         other.owned_.clear();
 
+        ownedSlot_ = other.ownedSlot_;
+        other.ownedSlot_ = kNoOwnedSlot;
+
         filters_ = std::move(other.filters_);
         other.filters_.clear();
         for (FilterSlot& s : filters_)
@@ -183,6 +186,7 @@ namespace Kit {
 
         other.parent_ = nullptr;
         other.owner_  = nullptr;
+        other.detachingAll_ = false;
 
         focused_ = false;
 
@@ -344,7 +348,14 @@ namespace Kit {
                 return false;
             }
         }
-        if (child.parent_ == &parent ||
+        // Fast path: every attach/detach path keeps parent_ and children_ in sync, so an
+        // unattached child (no parent, no owner) cannot be listed in any children_ table.
+        // Skipping the linear scan here keeps repeated AddWidget O(1) instead of O(n) per add.
+        if (child.parent_ == &parent) {
+            reportTreeViolation("duplicate", parent, child);
+            return false;
+        }
+        if ((child.parent_ != nullptr || child.owner_ != nullptr) &&
             std::find(parent.children_.begin(), parent.children_.end(), &child) != parent.children_.end()) {
             reportTreeViolation("duplicate", parent, child);
             return false;
@@ -667,6 +678,14 @@ namespace Kit {
         if (parent_) parent_->RemoveWidget(*this);
         if (owner_)  owner_->RemoveWidget(*this);
 
+        // Children are released right after this body by owned_'s destructor. Flag the
+        // bulk teardown so each child destructor's RemoveWidget call only breaks its
+        // back-link instead of erasing from this children_ table (O(n) each, making a
+        // container destructor O(n^2)). The window links and pending layout callbacks
+        // for the whole subtree were already cleared above via RemoveWidget ->
+        // Window::DetachSubtree, so no per-child window work is needed here.
+        detachingAll_ = true;
+
         for (const FilterSlot& slot : filters_) {
             if (slot.filter) slot.filter->forgetInstall(this);
         }
@@ -914,12 +933,20 @@ namespace Kit {
         if (rejectIfMovedFrom(__func__)) return;
         checkTreeMutationThread();
         if (&child == this) return;
+        if (detachingAll_) {
+            // Bulk teardown is in progress here (~Widget / ClearChildren): the owner
+            // releases the child table and the window links in one pass, so only
+            // break the back-link. Avoids an O(n) children_ erase per child.
+            if (child.parent_ == this) child.parent_ = nullptr;
+            return;
+        }
         if (Window* win = window()) {
             win->DetachSubtree(child);
             PurgeLayoutCallbacks(win, child);
         }
         auto& v = children_;
-        v.erase(std::remove(v.begin(), v.end(), &child), v.end());
+        auto it = std::find(v.begin(), v.end(), &child);
+        if (it != v.end()) v.erase(it);
         if (child.parent_ == this) child.parent_ = nullptr;
 
         // 子树结构变化：祖先容器的 hint 聚合值改变，推进布局轮使缓存失效
@@ -932,9 +959,15 @@ namespace Kit {
 
     bool Widget::DestroyWidget(Widget& child) {
         if (rejectIfMovedFrom(__func__)) return false;
-        bool ownedHere = false;
-        for (const std::unique_ptr<Widget>& p : owned_) {
-            if (p.get() == &child) { ownedHere = true; break; }
+        // Ownership probe through the slot recorded at attach time; fall back to a
+        // scan only if that slot is stale.
+        const std::size_t slot = child.ownedSlot_;
+        bool ownedHere = (slot < owned_.size());
+        if (ownedHere && owned_[slot].get() != &child) ownedHere = false;
+        if (!ownedHere) {
+            for (const std::unique_ptr<Widget>& p : owned_) {
+                if (p.get() == &child) { ownedHere = true; break; }
+            }
         }
         if (!ownedHere) return false;
 
@@ -950,14 +983,20 @@ namespace Kit {
             // 子树销毁前 parent 链仍有效，先解绑窗口指向本子树的悬停/按压/焦点弱指针，
             // 避免销毁后指针复位流程解引用已释放内存。
             win->DetachSubtree(*this);
+            // Pending layout callbacks: purge each child subtree in one pass. The
+            // root's own entry is left alone, as before.
             for (Widget* c : children_) {
-                PurgeLayoutCallbacks(win, *c);
-                win->RemoveWidget(*c);
+                if (c) PurgeLayoutCallbacks(win, *c);
             }
         }
 
+        // Children are released in bulk now: the flag makes each child destructor's
+        // RemoveWidget call a back-link break only (no per-child linear children_
+        // erase / window work), keeping a large clear linear instead of O(n^2).
+        detachingAll_ = true;
         children_.clear();
         owned_.clear();
+        detachingAll_ = false;
 
         notifyLayoutInputChanged();
         RequestWindowRedraw();
@@ -968,29 +1007,40 @@ namespace Kit {
         checkTreeMutationThread();
         if (&child == this) return nullptr;
         auto& owned = owned_;
-        for (auto it = owned.begin(); it != owned.end(); ++it) {
-            if (it->get() != &child) continue;
-
-            if (Window* win = window()) {
-                win->DetachSubtree(child);
-                PurgeLayoutCallbacks(win, child);
-                for (Widget* f = win->focusedWidget(); f; f = f->parent()) {
-                    if (f == &child) { win->setFocusedWidget(nullptr); break; }
-                }
+        std::size_t slot = child.ownedSlot_;
+        if (!(slot < owned.size() && owned[slot].get() == &child)) {
+            slot = owned.size();
+            for (std::size_t i = 0; i < owned.size(); ++i) {
+                if (owned[i].get() == &child) { slot = i; break; }
             }
-            children_.erase(std::remove(children_.begin(), children_.end(), &child),
-                children_.end());
-            if (child.parent_ == this) child.parent_ = nullptr;
-            std::unique_ptr<Widget> p = std::move(*it);
-            owned.erase(it);
-
-            // 子树结构变化：hint 缓存失效；并显式请求重绘/传播布局失效
-            BumpLayoutEpoch();
-            notifyLayoutInputChanged();
-            RequestWindowRedraw();
-            return p;
         }
-        return nullptr;
+        if (slot >= owned.size()) return nullptr;
+
+        if (Window* win = window()) {
+            win->DetachSubtree(child);
+            PurgeLayoutCallbacks(win, child);
+            for (Widget* f = win->focusedWidget(); f; f = f->parent()) {
+                if (f == &child) { win->setFocusedWidget(nullptr); break; }
+            }
+        }
+        auto cit = std::find(children_.begin(), children_.end(), &child);
+        if (cit != children_.end()) children_.erase(cit);
+        if (child.parent_ == this) child.parent_ = nullptr;
+
+        std::unique_ptr<Widget> p = std::move(owned[slot]);
+        const std::size_t last = owned.size() - 1;
+        if (slot != last) {
+            owned[slot] = std::move(owned[last]);
+            owned[slot]->ownedSlot_ = slot;
+        }
+        owned.pop_back();
+        child.ownedSlot_ = kNoOwnedSlot;
+
+        // 子树结构变化：hint 缓存失效；并显式请求重绘/传播布局失效
+        BumpLayoutEpoch();
+        notifyLayoutInputChanged();
+        RequestWindowRedraw();
+        return p;
     }
 
     Widget& Widget::adoptChild(std::unique_ptr<Widget> p) {
@@ -1017,7 +1067,8 @@ namespace Kit {
             return *this;
         }
         if (ref.parent_ == this ||
-            std::find(children_.begin(), children_.end(), &ref) != children_.end()) {
+            ((ref.parent_ != nullptr || ref.owner_ != nullptr) &&
+             std::find(children_.begin(), children_.end(), &ref) != children_.end())) {
             reportTreeViolation("duplicate", *this, ref);
             p.release();   // the widget is already owned by this tree
             return *this;
@@ -1036,6 +1087,7 @@ namespace Kit {
         ref.parent_ = this;
         children_.push_back(&ref);
         owned_.push_back(std::move(p));
+        ref.ownedSlot_ = owned_.size() - 1;
 
         // 子树结构变化：hint 缓存失效；并显式请求重绘/传播布局失效
         BumpLayoutEpoch();
@@ -1104,12 +1156,25 @@ namespace Kit {
         if (Window* win = window()) win->RemoveWidget(child);
 
         auto& owned = owned_;
-        for (auto it = owned.begin(); it != owned.end(); ++it) {
-            if (it->get() == &child) {
-                owned.erase(it);
-                return;
+        std::size_t slot = child.ownedSlot_;
+        if (!(slot < owned.size() && owned[slot].get() == &child)) {
+            slot = owned.size();
+            for (std::size_t i = 0; i < owned.size(); ++i) {
+                if (owned[i].get() == &child) { slot = i; break; }
             }
         }
+        if (slot >= owned.size()) return;
+
+        // Release in O(1): owned_ order is irrelevant, so swap the last entry into
+        // the hole instead of shifting. The child dies at the assignment / pop_back
+        // below; clear its slot before that so its destructor sees a clean state.
+        child.ownedSlot_ = kNoOwnedSlot;
+        const std::size_t last = owned.size() - 1;
+        if (slot != last) {
+            owned[slot] = std::move(owned[last]);
+            owned[slot]->ownedSlot_ = slot;
+        }
+        owned.pop_back();
     }
 
     bool Widget::HitTest(float x, float y) const {

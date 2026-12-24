@@ -3813,6 +3813,11 @@ namespace Kit {
             Widget::reportTreeViolationForWindow("moved-from", child);
             return false;
         }
+        // Fast path: m_widgets only holds widgets adoptTop already stamped with
+        // owner_ == this, and parent_ is null for every top-level widget. A widget
+        // with neither parent nor owner cannot be listed there, so skip the linear
+        // duplicate scan; repeated AddWidget stays O(1) instead of O(n) per add.
+        if (child.owner_ == nullptr && child.parent_ == nullptr) return true;
         if (m_impl && m_impl->m_emulated && child.parent_ == m_impl->m_emulated) {
             Widget::reportTreeViolationForWindow("duplicate", child);
             return false;
@@ -3847,6 +3852,7 @@ namespace Kit {
                 ref.setOwner(m_impl->m_parentImpl->m_ownerWindow);
             m_impl->m_emulated->children_.push_back(&ref);
             m_impl->m_emulated->owned_.push_back(std::move(p));
+            ref.ownedSlot_ = m_impl->m_emulated->owned_.size() - 1;
             applyThemeToPristine(ref);
             ref.AutoSize();
             primeChildDisplay();

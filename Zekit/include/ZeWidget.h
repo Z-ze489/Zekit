@@ -1237,6 +1237,7 @@ namespace Kit {
             ref.parent_ = this;
             children_.push_back(&ref);
             owned_.push_back(std::move(p));               // Take over the lifetime
+            ref.ownedSlot_ = owned_.size() - 1;
 
             // 挂到已附着的窗口下时，与顶层 AddWidget 一致地注入当前主题（否则子控件会保留构造时的 Light 样式，
             // 在 Dark 主题下出现深色文字配深色背景；已有自定义样式的节点由 applyThemeToPristine 自动跳过）。
@@ -1487,6 +1488,18 @@ namespace Kit {
         // Must be declared AFTER children_: reverse-order destruction frees storage first, so children's
         // destructors still find children_ valid when they callback RemoveWidget.
         std::vector<std::unique_ptr<Widget>> owned_;
+
+        // Position of this widget inside its parent's owned_ vector, or kNoOwnedSlot when
+        // not owned by a parent. Kept in sync by the attach/release paths so DestroyWidget
+        // can release in O(1) (owned_ order is irrelevant) instead of scanning the vector.
+        static constexpr std::size_t kNoOwnedSlot = static_cast<std::size_t>(-1);
+        std::size_t ownedSlot_ = kNoOwnedSlot;
+
+        // True while this widget is tearing down every child at once (~Widget / ClearChildren).
+        // RemoveWidget is then a back-link break only: the owner releases the table and the
+        // window links in one pass, so child destructors do not pay an O(n) children_ erase
+        // each (bulk teardown would otherwise be O(n^2)).
+        bool detachingAll_ = false;
 
         // Widget-level filters (non-owning)
         // One filter installation record
