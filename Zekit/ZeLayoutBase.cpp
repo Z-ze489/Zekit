@@ -90,6 +90,7 @@ namespace Kit {
     void LayoutBase::Invalidate() {
         if (rejectIfMovedFrom(__func__)) return;
         dirty_ = true;
+        dirtyPropagated_ = false;
 
         // L1：布局输入变化（padding/spacing/direction/...）会改变本容器及其祖先的
         // hint 聚合值——推进布局轮使所有 hint 测量缓存失效。
@@ -111,6 +112,7 @@ namespace Kit {
 
         // L3：上行传播去抖——每层只标脏 + 登记回调；不再逐层即时触发回调。
         // 回调挪到窗口下一帧开始时统一触发（去重：同一节点一帧只发一次）。
+        const bool ancestorsNotified = dirtyPropagated_;
         dirty_ = true;
         PaintCacheAccess::MarkDirty(*this);
 
@@ -131,6 +133,12 @@ namespace Kit {
             if (selfOnLayoutChanged_) selfOnLayoutChanged_(*this);
         }
 
+        // Ancestors were already marked/scheduled when this node first turned dirty in
+        // this stretch; skip the rest of the upward walk so repeated edits in a deep
+        // tree cost O(1) instead of O(depth) each (bulk builds were O(n^2)).
+        if (ancestorsNotified) return;
+
+        dirtyPropagated_ = true;
         {
             const PropagatingGuard guard(propagating_);
             notifyLayoutInputChanged();
@@ -147,6 +155,7 @@ namespace Kit {
         cacheX_ = x(); cacheY_ = y(); cacheW_ = width(); cacheH_ = height();
         lastChildCount_ = children().size();
         dirty_ = false;
+        dirtyPropagated_ = false;
 
         noteHoverResync();
 

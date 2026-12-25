@@ -315,6 +315,12 @@ namespace Kit {
 
         // Dirty flag
         bool  dirty_ = true;
+        /// @brief "Ancestors were already notified about this dirty stretch"
+        /// Upward propagation marks every ancestor on the first change and then stops at
+        /// the first node that already has this flag set, so bulk/deep edits cost O(1)
+        /// per change instead of walking to the root each time. Reset whenever the node
+        /// is laid out (EnsureLayout) or re-dirtied by a non-propagating path (Invalidate).
+        bool  dirtyPropagated_ = false;
         /// @brief "Currently executing DoLayout" gate (see OnLayoutInputChanged)
         /// @note Only a not-yet-mounted new widget can be moved (the AddChild case), and then it must be false, so this is safe.
         bool  laying_ = false;

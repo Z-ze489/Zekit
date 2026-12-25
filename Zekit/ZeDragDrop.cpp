@@ -58,59 +58,66 @@ namespace Kit {
 
     void Widget::SetDragPayload(DragPayload payload) {
         if (rejectIfMovedFrom(__func__)) return;
-        dragPayload_ = std::move(payload);
-        dragPayloadBuilder_ = nullptr;
-        dragBeginCb_ = nullptr;
+        WidgetAux& a = ensureAux();
+        a.dragPayload = std::move(payload);
+        a.dragPayloadBuilder = nullptr;
+        a.dragBeginCb = nullptr;
     }
 
     void Widget::SetDragPayload(std::function<DragPayload()> builder) {
         if (rejectIfMovedFrom(__func__)) return;
-        dragPayload_ = DragPayload{};
-        dragBeginCb_ = nullptr;
-        dragPayloadBuilder_ = std::move(builder);
+        WidgetAux& a = ensureAux();
+        a.dragPayload = DragPayload{};
+        a.dragBeginCb = nullptr;
+        a.dragPayloadBuilder = std::move(builder);
     }
 
     void Widget::SetOnDragBegin(std::function<DragPayload(DragContext&)> cb) {
         if (rejectIfMovedFrom(__func__)) return;
-        dragPayload_ = DragPayload{};
-        dragPayloadBuilder_ = nullptr;
-        dragBeginCb_ = std::move(cb);
+        WidgetAux& a = ensureAux();
+        a.dragPayload = DragPayload{};
+        a.dragPayloadBuilder = nullptr;
+        a.dragBeginCb = std::move(cb);
     }
 
     void Widget::SetOnDragBegin(std::function<DragPayload()> cb) {
         if (rejectIfMovedFrom(__func__)) return;
-        dragPayload_ = DragPayload{};
-        dragPayloadBuilder_ = nullptr;
+        WidgetAux& a = ensureAux();
+        a.dragPayload = DragPayload{};
+        a.dragPayloadBuilder = nullptr;
         if (!cb) {
-            dragBeginCb_ = nullptr;
+            a.dragBeginCb = nullptr;
             return;
         }
-        dragBeginCb_ = [fn = std::move(cb)](DragContext&) -> DragPayload {
+        a.dragBeginCb = [fn = std::move(cb)](DragContext&) -> DragPayload {
             return fn ? fn() : DragPayload{};
         };
     }
 
     void Widget::SetDragPreview(DragPreviewPainter painter) {
         if (rejectIfMovedFrom(__func__)) return;
-        dragPreviewPainter_ = std::move(painter);
-        dragPreviewWidget_ = nullptr;
+        WidgetAux& a = ensureAux();
+        a.dragPreviewPainter = std::move(painter);
+        a.dragPreviewWidget = nullptr;
     }
 
     void Widget::SetDragPreviewFromWidget(const Widget& widget) {
         if (rejectIfMovedFrom(__func__)) return;
-        dragPreviewPainter_ = nullptr;
-        dragPreviewWidget_ = &widget;
+        WidgetAux& a = ensureAux();
+        a.dragPreviewPainter = nullptr;
+        a.dragPreviewWidget = &widget;
     }
 
     void Widget::ClearDragPreview() {
         if (rejectIfMovedFrom(__func__)) return;
-        dragPreviewPainter_ = nullptr;
-        dragPreviewWidget_ = nullptr;
+        if (!aux_) return;
+        aux_->dragPreviewPainter = nullptr;
+        aux_->dragPreviewWidget = nullptr;
     }
 
     bool Widget::hasDragPreview() const {
         if (rejectIfMovedFrom(__func__)) return false;
-        return static_cast<bool>(dragPreviewPainter_) || dragPreviewWidget_ != nullptr;
+        return aux_ && (static_cast<bool>(aux_->dragPreviewPainter) || aux_->dragPreviewWidget != nullptr);
     }
 
     void Widget::SetDragThreshold(float pixels) {
@@ -129,9 +136,12 @@ namespace Kit {
     }
 
     DragPayload Widget::buildDragPayload(DragContext& ctx) {
-        if (dragBeginCb_) return dragBeginCb_(ctx);
-        if (dragPayloadBuilder_) return dragPayloadBuilder_();
-        return dragPayload_;
+        if (aux_) {
+            if (aux_->dragBeginCb) return aux_->dragBeginCb(ctx);
+            if (aux_->dragPayloadBuilder) return aux_->dragPayloadBuilder();
+            return aux_->dragPayload;
+        }
+        return DragPayload{};
     }
 
     // -------------------------------------------------------------------
@@ -140,7 +150,7 @@ namespace Kit {
 
     void Widget::SetDropTypes(std::vector<std::string> types) {
         if (rejectIfMovedFrom(__func__)) return;
-        dropTypes_ = std::move(types);
+        ensureAux().dropTypes = std::move(types);
         dropTargetEnabled_ = true;
     }
 
@@ -148,8 +158,10 @@ namespace Kit {
         if (rejectIfMovedFrom(__func__)) return;
         if (!on) {
             dropTargetEnabled_ = false;
-            dropTypes_.clear();
-            dropIndicator_ = DropIndicator::NoneIndicator();
+            if (aux_) {
+                aux_->dropTypes.clear();
+                aux_->dropIndicator = DropIndicator::NoneIndicator();
+            }
         } else {
             dropTargetEnabled_ = true;
         }
@@ -158,7 +170,7 @@ namespace Kit {
     const std::vector<std::string>& Widget::dropTypes() const {
         static const std::vector<std::string> kEmpty;
         if (rejectIfMovedFrom(__func__)) return kEmpty;
-        return dropTypes_;
+        return aux_ ? aux_->dropTypes : kEmpty;
     }
 
     void Widget::SetDropEffect(DropEffect effect) {
@@ -173,34 +185,34 @@ namespace Kit {
 
     void Widget::SetDropIndicator(const DropIndicator& indicator) {
         if (rejectIfMovedFrom(__func__)) return;
-        dropIndicator_ = indicator;
+        ensureAux().dropIndicator = indicator;
         RequestWindowRedraw();
     }
 
     void Widget::SetDropIndicator(DropIndicatorStyle style) {
         if (rejectIfMovedFrom(__func__)) return;
-        if (dropIndicator_.style == style) return;
-        dropIndicator_.style = style;
+        if ((aux_ ? aux_->dropIndicator.style : DropIndicator{}.style) == style) return;
+        ensureAux().dropIndicator.style = style;
         RequestWindowRedraw();
     }
 
     const DropIndicator& Widget::dropIndicator() const {
         static const DropIndicator kDefault{};
         if (rejectIfMovedFrom(__func__)) return kDefault;
-        return dropIndicator_;
+        return aux_ ? aux_->dropIndicator : kDefault;
     }
 
     void Widget::SetDropIndicatorPainter(DropIndicatorPainter painter) {
         if (rejectIfMovedFrom(__func__)) return;
-        dropIndicatorPainter_ = std::move(painter);
+        ensureAux().dropIndicatorPainter = std::move(painter);
     }
 
     bool Widget::acceptsDropType(const std::string& type) const {
         if (rejectIfMovedFrom(__func__)) return false;
         if (!dropTargetEnabled_) return false;
-        if (dropTypes_.empty()) return true;
+        if (!aux_ || aux_->dropTypes.empty()) return true;
         if (type.empty()) return false;
-        return std::find(dropTypes_.begin(), dropTypes_.end(), type) != dropTypes_.end();
+        return std::find(aux_->dropTypes.begin(), aux_->dropTypes.end(), type) != aux_->dropTypes.end();
     }
 
     bool Widget::OnDragEnter(DragContext& ctx) {
@@ -228,7 +240,7 @@ namespace Kit {
         if (!isEnabled() || !acceptsDropType(ctx.payload.type)) return false;
         if (ctx.effect == DropEffect::None) ctx.effect = dropEffect_;
         if (ctx.effect == DropEffect::None) return false;
-        if (onWidgetDrop_) return onWidgetDrop_(ctx);
+        if (aux_ && aux_->onWidgetDrop) return aux_->onWidgetDrop(ctx);
         return true;
     }
 

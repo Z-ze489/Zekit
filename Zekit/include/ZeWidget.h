@@ -75,6 +75,32 @@ namespace Kit {
     using ColorRole = ColorTarget;
 
     class Widget : public DragSource, public DropTarget {
+        // Cold per-widget state (tooltips, drag payloads/callbacks, drop indicator) lives
+        // behind one lazily allocated pointer: those fields add up to roughly half a kilobyte
+        // and most widgets never set any of them. Keeping them out of the base object shrinks
+        // every widget and makes the move constructor / destructor (which run once per
+        // AddWidget) touch far less memory.
+        struct WidgetAux {
+            std::string tooltipText;
+            std::string tooltipTitle;
+            std::string tooltipIcon;
+            std::function<void(const std::vector<std::string>&)> onFileDrop;
+            DragPayload dragPayload;
+            std::function<DragPayload()> dragPayloadBuilder;
+            std::function<DragPayload(DragContext&)> dragBeginCb;
+            DragPreviewPainter dragPreviewPainter;
+            const Widget* dragPreviewWidget = nullptr;
+            std::vector<std::string> dropTypes;
+            DropIndicator dropIndicator;
+            DropIndicatorPainter dropIndicatorPainter;
+            std::function<bool(DragContext&)> onWidgetDrop;
+        };
+        std::unique_ptr<WidgetAux> aux_;
+        WidgetAux& ensureAux() {
+            if (!aux_) aux_ = std::make_unique<WidgetAux>();
+            return *aux_;
+        }
+
     public:
         using ColorTarget = Kit::ColorTarget;
         using ColorSlot = Kit::ColorTarget;
@@ -195,7 +221,7 @@ namespace Kit {
         // OnFileDragLeave always fires first, so clearing drag-over visuals here is unnecessary but harmless.
         virtual bool OnFileDrop(float x, float y, const std::vector<std::string>& files) {
             (void)x; (void)y;
-            if (onFileDrop_) { onFileDrop_(files); return true; }
+            if (aux_ && aux_->onFileDrop) { aux_->onFileDrop(files); return true; }
             return false;
         }
 
@@ -205,7 +231,7 @@ namespace Kit {
         // For enter/leave visual feedback, override the virtuals (or use FileDropZone).
         void SetOnFileDrop(std::function<void(const std::vector<std::string>&)> cb) {
             if (rejectIfMovedFrom(__func__)) return;
-            onFileDrop_ = std::move(cb);
+            ensureAux().onFileDrop = std::move(cb);
         }
 
         // -------------------------------------------------------------------
@@ -288,7 +314,7 @@ namespace Kit {
         /// @note Receives the active DragContext; empty clears. Ignored if a subclass overrides OnDrop.
         void SetOnWidgetDrop(std::function<bool(DragContext&)> cb) {
             if (rejectIfMovedFrom(__func__)) return;
-            onWidgetDrop_ = std::move(cb);
+            ensureAux().onWidgetDrop = std::move(cb);
         }
 
         /// @brief Whether a measured drag gesture may start at client point (x, y) (default yes).
@@ -343,27 +369,27 @@ namespace Kit {
         const std::string& tooltipText() const {
             static const std::string kEmpty;
             if (rejectIfMovedFrom(__func__)) return kEmpty;
-            return tooltipText_;
+            return aux_ ? aux_->tooltipText : kEmpty;
         }
 
         // Current tooltip title (empty = no title line)
         const std::string& tooltipTitle() const {
             static const std::string kEmpty;
             if (rejectIfMovedFrom(__func__)) return kEmpty;
-            return tooltipTitle_;
+            return aux_ ? aux_->tooltipTitle : kEmpty;
         }
 
         // Current tooltip icon path (empty = no icon)
         const std::string& tooltipIcon() const {
             static const std::string kEmpty;
             if (rejectIfMovedFrom(__func__)) return kEmpty;
-            return tooltipIcon_;
+            return aux_ ? aux_->tooltipIcon : kEmpty;
         }
 
         // Whether a tooltip is attached (body/title/icon any non-empty)
         bool hasTooltip() const {
             if (rejectIfMovedFrom(__func__)) return false;
-            return !tooltipText_.empty() || !tooltipTitle_.empty() || !tooltipIcon_.empty();
+            return aux_ && (!aux_->tooltipText.empty() || !aux_->tooltipTitle.empty() || !aux_->tooltipIcon.empty());
         }
 
         // Deprecated: moves a widget's value into this widget, which owns its lifetime; the source is moved-from afterwards.
@@ -1238,6 +1264,9 @@ namespace Kit {
             children_.push_back(&ref);
             owned_.push_back(std::move(p));               // Take over the lifetime
             ref.ownedSlot_ = owned_.size() - 1;
+            ref.cachedRoot_ = cachedRoot_;
+            ref.cachedWindow_ = cachedWindow_;
+            if (!ref.children_.empty()) ref.refreshTreeCaches();
 
             // 挂到已附着的窗口下时，与顶层 AddWidget 一致地注入当前主题（否则子控件会保留构造时的 Light 样式，
             // 在 Dark 主题下出现深色文字配深色背景；已有自定义样式的节点由 applyThemeToPristine 自动跳过）。
@@ -1454,6 +1483,11 @@ namespace Kit {
         // when the child is null/moved-from, the parent itself, an ancestor (cycle), already a child
         // of this parent (duplicate), already parented elsewhere, or still attached to a window.
         static bool validateIncomingChild(const Widget& parent, const Widget& child);
+
+        // Recomputes cachedWindow_ / cachedRoot_ for this widget and its entire subtree from
+        // parent_ / owner_. Call after any change to this widget's parent_ or owner_ (attach,
+        // detach, move). For a leaf child this only touches two fields.
+        void refreshTreeCaches();
         static void reportTreeViolation(const char* violation, const Widget& target, const Widget& child);
         static void reportTreeViolationNull(const char* violation, const Widget& target);
         static void reportTreeViolationForWindow(const char* violation, const Widget& child);
@@ -1476,6 +1510,14 @@ namespace Kit {
         Widget* parent_ = nullptr;                        // Parent widget (borrowed, weak reference, non-owning)
         std::vector<Widget*> children_;                   // Children (borrowed, weak references, non-owning)
         Window* owner_ = nullptr;                         // Owning window (borrowed, weak reference, non-owning)
+
+        // Cached tree context, kept in sync by every attach/detach path via refreshTreeCaches():
+        //   cachedWindow_ = nearest owning window (this->owner_ or inherited from parent_)
+        //   cachedRoot_   = root of this widget's tree (topmost parentless ancestor; self for a root)
+        // window() and the attach-time cycle check read these in O(1) instead of walking the
+        // parent chain, which made building deeply nested trees O(depth) per add.
+        Window* cachedWindow_ = nullptr;
+        Widget* cachedRoot_ = this;
 
         // Frame paint fragment cache: stores only the primitives this widget painted last frame, not children.
         // Raw pointer is deleted in ~Widget() (defined in the .cpp where PaintFragment is complete); do not delete elsewhere.
@@ -1559,26 +1601,12 @@ namespace Kit {
 
         // File drag-and-drop: widget-level drop target; see the SetAcceptFileDrop section above.
         bool acceptFileDrop_ = false;  // Whether this widget is a file-drop target
-        // The derivation-free callback for SetOnFileDrop (the virtual
-        // OnFileDrop's default implementation calls it). std::function because
-        // Widget is a movable value; the member travels with the move
-        // constructor.
-        std::function<void(const std::vector<std::string>&)> onFileDrop_;
 
         // ---- Widget-to-widget drag and drop ----
         bool dragEnabled_ = false;                    /// < Drag source enabled
         float dragThreshold_ = 4.0f;                  /// < Pixels of travel before press becomes drag
-        DragPayload dragPayload_;                     /// < Fixed drag payload
-        std::function<DragPayload()> dragPayloadBuilder_; /// < Payload builder
-        std::function<DragPayload(DragContext&)> dragBeginCb_; /// < OnDragBegin (context form)
-        DragPreviewPainter dragPreviewPainter_;       /// < Custom preview painter
-        const Widget* dragPreviewWidget_ = nullptr;   /// < Preview snapshot widget (nullptr = source itself)
         bool dropTargetEnabled_ = false;              /// < Drop target enabled by SetDropTypes
-        std::vector<std::string> dropTypes_;          /// < Accepted payload types (empty = all)
         DropEffect dropEffect_ = DropEffect::Move;    /// < Default offered effect
-        DropIndicator dropIndicator_;                 /// < Indicator shown while active
-        DropIndicatorPainter dropIndicatorPainter_;   /// < Custom indicator painter
-        std::function<bool(DragContext&)> onWidgetDrop_; /// < Derivation-free drop callback
     };
 
     // As<T> downcasts the Widget& received in event callbacks to a concrete widget type.

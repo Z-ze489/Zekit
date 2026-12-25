@@ -2436,19 +2436,28 @@ namespace Kit {
         }
 
         // Light theme (currently the only built-in light theme).
-        inline Theme Light() {
-            Theme t;
-            t.name = "light";
-            Derive(t);
+        // Returns a shared immutable instance: a Theme is ~50 KB and Derive() is not free,
+        // while every widget constructor calls ApplyTheme(Themes::Light()). Building a fresh
+        // Theme per widget dominated widget creation cost. Callers that need a mutable copy
+        // still get one with `Theme t = Themes::Light();` (copy-initialization from the ref).
+        inline const Theme& Light() {
+            static const Theme t = [] {
+                Theme c;
+                c.name = "light";
+                Derive(c);
+                return c;
+            }();
             return t;
         }
 
         // Dark theme: overrides only color tokens; Derive() re-derives all component styles from them.
         // Palette: dark blue-gray background, accents one step brighter than the light theme.
         // Chosen automatically by Window when following system dark mode.
-        inline Theme Dark() {
-            Theme t;
-            t.name = "dark";
+        // Shared immutable instance for the same reason as Light().
+        inline const Theme& Dark() {
+            static const Theme t = [] {
+                Theme t;
+                t.name = "dark";
 
             // ---- Color tokens ----
             t.bg = Color4f::FromHex(0x0B1220);   // Canvas background (Window uses it for glClearColor)
@@ -2470,6 +2479,8 @@ namespace Kit {
 
             // Size / font tokens match the light theme (dark mode does not mean "smaller")
             Derive(t);
+            return t;
+            }();
             return t;
         }
 

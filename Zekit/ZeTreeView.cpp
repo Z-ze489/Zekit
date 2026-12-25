@@ -1177,7 +1177,7 @@ namespace Kit {
         if (on) {
             SetDragEnabled(true);
             SetDropTypes({ "item" });
-            dropIndicator_ = DropIndicator::NoneIndicator();
+            SetDropIndicator(DropIndicator::NoneIndicator());
         } else {
             SetDragEnabled(false);
             SetDropEnabled(false);

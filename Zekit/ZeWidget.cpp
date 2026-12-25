@@ -137,9 +137,6 @@ namespace Kit {
         , nativeSurface_(other.nativeSurface_)
         , cursor_(other.cursor_)
         , objectName_(std::move(other.objectName_))
-        , tooltipText_(std::move(other.tooltipText_))
-        , tooltipTitle_(std::move(other.tooltipTitle_))
-        , tooltipIcon_(std::move(other.tooltipIcon_))
         , focusable_(other.focusable_)
         , imeEnabled_(other.imeEnabled_)
         , disabled_(other.disabled_)
@@ -152,21 +149,16 @@ namespace Kit {
         , hasAlignSelf_(other.hasAlignSelf_)
         , nextFilterId_(other.nextFilterId_)
         , acceptFileDrop_(other.acceptFileDrop_)
-        , onFileDrop_(std::move(other.onFileDrop_))
         , dragEnabled_(other.dragEnabled_)
         , dragThreshold_(other.dragThreshold_)
-        , dragPayload_(std::move(other.dragPayload_))
-        , dragPayloadBuilder_(std::move(other.dragPayloadBuilder_))
-        , dragBeginCb_(std::move(other.dragBeginCb_))
-        , dragPreviewPainter_(std::move(other.dragPreviewPainter_))
-        , dragPreviewWidget_(other.dragPreviewWidget_ == &other ? this : other.dragPreviewWidget_)
         , dropTargetEnabled_(other.dropTargetEnabled_)
-        , dropTypes_(std::move(other.dropTypes_))
         , dropEffect_(other.dropEffect_)
-        , dropIndicator_(other.dropIndicator_)
-        , dropIndicatorPainter_(std::move(other.dropIndicatorPainter_))
-        , onWidgetDrop_(std::move(other.onWidgetDrop_))
 {
+        // Cold state (tooltip / drag payload / callbacks) is one lazily allocated block:
+        // moving it is a pointer transfer instead of a dozen string/function/vector moves.
+        aux_ = std::move(other.aux_);
+        if (aux_ && aux_->dragPreviewWidget == &other) aux_->dragPreviewWidget = this;
+
         children_ = std::move(other.children_);
         other.children_.clear();
         for (Widget* c : children_)
@@ -175,7 +167,7 @@ namespace Kit {
         owned_ = std::move(other.owned_);
         other.owned_.clear();
 
-        ownedSlot_ = other.ownedSlot_;
+        ownedSlot_ = kNoOwnedSlot;
         other.ownedSlot_ = kNoOwnedSlot;
 
         filters_ = std::move(other.filters_);
@@ -220,23 +212,14 @@ namespace Kit {
         other.acceptFileDrop_ = false;
         other.dragEnabled_ = false;
         other.dragThreshold_ = 4.0f;
-        other.dragPayload_ = DragPayload{};
-        other.dragPayloadBuilder_ = nullptr;
-        other.dragBeginCb_ = nullptr;
-        other.dragPreviewPainter_ = nullptr;
-        other.dragPreviewWidget_ = nullptr;
         other.dropTargetEnabled_ = false;
-        other.dropTypes_.clear();
         other.dropEffect_ = DropEffect::Move;
-        other.dropIndicator_ = DropIndicator{};
-        other.dropIndicatorPainter_ = nullptr;
-        other.onWidgetDrop_ = nullptr;
         other.paintDirty_ = true;
         other.paintTimed_ = false;
         other.animOpacity_ = 1.0f;
         other.animScale_ = 1.0f;
         other.animRotation_ = 0.0f;
-        {
+        if (!other.animations_.empty()) {
             // Animations belong to the original object address; cancel rather than move.
             auto oldAnims = std::move(other.animations_);
             other.animations_.clear();
@@ -245,6 +228,12 @@ namespace Kit {
         }
 
         other.movedFrom_ = true;
+
+        // The moved object is a fresh root with no parent/owner: cached context is
+        // "root = self, window = none". Only a subtree needs the iterative pass.
+        cachedRoot_ = this;
+        cachedWindow_ = nullptr;
+        if (!children_.empty()) refreshTreeCaches();
     }
 
     void Widget::SetImeEnabled(bool enabled) {
@@ -342,11 +331,20 @@ namespace Kit {
             reportTreeViolation("self", parent, child);
             return false;
         }
-        for (const Widget* a = &parent; a; a = a->parent_) {
-            if (a == &child) {
-                reportTreeViolation("cycle", parent, child);
-                return false;
+        // Cycle check. An ancestor of `parent` is either the tree root (cachedRoot_, an
+        // O(1) compare) or a widget that has a parent itself. A freshly built child has no
+        // parent, so the O(depth) parent-chain walk is only needed when the child is already
+        // attached somewhere (which is rejected below anyway). This keeps AddWidget O(1)
+        // on deep trees instead of O(depth) per add.
+        bool isAncestor = (&child == parent.cachedRoot_);
+        if (!isAncestor && child.parent_ != nullptr) {
+            for (const Widget* a = &parent; a; a = a->parent_) {
+                if (a == &child) { isAncestor = true; break; }
             }
+        }
+        if (isAncestor) {
+            reportTreeViolation("cycle", parent, child);
+            return false;
         }
         // Fast path: every attach/detach path keeps parent_ and children_ in sync, so an
         // unattached child (no parent, no owner) cannot be listed in any children_ table.
@@ -434,25 +432,29 @@ namespace Kit {
 
     void Widget::SetTooltip(std::string text) {
         if (rejectIfMovedFrom(__func__)) return;
-        tooltipTitle_.clear();
-        tooltipIcon_.clear();
-        tooltipText_ = std::move(text);
+        WidgetAux& a = ensureAux();
+        a.tooltipTitle.clear();
+        a.tooltipIcon.clear();
+        a.tooltipText = std::move(text);
         RequestWindowRedraw();
     }
 
     void Widget::SetTooltip(const TooltipContent& content) {
         if (rejectIfMovedFrom(__func__)) return;
-        tooltipTitle_ = content.title;
-        tooltipText_ = content.text;
-        tooltipIcon_ = content.icon;
+        WidgetAux& a = ensureAux();
+        a.tooltipTitle = content.title;
+        a.tooltipText = content.text;
+        a.tooltipIcon = content.icon;
         RequestWindowRedraw();
     }
 
     void Widget::ClearTooltip() {
         if (rejectIfMovedFrom(__func__)) return;
-        tooltipText_.clear();
-        tooltipTitle_.clear();
-        tooltipIcon_.clear();
+        if (aux_) {
+            aux_->tooltipText.clear();
+            aux_->tooltipTitle.clear();
+            aux_->tooltipIcon.clear();
+        }
         RequestWindowRedraw();
     }
 
@@ -668,9 +670,11 @@ namespace Kit {
     }
 
     Widget::~Widget() {
-        cancelAnimations();
-        delete paintCache_;
-        paintCache_ = nullptr;
+        if (!animations_.empty()) cancelAnimations();
+        if (paintCache_) {
+            delete paintCache_;
+            paintCache_ = nullptr;
+        }
         // 先清空窗口指向本控件的 hover / pressed / focus 弱指针，
         // 避免子树销毁后指针复位流程解引用已释放内存。子控件 owner_ 为空，
         // 沿父链取所属窗口。
@@ -702,12 +706,29 @@ namespace Kit {
 
     Window* Widget::window() const {
         // Intentionally silent on hollow shells: destructors and move-cleanup paths call window().
-        // A moved-from shell has parent_/owner_ cleared, so this still returns nullptr.
+        // cachedWindow_ is maintained by refreshTreeCaches() on every attach/detach path, so
+        // this is O(1) instead of walking the parent chain (which was O(depth) per query).
         if (movedFrom_) return nullptr;
-        for (const Widget* w = this; w; w = w->parent_) {
-            if (w->owner_) return w->owner_;
+        return cachedWindow_;
+    }
+
+    void Widget::refreshTreeCaches() {
+        if (movedFrom_) return;
+        cachedRoot_ = parent_ ? parent_->cachedRoot_ : this;
+        cachedWindow_ = owner_ ? owner_ : (parent_ ? parent_->cachedWindow_ : nullptr);
+        if (children_.empty()) return;
+
+        // Iterative DFS: deep subtrees must not overflow the stack.
+        std::vector<Widget*> stack;
+        stack.reserve(children_.size());
+        for (Widget* c : children_) if (c) stack.push_back(c);
+        while (!stack.empty()) {
+            Widget* w = stack.back();
+            stack.pop_back();
+            w->cachedRoot_ = w->parent_ ? w->parent_->cachedRoot_ : w;
+            w->cachedWindow_ = w->owner_ ? w->owner_ : (w->parent_ ? w->parent_->cachedWindow_ : nullptr);
+            for (Widget* c : w->children_) if (c) stack.push_back(c);
         }
-        return nullptr;
     }
 
     bool Widget::showsFocusRing(const Theme& theme) const {
@@ -948,6 +969,7 @@ namespace Kit {
         auto it = std::find(v.begin(), v.end(), &child);
         if (it != v.end()) v.erase(it);
         if (child.parent_ == this) child.parent_ = nullptr;
+        child.refreshTreeCaches();
 
         // 子树结构变化：祖先容器的 hint 聚合值改变，推进布局轮使缓存失效
         BumpLayoutEpoch();
@@ -1026,6 +1048,7 @@ namespace Kit {
         auto cit = std::find(children_.begin(), children_.end(), &child);
         if (cit != children_.end()) children_.erase(cit);
         if (child.parent_ == this) child.parent_ = nullptr;
+        child.refreshTreeCaches();
 
         std::unique_ptr<Widget> p = std::move(owned[slot]);
         const std::size_t last = owned.size() - 1;
@@ -1088,6 +1111,7 @@ namespace Kit {
         children_.push_back(&ref);
         owned_.push_back(std::move(p));
         ref.ownedSlot_ = owned_.size() - 1;
+        ref.refreshTreeCaches();
 
         // 子树结构变化：hint 缓存失效；并显式请求重绘/传播布局失效
         BumpLayoutEpoch();

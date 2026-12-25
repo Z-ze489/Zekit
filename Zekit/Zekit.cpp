@@ -3001,15 +3001,15 @@ namespace Kit {
         st.active = true;
         st.source = source;
         st.ctx = ctx;
-        st.customPreview = static_cast<bool>(source->dragPreviewPainter_);
+        st.customPreview = source->aux_ && static_cast<bool>(source->aux_->dragPreviewPainter);
         if (st.customPreview) {
-            st.previewPainter = source->dragPreviewPainter_;
+            st.previewPainter = source->aux_->dragPreviewPainter;
             st.hasPreview = true;
             st.previewW = source->width();
             st.previewH = source->height();
         } else {
-            const Widget* pw = source->dragPreviewWidget_
-                ? source->dragPreviewWidget_
+            const Widget* pw = (source->aux_ && source->aux_->dragPreviewWidget)
+                ? source->aux_->dragPreviewWidget
                 : source->dragPreviewWidgetFor(ctx);
             if (pw && !pw->isMovedFrom()) {
                 st.previewOriginX = pw->x();
@@ -3345,13 +3345,13 @@ namespace Kit {
 
         Widget* tgt = (d.target && m_impl->isAliveInWindow(d.target)) ? d.target : nullptr;
         if (tgt && d.ctx.accepted && d.ctx.effect != DropEffect::None) {
-            if (tgt->dropIndicatorPainter_) {
+            if (tgt->aux_ && tgt->aux_->dropIndicatorPainter) {
                 DragPreviewCanvas canvas;
                 DragPreviewCanvasBridge::Bind(canvas, &fc, 0.0f, 0.0f,
                     tgt->width(), tgt->height());
-                tgt->dropIndicatorPainter_(canvas, d.ctx);
+                tgt->aux_->dropIndicatorPainter(canvas, d.ctx);
             } else {
-                const DropIndicator& ind = tgt->dropIndicator_;
+                const DropIndicator& ind = tgt->dropIndicator();
                 if (ind.style == DropIndicatorStyle::Line) {
                     if (ind.hasRect) {
                         if (!ind.vertical) {
@@ -3853,6 +3853,7 @@ namespace Kit {
             m_impl->m_emulated->children_.push_back(&ref);
             m_impl->m_emulated->owned_.push_back(std::move(p));
             ref.ownedSlot_ = m_impl->m_emulated->owned_.size() - 1;
+            ref.refreshTreeCaches();
             applyThemeToPristine(ref);
             ref.AutoSize();
             primeChildDisplay();
@@ -3863,6 +3864,7 @@ namespace Kit {
         ref.setOwner(this);
         m_impl->m_widgets.push_back(&ref);
         m_impl->m_owned.push_back(std::move(p));
+        ref.refreshTreeCaches();
 
         applyThemeToPristine(ref);
 
@@ -3916,6 +3918,7 @@ namespace Kit {
         auto& v = m_impl->m_widgets;
         v.erase(std::remove(v.begin(), v.end(), &widget), v.end());
         if (widget.owner_ == this) widget.setOwner(nullptr);
+        widget.refreshTreeCaches();
         // 顶层控件移除必须请求一帧，避免静止帧早退漏掉控件树结构变化。
         requestFrameOnly(&widget);
     }
@@ -5754,6 +5757,7 @@ namespace Kit {
         auto clearOwners = [](auto&& self, Widget* w) -> void {
             if (!w) return;
             w->setOwner(nullptr);
+            w->cachedWindow_ = nullptr;
             for (Widget* c : w->children_) self(self, c);
         };
         for (const auto& owned : m_impl->m_owned)
