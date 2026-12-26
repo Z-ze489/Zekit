@@ -44,21 +44,47 @@ struct alignas(16) Quat {
     const float& operator[](int i) const noexcept { return i == 0 ? x : (i == 1 ? y : (i == 2 ? z : w)); }
 
     constexpr float NormSquared() const noexcept { return x * x + y * y + z * z + w * w; }
-    inline float Norm() const noexcept { return std::sqrt(NormSquared()); }
 
-    /// Unit quaternion; a zero quaternion maps to identity rather than NaN.
+    /// Robust norm; extreme magnitudes are rescaled before squaring.
+    inline float Norm() const noexcept {
+        const float n2 = NormSquared();
+        if (n2 > 1e-30f && n2 < 1e30f) return std::sqrt(n2);
+        const float m = Kit::Max(Kit::Max(Kit::Abs(x), Kit::Abs(y)),
+                                 Kit::Max(Kit::Abs(z), Kit::Abs(w)));
+        if (!(m > 0.0f)) return 0.0f;
+        if (!Kit::IsFinite(m)) return m;
+        const float sx = x / m;
+        const float sy = y / m;
+        const float sz = z / m;
+        const float sw = w / m;
+        return m * std::sqrt(sx * sx + sy * sy + sz * sz + sw * sw);
+    }
+
+    /// Unit quaternion; a zero or non-finite quaternion maps to identity rather than NaN.
+    /// Extreme magnitudes are rescaled before squaring.
     inline Quat Normalized() const noexcept {
         const float n2 = NormSquared();
-        if (!(n2 > 0.0f)) return Quat::Identity();
-        const float invNorm = 1.0f / std::sqrt(n2);
-        return Quat(x * invNorm, y * invNorm, z * invNorm, w * invNorm);
+        if (n2 > 1e-30f && n2 < 1e30f) [[likely]] {
+            const float invNorm = 1.0f / std::sqrt(n2);
+            return Quat(x * invNorm, y * invNorm, z * invNorm, w * invNorm);
+        }
+        if (!Kit::IsFinite(x) || !Kit::IsFinite(y) || !Kit::IsFinite(z) || !Kit::IsFinite(w))
+            return Quat::Identity();
+        const float m = Kit::Max(Kit::Max(Kit::Abs(x), Kit::Abs(y)),
+                                 Kit::Max(Kit::Abs(z), Kit::Abs(w)));
+        if (!(m > 0.0f)) return Quat::Identity();
+        const float sx = x / m;
+        const float sy = y / m;
+        const float sz = z / m;
+        const float sw = w / m;
+        const float invNorm = 1.0f / std::sqrt(sx * sx + sy * sy + sz * sz + sw * sw);
+        return Quat(sx * invNorm, sy * invNorm, sz * invNorm, sw * invNorm);
     }
 
     inline bool Normalize() noexcept {
-        const float n2 = NormSquared();
-        if (!(n2 > 0.0f)) return false;
-        const float invNorm = 1.0f / std::sqrt(n2);
-        x *= invNorm; y *= invNorm; z *= invNorm; w *= invNorm;
+        const Quat n = Normalized();
+        if (!(n.x != 0.0f || n.y != 0.0f || n.z != 0.0f || n.w != 0.0f)) return false;
+        *this = n;
         return true;
     }
 
@@ -67,9 +93,18 @@ struct alignas(16) Quat {
     /// General inverse; for unit quaternions this is the conjugate.
     inline Quat Inverse() const noexcept {
         const float n2 = NormSquared();
-        if (!(n2 > 0.0f)) return Quat::Identity();
-        const float inv = 1.0f / n2;
-        return Quat(-x * inv, -y * inv, -z * inv, w * inv);
+        if (n2 > 1e-30f && n2 < 1e30f) [[likely]] {
+            const float inv = 1.0f / n2;
+            return Quat(-x * inv, -y * inv, -z * inv, w * inv);
+        }
+        if (!Kit::IsFinite(x) || !Kit::IsFinite(y) || !Kit::IsFinite(z) || !Kit::IsFinite(w))
+            return Quat::Identity();
+        const float m = Kit::Max(Kit::Max(Kit::Abs(x), Kit::Abs(y)),
+                                 Kit::Max(Kit::Abs(z), Kit::Abs(w)));
+        if (!(m > 0.0f)) return Quat::Identity();
+        const Quat qn = Normalized();
+        const float invNorm = 1.0f / Norm();
+        return Quat(-qn.x * invNorm, -qn.y * invNorm, -qn.z * invNorm, qn.w * invNorm);
     }
 
     constexpr float Dot(const Quat& q) const noexcept { return x * q.x + y * q.y + z * q.z + w * q.w; }
@@ -88,10 +123,18 @@ struct alignas(16) Quat {
     /// Euler angles in radians: x = pitch (X), y = yaw (Y), z = roll (Z).
     /// Applies Z, then X, then Y: result = Ry(yaw) * Rx(pitch) * Rz(roll), matching Unity/DirectXMath.
     static inline Quat FromEuler(Vec3 eulerRadians) noexcept {
-        const Quat qx = FromAxisAngle(Vec3::UnitX(), eulerRadians.x);
-        const Quat qy = FromAxisAngle(Vec3::UnitY(), eulerRadians.y);
-        const Quat qz = FromAxisAngle(Vec3::UnitZ(), eulerRadians.z);
-        return qy * qx * qz;
+        // Half-angle evaluation in double keeps the quaternion accurate near the gimbal-lock band
+        // where the inverse extraction has to divide by a small cos(pitch).
+        const double hx = static_cast<double>(eulerRadians.x) * 0.5;
+        const double hy = static_cast<double>(eulerRadians.y) * 0.5;
+        const double hz = static_cast<double>(eulerRadians.z) * 0.5;
+        const double cx = std::cos(hx), sx = std::sin(hx);
+        const double cy = std::cos(hy), sy = std::sin(hy);
+        const double cz = std::cos(hz), sz = std::sin(hz);
+        return Quat(static_cast<float>(cy * sx * cz + sy * cx * sz),
+                    static_cast<float>(sy * cx * cz - cy * sx * sz),
+                    static_cast<float>(cy * cx * sz - sy * sx * cz),
+                    static_cast<float>(cy * cx * cz + sy * sx * sz));
     }
 
     static inline Quat FromEuler(float pitchX, float yawY, float rollZ) noexcept {
@@ -188,14 +231,21 @@ struct alignas(16) Quat {
     inline Mat4 ToMat4() const noexcept { return Mat4::FromMat3(ToMat3()); }
 
     /// Rotates a vector. Unit quaternions take a branch-predicted fast path; non-unit input is
-    /// divided by norm squared, so accumulated drift never turns into scaling.
+    /// normalized first so accumulated drift never turns into scaling or catastrophic cancellation.
     inline Vec3 Rotate(const Vec3& v) const noexcept {
         const float n2 = NormSquared();
         if (!(n2 > 0.0f)) return v;
         const Vec3 u(x, y, z);
         const Vec3 t = 2.0f * u.Cross(v);
-        if (Abs(n2 - 1.0f) <= 1e-6f) return v + t * w + u.Cross(t);
-        return (v * n2 + t * w + u.Cross(t)) / n2;
+        const Vec3 r = v + t * w + u.Cross(t);
+        if (Abs(n2 - 1.0f) <= 1e-6f) [[likely]] return r;
+        // Re-evaluate with the normalized quaternion on the uncommon non-unit path; recovering
+        // from (r - v) / n2 would lose precision for strongly scaled quaternions.
+        const float invNorm = 1.0f / std::sqrt(n2);
+        const Vec3 nu = u * invNorm;
+        const float nw = w * invNorm;
+        const Vec3 nt = 2.0f * nu.Cross(v);
+        return v + nt * nw + nu.Cross(nt);
     }
 
     Vec3 operator*(const Vec3& v) const noexcept { return Rotate(v); }
@@ -218,62 +268,114 @@ struct alignas(16) Quat {
     /// Euler angles matching FromEuler: returns (pitchX, yawY, rollZ) in radians.
     /// Pitch is in [-pi/2, pi/2]; at gimbal lock yaw is set to 0 and roll absorbs the combined angle.
     inline Vec3 ToEuler() const noexcept {
-        const Mat3 m = ToMat3();
-        // R = Ry(y) * Rx(x) * Rz(z)
-        const float r00 = m.m[0], r01 = m.m[3], r02 = m.m[6];
-        const float r10 = m.m[1], r11 = m.m[4], r12 = m.m[7];
-        const float r22 = m.m[8];
-        const float pitch = std::asin(Clamp(-r12, -1.0f, 1.0f));
-        if (Abs(r12) < 0.999999f) {
-            return Vec3(pitch, std::atan2(r02, r22), std::atan2(r10, r11));
+        // Evaluate the needed rotation-matrix entries directly from the quaternion in double.
+        // Near gimbal lock the yaw/roll entries are scaled by cos(pitch); rounding them in float
+        // first amplifies error by 1/cos(pitch) (about 1000x at pitch ~= 89.94 degrees).
+        const double qx = x, qy = y, qz = z, qw = w;
+        const double n2 = qx * qx + qy * qy + qz * qz + qw * qw;
+        if (!(n2 > 0.0)) return Vec3::Zero();
+        const double inv = 1.0 / std::sqrt(n2);
+        const double xx = qx * inv, yy = qy * inv, zz = qz * inv, ww = qw * inv;
+
+        const double r00 = 1.0 - 2.0 * (yy * yy + zz * zz);
+        const double r01 = 2.0 * (xx * yy - ww * zz);
+        const double r02 = 2.0 * (xx * zz + ww * yy);
+        const double r10 = 2.0 * (xx * yy + ww * zz);
+        const double r11 = 1.0 - 2.0 * (xx * xx + zz * zz);
+        const double r12 = 2.0 * (yy * zz - ww * xx);
+        const double r22 = 1.0 - 2.0 * (xx * xx + yy * yy);
+
+        const double r12c = Clamp(r12, -1.0, 1.0);
+        const double pitch = std::asin(-r12c);
+        // Only fold into gimbal lock when cos(pitch) is below ~4.5e-5; a looser threshold
+        // (e.g. 0.9999) would force yaw=0 for genuinely separable orientations.
+        if (std::fabs(r12) < 0.999999999) {
+            return Vec3(static_cast<float>(pitch),
+                        static_cast<float>(std::atan2(r02, r22)),
+                        static_cast<float>(std::atan2(r10, r11)));
         }
-        return Vec3(pitch, 0.0f, std::atan2(-r01, r00));
+        return Vec3(static_cast<float>(pitch), 0.0f,
+                    static_cast<float>(std::atan2(-r01, r00)));
     }
 
-    /// Rotation angle between two orientations in [0, pi]. Stable near identity.
+    /// Rotation angle between two orientations in [0, pi]. Stable near identity and at extreme magnitudes.
     inline float AngleBetween(const Quat& q) const noexcept {
         const float n1 = NormSquared();
         const float n2 = q.NormSquared();
         if (!(n1 > 0.0f) || !(n2 > 0.0f)) return 0.0f;
-        const float d = Clamp(Abs(Dot(q)) / std::sqrt(n1 * n2), 0.0f, 1.0f);
-        const float s = std::sqrt(Max(0.0f, 1.0f - d * d));
-        return 2.0f * std::atan2(s, d);
+        const Quat qa = Normalized();
+        const Quat qb = q.Normalized();
+        // Relative rotation qa^-1 * qb. Using its vector/scalar parts avoids the 1 - d^2
+        // cancellation that destroys small-angle accuracy when only the dot product is used.
+        const float rx = qa.w * qb.x - qa.x * qb.w - qa.y * qb.z + qa.z * qb.y;
+        const float ry = qa.w * qb.y + qa.x * qb.z - qa.y * qb.w - qa.z * qb.x;
+        const float rz = qa.w * qb.z - qa.x * qb.y + qa.y * qb.x - qa.z * qb.w;
+        const float rw = qa.w * qb.w + qa.x * qb.x + qa.y * qb.y + qa.z * qb.z;
+        const float s = std::sqrt(rx * rx + ry * ry + rz * rz);
+        return 2.0f * std::atan2(s, Abs(rw));
     }
 
     // ---- Interpolation -------------------------------------------------------
 
+    /// Returns q unchanged when it is already unit within tolerance, otherwise a robust
+    /// normalization. Avoids two square roots per Slerp/Nlerp call on the common path.
+    static inline Quat NormalizedFast(const Quat& q) noexcept {
+        const float n2 = q.NormSquared();
+        if (n2 > 0.0f && Abs(n2 - 1.0f) <= 1e-6f) return q;
+        return q.Normalized();
+    }
+
     /// Shortest-arc normalized linear interpolation. t is clamped to [0, 1].
     static inline Quat Nlerp(const Quat& a, const Quat& b, float t) noexcept {
         t = Saturate(t);
-        Quat qa = a.Normalized();
-        Quat qb = b.Normalized();
+        const Quat qa = NormalizedFast(a);
+        Quat qb = NormalizedFast(b);
         if (qa.Dot(qb) < 0.0f) qb = Quat(-qb.x, -qb.y, -qb.z, -qb.w);
-        return Quat(qa.x + (qb.x - qa.x) * t,
-                    qa.y + (qb.y - qa.y) * t,
-                    qa.z + (qb.z - qa.z) * t,
-                    qa.w + (qb.w - qa.w) * t).Normalized();
+        const float x = qa.x + (qb.x - qa.x) * t;
+        const float y = qa.y + (qb.y - qa.y) * t;
+        const float z = qa.z + (qb.z - qa.z) * t;
+        const float w = qa.w + (qb.w - qa.w) * t;
+        const float n2 = x * x + y * y + z * z + w * w;
+        if (!(n2 > 0.0f)) return Quat::Identity();
+        const float inv = 1.0f / std::sqrt(n2);
+        return Quat(x * inv, y * inv, z * inv, w * inv);
     }
 
     /// Shortest-arc spherical interpolation. t is clamped to [0, 1].
     static inline Quat Slerp(const Quat& a, const Quat& b, float t) noexcept {
-        Quat qa = a.Normalized();
-        Quat qb = b.Normalized();
+        const Quat qa = NormalizedFast(a);
+        Quat qb = NormalizedFast(b);
         if (t <= 0.0f) return qa;
         if (t >= 1.0f) return qb;
+
         float d = qa.Dot(qb);
         if (d < 0.0f) {
             qb = Quat(-qb.x, -qb.y, -qb.z, -qb.w);
             d = -d;
         }
-        if (d > 0.9995f) return Nlerp(qa, qb, t);
+        if (d > 0.9995f) {
+            // Nearly parallel: normalized lerp. Reuse already-normalized inputs and normalize
+            // the interpolated result exactly once.
+            const float x = qa.x + (qb.x - qa.x) * t;
+            const float y = qa.y + (qb.y - qa.y) * t;
+            const float z = qa.z + (qb.z - qa.z) * t;
+            const float w = qa.w + (qb.w - qa.w) * t;
+            const float n2 = x * x + y * y + z * z + w * w;
+            if (!(n2 > 0.0f)) return Quat::Identity();
+            const float inv = 1.0f / std::sqrt(n2);
+            return Quat(x * inv, y * inv, z * inv, w * inv);
+        }
         const float theta = std::acos(Clamp(d, -1.0f, 1.0f));
-        const float sinTheta = std::sin(theta);
-        const float wa = std::sin((1.0f - t) * theta) / sinTheta;
-        const float wb = std::sin(t * theta) / sinTheta;
+        const float sinTheta = std::sqrt(Max(0.0f, 1.0f - d * d));
+        const float tTheta = t * theta;
+        const float wb = std::sin(tTheta) / sinTheta;
+        const float wa = std::cos(tTheta) - d * wb;
+        // For unit inputs this combination is unit length up to float rounding; the spherical
+        // branch therefore avoids an extra square root.
         return Quat(qa.x * wa + qb.x * wb,
                     qa.y * wa + qb.y * wb,
                     qa.z * wa + qb.z * wb,
-                    qa.w * wa + qb.w * wb).Normalized();
+                    qa.w * wa + qb.w * wb);
     }
 
     inline bool ApproxEquals(const Quat& q, float epsilon = 1e-5f) const noexcept {
@@ -282,6 +384,10 @@ struct alignas(16) Quat {
         if (same) return true;
         return ApproxEqual(x, -q.x, epsilon) && ApproxEqual(y, -q.y, epsilon)
             && ApproxEqual(z, -q.z, epsilon) && ApproxEqual(w, -q.w, epsilon);
+    }
+
+    inline bool IsFinite() const noexcept {
+        return Kit::IsFinite(x) && Kit::IsFinite(y) && Kit::IsFinite(z) && Kit::IsFinite(w);
     }
 };
 

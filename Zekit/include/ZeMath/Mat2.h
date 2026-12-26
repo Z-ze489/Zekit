@@ -140,6 +140,11 @@ struct alignas(16) Mat2 {
     }
 };
 
+constexpr bool operator==(const Mat2& a, const Mat2& b) noexcept {
+    return a.m[0] == b.m[0] && a.m[1] == b.m[1] && a.m[2] == b.m[2] && a.m[3] == b.m[3];
+}
+constexpr bool operator!=(const Mat2& a, const Mat2& b) noexcept { return !(a == b); }
+
 constexpr Mat2 operator*(float s, const Mat2& a) noexcept { return a * s; }
 constexpr Mat2 Transpose(const Mat2& a) noexcept { return a.Transposed(); }
 inline float Determinant(const Mat2& a) noexcept { return a.Determinant(); }

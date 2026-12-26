@@ -220,6 +220,13 @@ struct Mat3 {
     }
 };
 
+constexpr bool operator==(const Mat3& a, const Mat3& b) noexcept {
+    for (int i = 0; i < 9; ++i)
+        if (a.m[i] != b.m[i]) return false;
+    return true;
+}
+constexpr bool operator!=(const Mat3& a, const Mat3& b) noexcept { return !(a == b); }
+
 constexpr Mat3 operator*(float s, const Mat3& a) noexcept { return a * s; }
 constexpr Mat3 Transpose(const Mat3& a) noexcept { return a.Transposed(); }
 inline float Determinant(const Mat3& a) noexcept { return a.Determinant(); }

@@ -54,23 +54,48 @@ struct Vec2 {
     constexpr float Cross(Vec2 v) const noexcept { return x * v.y - y * v.x; }
 
     constexpr float LengthSquared() const noexcept { return x * x + y * y; }
-    inline float Length() const noexcept { return std::sqrt(LengthSquared()); }
 
-    constexpr float DistanceSquared(Vec2 v) const noexcept { return (*this - v).LengthSquared(); }
-    inline float Distance(Vec2 v) const noexcept { return std::sqrt(DistanceSquared(v)); }
-
-    /// Unit vector in the same direction. Returns zero for a zero-length vector, never NaN.
-    inline Vec2 Normalized() const noexcept {
-        const float len = Length();
-        return len > 0.0f ? *this / len : Vec2::Zero();
+    /// Robust length: normal magnitudes use one sqrt; extreme magnitudes are rescaled first so
+    /// squaring does not overflow or underflow.
+    inline float Length() const noexcept {
+        const float len2 = x * x + y * y;
+        if (len2 > 1e-30f && len2 < 1e30f) return std::sqrt(len2);
+        const float m = Kit::Max(Kit::Abs(x), Kit::Abs(y));
+        if (!(m > 0.0f)) return 0.0f;
+        if (!Kit::IsFinite(m)) return m;
+        const float sx = x / m;
+        const float sy = y / m;
+        return m * std::sqrt(sx * sx + sy * sy);
     }
 
-    /// Normalizes in place; returns false (and leaves the vector unchanged) for zero length.
+    constexpr float DistanceSquared(Vec2 v) const noexcept { return (*this - v).LengthSquared(); }
+    inline float Distance(Vec2 v) const noexcept {
+        const Vec2 d = *this - v;
+        return d.Length();
+    }
+
+    /// Unit vector in the same direction. Returns zero for a zero-length or non-finite vector,
+    /// never NaN. Extreme magnitudes (e.g. 1e-30 / 1e30) are rescaled before squaring.
+    inline Vec2 Normalized() const noexcept {
+        const float len2 = x * x + y * y;
+        if (len2 > 1e-30f && len2 < 1e30f) [[likely]] {
+            const float inv = 1.0f / std::sqrt(len2);
+            return Vec2(x * inv, y * inv);
+        }
+        if (!Kit::IsFinite(x) || !Kit::IsFinite(y)) return Vec2::Zero();
+        const float m = Kit::Max(Kit::Abs(x), Kit::Abs(y));
+        if (!(m > 0.0f)) return Vec2::Zero();
+        const float sx = x / m;
+        const float sy = y / m;
+        const float inv = 1.0f / std::sqrt(sx * sx + sy * sy);
+        return Vec2(sx * inv, sy * inv);
+    }
+
+    /// Normalizes in place; returns false (and leaves the vector unchanged) for zero or non-finite input.
     inline bool Normalize() noexcept {
-        const float len = Length();
-        if (!(len > 0.0f)) return false;
-        x /= len;
-        y /= len;
+        const Vec2 n = Normalized();
+        if (!(n.x != 0.0f || n.y != 0.0f)) return false;
+        *this = n;
         return true;
     }
 

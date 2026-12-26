@@ -31,10 +31,14 @@
 ///
 /// Numerical care:
 ///  - Determinants/inverses use double-precision intermediates; Mat4 also offers an affine fast path.
-///  - Normalized() returns zero instead of NaN for zero vectors; Quat::Normalized() returns identity.
+///  - Normalized() returns zero instead of NaN for zero or non-finite vectors, and rescales extreme
+///    magnitudes (e.g. 1e-30 / 1e30) before squaring; Quat::Normalized() returns identity.
 ///  - Angles use atan2 forms that stay accurate near 0 and pi; Slerp takes the shortest arc and
-///    falls back to normalized lerp for nearly parallel inputs.
-///  - Quat::Rotate divides by squared norm, so accumulated quaternion drift cannot scale geometry.
+///    falls back to normalized lerp for nearly parallel inputs. Euler extraction stays accurate
+///    through the narrow gimbal-lock band.
+///  - Quat::Rotate normalizes non-unit input on its uncommon path, so drift never scales geometry.
+///  - Segment intersection uses a tolerance derived from segment geometry rather than absolute
+///    world coordinates, so distant parallel segments are never reported as intersecting.
 ///  - Ray/box slab tests handle axes parallel to the ray and origins inside the box; Möller-Trumbore
 ///    is available in two-sided and back-face-culled variants.
 ///
@@ -42,8 +46,9 @@
 ///  - Everything is inline and free of virtual calls, RTTI, exceptions and heap allocation.
 ///  - Vec4/Mat4 alignment and column-major layout let compilers auto-vectorize hot transforms and
 ///    let the same memory be uploaded directly to GPU APIs.
-///  - "100x faster than existing libraries" is not a universal property of scalar code; the included
-///    tests/ZeMathBench.cpp measures this library against a naive reference on your actual compiler/CPU.
+///  - Mat4 x Vec4 and Mat4 x Mat4 use explicit SSE2/AVX2 paths on x86, with scalar fallbacks for
+///    other targets or when ZEMATH_NO_SIMD is defined. Register-blocked double cofactors accelerate
+///    Mat4::TryInverse while preserving double-precision output.
 
 #pragma once
 

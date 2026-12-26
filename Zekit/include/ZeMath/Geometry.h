@@ -183,11 +183,13 @@ inline bool IntersectSegments(Vec2 a, Vec2 b, Vec2 c, Vec2 d, Vec2* intersection
     const double scale = std::sqrt(rLen2 * sLen2);
 
     if (std::abs(denom) <= 1e-12 * scale) {
-        // Parallel: only an intersection when collinear.
+        // Parallel: only an intersection when collinear. The tolerance is measured against the
+        // geometric scale of the segments (geometric mean of |r| and |s|), never against the
+        // absolute coordinate magnitude: two 1e7-long, 1-unit-apart horizontal segments at
+        // x = 1e8 are still parallel and non-collinear.
         const double crossQP = qpx * ry - qpy * rx;
         const double dist = std::abs(crossQP) / std::sqrt(rLen2);
-        const double maxCoord = Max(1.0f, Max(Max(Abs(a.x), Abs(b.x)), Max(Abs(c.x), Abs(d.x))));
-        if (dist > 1e-6 * maxCoord) return false;
+        if (dist > 1e-12 * std::sqrt(scale)) return false;
         const double t0 = (qpx * rx + qpy * ry) / rLen2;
         const double t1 = ((static_cast<double>(d.x) - a.x) * rx + (static_cast<double>(d.y) - a.y) * ry) / rLen2;
         const double lo = Max(0.0, t0 < t1 ? t0 : t1);

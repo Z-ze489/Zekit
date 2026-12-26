@@ -61,23 +61,49 @@ struct Vec3 {
     }
 
     constexpr float LengthSquared() const noexcept { return x * x + y * y + z * z; }
-    inline float Length() const noexcept { return std::sqrt(LengthSquared()); }
+
+    /// Robust length: normal magnitudes use one sqrt; extreme magnitudes are rescaled first so
+    /// squaring does not overflow or underflow.
+    inline float Length() const noexcept {
+        const float len2 = x * x + y * y + z * z;
+        if (len2 > 1e-30f && len2 < 1e30f) return std::sqrt(len2);
+        const float m = Kit::Max(Kit::Abs(x), Kit::Max(Kit::Abs(y), Kit::Abs(z)));
+        if (!(m > 0.0f)) return 0.0f;
+        if (!Kit::IsFinite(m)) return m;
+        const float sx = x / m;
+        const float sy = y / m;
+        const float sz = z / m;
+        return m * std::sqrt(sx * sx + sy * sy + sz * sz);
+    }
 
     constexpr float DistanceSquared(const Vec3& v) const noexcept { return (*this - v).LengthSquared(); }
-    inline float Distance(const Vec3& v) const noexcept { return std::sqrt(DistanceSquared(v)); }
+    inline float Distance(const Vec3& v) const noexcept {
+        const Vec3 d = *this - v;
+        return d.Length();
+    }
 
-    /// Returns zero for a zero-length vector, never NaN.
+    /// Returns zero for a zero-length or non-finite vector, never NaN. Extreme magnitudes
+    /// (e.g. 1e-30 / 1e30) are rescaled before squaring.
     inline Vec3 Normalized() const noexcept {
-        const float len = Length();
-        return len > 0.0f ? *this / len : Vec3::Zero();
+        const float len2 = x * x + y * y + z * z;
+        if (len2 > 1e-30f && len2 < 1e30f) [[likely]] {
+            const float inv = 1.0f / std::sqrt(len2);
+            return Vec3(x * inv, y * inv, z * inv);
+        }
+        if (!Kit::IsFinite(x) || !Kit::IsFinite(y) || !Kit::IsFinite(z)) return Vec3::Zero();
+        const float m = Kit::Max(Kit::Abs(x), Kit::Max(Kit::Abs(y), Kit::Abs(z)));
+        if (!(m > 0.0f)) return Vec3::Zero();
+        const float sx = x / m;
+        const float sy = y / m;
+        const float sz = z / m;
+        const float inv = 1.0f / std::sqrt(sx * sx + sy * sy + sz * sz);
+        return Vec3(sx * inv, sy * inv, sz * inv);
     }
 
     inline bool Normalize() noexcept {
-        const float len = Length();
-        if (!(len > 0.0f)) return false;
-        x /= len;
-        y /= len;
-        z /= len;
+        const Vec3 n = Normalized();
+        if (!(n.x != 0.0f || n.y != 0.0f || n.z != 0.0f)) return false;
+        *this = n;
         return true;
     }
 

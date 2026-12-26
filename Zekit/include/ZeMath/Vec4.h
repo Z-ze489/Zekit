@@ -65,20 +65,45 @@ struct alignas(16) Vec4 {
 
     constexpr float Dot(const Vec4& v) const noexcept { return x * v.x + y * v.y + z * v.z + w * v.w; }
     constexpr float LengthSquared() const noexcept { return x * x + y * y + z * z + w * w; }
-    inline float Length() const noexcept { return std::sqrt(LengthSquared()); }
 
+    /// Robust length: normal magnitudes use one sqrt; extreme magnitudes are rescaled first so
+    /// squaring does not overflow or underflow.
+    inline float Length() const noexcept {
+        const float len2 = x * x + y * y + z * z + w * w;
+        if (len2 > 1e-30f && len2 < 1e30f) return std::sqrt(len2);
+        const float m = Kit::Max(Kit::Max(Kit::Abs(x), Kit::Abs(y)), Kit::Max(Kit::Abs(z), Kit::Abs(w)));
+        if (!(m > 0.0f)) return 0.0f;
+        if (!Kit::IsFinite(m)) return m;
+        const float sx = x / m;
+        const float sy = y / m;
+        const float sz = z / m;
+        const float sw = w / m;
+        return m * std::sqrt(sx * sx + sy * sy + sz * sz + sw * sw);
+    }
+
+    /// Returns zero for a zero-length or non-finite vector, never NaN.
     inline Vec4 Normalized() const noexcept {
-        const float len = Length();
-        return len > 0.0f ? *this / len : Vec4::Zero();
+        const float len2 = x * x + y * y + z * z + w * w;
+        if (len2 > 1e-30f && len2 < 1e30f) [[likely]] {
+            const float inv = 1.0f / std::sqrt(len2);
+            return Vec4(x * inv, y * inv, z * inv, w * inv);
+        }
+        if (!Kit::IsFinite(x) || !Kit::IsFinite(y) || !Kit::IsFinite(z) || !Kit::IsFinite(w))
+            return Vec4::Zero();
+        const float m = Kit::Max(Kit::Max(Kit::Abs(x), Kit::Abs(y)), Kit::Max(Kit::Abs(z), Kit::Abs(w)));
+        if (!(m > 0.0f)) return Vec4::Zero();
+        const float sx = x / m;
+        const float sy = y / m;
+        const float sz = z / m;
+        const float sw = w / m;
+        const float inv = 1.0f / std::sqrt(sx * sx + sy * sy + sz * sz + sw * sw);
+        return Vec4(sx * inv, sy * inv, sz * inv, sw * inv);
     }
 
     inline bool Normalize() noexcept {
-        const float len = Length();
-        if (!(len > 0.0f)) return false;
-        x /= len;
-        y /= len;
-        z /= len;
-        w /= len;
+        const Vec4 n = Normalized();
+        if (!(n.x != 0.0f || n.y != 0.0f || n.z != 0.0f || n.w != 0.0f)) return false;
+        *this = n;
         return true;
     }
 
