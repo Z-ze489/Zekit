@@ -1237,6 +1237,9 @@ namespace Kit {
         // Returns the stable in-tree reference. If arrangesChildren() is false after adding, a one-shot
         // de-duplicated runtime diagnostic prints once per host/child type pair.
         template<class T>
+#if defined(__GNUC__) || defined(__clang__)
+        __attribute__((noinline))
+#endif
         T& addWidgetValue(T&& w) {
             static_assert(std::is_base_of_v<Widget, std::decay_t<T>>,
                 "AddWidget requires a Kit::Widget-derived control");

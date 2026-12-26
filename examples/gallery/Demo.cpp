@@ -240,8 +240,13 @@ namespace {
     class ToneButton : public Kit::Button {
     public:
         ToneButton(std::string text, BtnTone tone, float w, float h)
-            : Kit::Button(std::move(text)), tone_(tone) {
-            SetSize(w, h);
+            : Kit::Button(std::move(text)), tone_(tone), minW_(w) {
+            SetSize(0.0f, h);
+        }
+
+        float hintWidth() const override {
+            if (prefWidth() > 0.0f) return prefWidth();
+            return std::max(Kit::Button::hintWidth(), minW_);
         }
 
         void ApplyTheme(const Kit::Theme& t) override {
@@ -285,6 +290,7 @@ namespace {
 
     private:
         BtnTone tone_;
+        float   minW_ = 0.0f;
     };
 
     // Small filled block used by the layout illustrations.
@@ -486,10 +492,13 @@ namespace {
         head.SetAlign(Kit::AlignItems::Center);
 
         Kit::Label& t = head.AddChild(RoleLabel(Tr(en, zh), Ink::Text, 13, true));
-        t.SetFlexGrow(1.0f);
         Loc(t, en, zh);
 
-        if (meta && meta[0] != '\0') head.AddChild(RoleLabel(meta, Ink::Faint, 11));
+        if (meta && meta[0] != '\0') {
+            Kit::Label& m = head.AddChild(RoleLabel(meta, Ink::Muted, 11));
+            m.SetHorizontalAlign(Kit::TextHAlign::Right);
+            m.SetFlexGrow(1.0f);
+        }
 
         c.AddChild(LineDivider());
         return c;
@@ -538,7 +547,8 @@ namespace {
         static Kit::Toast* s_toast = nullptr;
         if (!s_toast) {
             s_toast = &w->AddWidget(Kit::Toast());
-            s_toast->SetPlace(Kit::ToastPlace::TopRight);
+            s_toast->SetPlace(Kit::ToastPlace::BottomRight);
+            s_toast->SetMargin(38.0f);
             s_toast->SetMaxWidth(340.0f);
         }
         s_toast->Show(text, level, 2400);
@@ -562,7 +572,7 @@ namespace {
     // Registered with the localization registry so a language switch puts it
     // back to the neutral hint instead of leaving a stale English string.
     Kit::Label& Readout(Kit::Card& card) {
-        Kit::Label& l = card.AddChild(RoleLabel(Tr("no action yet", "尚未操作"), Ink::Faint, 11));
+        Kit::Label& l = card.AddChild(RoleLabel(Tr("no action yet", "尚未操作"), Ink::Muted, 11));
         l.SetSize(0.0f, 16.0f);
         return Loc(l, "no action yet", "尚未操作");
     }
@@ -629,9 +639,34 @@ namespace {
 
     int ChildCount(Kit::Window* w) { return w ? w->childWindowCount() : 0; }
 
+    void ChildFeedback(Kit::Widget& self, const std::string& text) {
+        if (Kit::Window* w = self.window()) {
+            if (auto* l = w->FindWidgetDeep<Kit::Label>("child_readout"))
+                SetReadout(*l, text);
+        }
+        Activity(self, text);
+    }
+
+    void PruneClosedChildren(Kit::Window* w) {
+        if (!w) return;
+        auto& kids = Children();
+        for (auto it = kids.begin(); it != kids.end();) {
+            Kit::Window* k = *it;
+            if (!k) { it = kids.erase(it); continue; }
+            if (k->IsClosed()) {
+                w->DestroyChildWindow(*k);
+                it = kids.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        w->DestroyClosedChildWindows();
+    }
+
     void CreateDemoChildWindow(Kit::Widget& self) {
         Kit::Window* w = self.window();
         if (!w) return;
+        PruneClosedChildren(w);
         if (ChildCount(w) >= 4) {
             PopToast(self, Tr("Four child windows is enough for a demo",
                 "演示用四个子窗口就够了"), Kit::ToastLevel::Warning);
@@ -643,8 +678,8 @@ namespace {
 
         // Owned = a normal window: system title bar, icon, min/max/close, and
         // it stacks above the host (owner semantics).
-        const int dx = 60 + 34 * (g_childSeq % 4);
-        const int dy = 80 + 28 * (g_childSeq % 4);
+        const int dx = 280 + 34 * (g_childSeq % 4);
+        const int dy = 150 + 28 * (g_childSeq % 4);
         Kit::Window& kid = w->CreateChildWindow(dx, dy, 380, 240, Kit::ChildKind::Owned);
         if (kid.IsClosed()) {
             PopToast(self, Tr("This platform refused a native child window",
@@ -666,7 +701,7 @@ namespace {
         std::snprintf(buf, sizeof buf, "%s (%s %d)",
             Tr("child window created", "已创建子窗口"),
             Tr("total", "共"), ChildCount(w));
-        Activity(self, buf);
+        ChildFeedback(self, buf);
     }
 
     void CloseDemoChildWindows(Kit::Widget& self) {
@@ -675,16 +710,17 @@ namespace {
         auto& kids = Children();
         int closed = 0;
         for (Kit::Window* k : kids) {
-            if (!k || k->IsClosed()) continue;
+            if (!k) continue;
+            if (!k->IsClosed()) ++closed;
             w->DestroyChildWindow(*k);          // the host frees it
-            ++closed;
         }
         kids.clear();
+        w->DestroyClosedChildWindows();
         char buf[160];
         std::snprintf(buf, sizeof buf, "%s %d (%s %d)",
             Tr("closed", "已关闭"), closed,
             Tr("left", "剩余"), ChildCount(w));
-        Activity(self, buf);
+        ChildFeedback(self, buf);
     }
 
     // -----------------------------------------------------------------------
@@ -1193,7 +1229,7 @@ void Demo::BuildBody() {
     Kit::Sidebar& side = body.AddChild(Kit::Sidebar());
     side_ = &side;
     side.SetObjectName("sidebar");     // menu items resolve it by name
-    side.SetSize(216.0f, 600.0f);      // height comes from the container
+    side.SetWidth(216.0f);      // height comes from the container
     side.SetHeader(Tr("Categories", "分类导航"));
     // No SetFooter: the footer draws as a small right-aligned line hugging the
     // bottom edge, which reads as a misplaced label in a 216px column.
@@ -2098,7 +2134,7 @@ void Demo::BuildContainerPage(Kit::Panel& page) {
         tv.SetCheckable(true);        // tri-state checkboxes, parent/child cascade
         tv.SetRenamable(true);        // double-click or F2 edits inline; Enter commits, Esc cancels
         tv.SetNodeChecked(inc, true); // checking a parent cascades to its children
-        tv.SetMinHeight(130.0f);
+        tv.SetMinHeight(196.0f);
         tv.SetOnNodeSelected([op](Kit::Widget& self, int) {
             Report(self, *op, std::string(Tr("node: ", "节点："))
                 + Kit::As<Kit::TreeView>(self).selectedText());
@@ -2282,9 +2318,11 @@ void Demo::BuildOverlayPage(Kit::Panel& page) {
     }
     {
         Kit::Card& c = NewCard(r1, "Modal Dialog", "模态框", "ZeModalDialog.h \u00B7 338");
+        Kit::Label& out = Readout(c);
+        Kit::Label* op = &out;
         Kit::HBoxLayout& a = Row(c, 8.0f);
         Btn(a, "Open dialog", "打开模态框", BtnTone::Primary, 108.0f).SetOnClick(
-            [](Kit::Widget& self) {
+            [op](Kit::Widget& self) {
                 Kit::Window* w = self.window();
                 if (!w) return;
                 Kit::ModalDialog::Options opt;
@@ -2306,8 +2344,22 @@ void Demo::BuildOverlayPage(Kit::Panel& page) {
                 foot.SetJustify(Kit::JustifyContent::End);
                 foot.SetAlign(Kit::AlignItems::Center);
                 foot.SetMinHeight(34.0f);
-                Btn(foot, "Cancel", "取消", BtnTone::Normal, 80.0f);
-                Btn(foot, "OK", "确定", BtnTone::Primary, 80.0f);
+                Kit::Button& cancel = Btn(foot, "Cancel", "取消", BtnTone::Normal, 80.0f);
+                cancel.SetOnClick([op, w](Kit::Widget& self) {
+                    const std::string msg = Tr("dialog cancelled", "已取消对话框");
+                    SetReadout(*op, msg);
+                    if (auto* sb = w->FindWidgetDeep<Kit::StatusBar>("statusbar"))
+                        sb->SetSectionText(3, msg);
+                    self.CloseWindow();
+                });
+                Kit::Button& ok = Btn(foot, "OK", "确定", BtnTone::Primary, 80.0f);
+                ok.SetOnClick([op, w](Kit::Widget& self) {
+                    const std::string msg = Tr("dialog accepted", "已确认对话框");
+                    SetReadout(*op, msg);
+                    if (auto* sb = w->FindWidgetDeep<Kit::StatusBar>("statusbar"))
+                        sb->SetSectionText(3, msg);
+                    self.CloseWindow();
+                });
             });
         Kit::Button& fileBtn = Btn(a, "File…", "文件…", BtnTone::Normal, 68.0f);
         fileBtn.SetTooltip(Tr(
@@ -2540,6 +2592,13 @@ void Demo::BuildChartPage(Kit::Panel& page) {
             Report(self, *op, std::string(Tr("panes: ", "面板数："))
                 + std::to_string(Kit::As<Kit::DockPanel>(self).paneCount()));
             });
+        dock.SetOnPaneCloseRequest([op](Kit::Widget& self, Kit::Widget* content) {
+            auto& panel = Kit::As<Kit::DockPanel>(self);
+            if (!content) return;
+            const std::string title = panel.paneTitle(*content);
+            panel.HidePane(*content);
+            Report(self, *op, std::string(Tr("closed pane: ", "已关闭面板：")) + title);
+            });
         Kit::Widget& center = dock.AddPane(Tr("Scene", "场景"),
             ToneTile("Center", "停靠区", TileTone::WeakPrimary), Kit::DockSide::Center);
         Kit::Widget& leftPane = dock.AddPane(Tr("Assets", "资源"),
@@ -2633,7 +2692,7 @@ void Demo::BuildWindowPage(Kit::Panel& page) {
     static bool  titleBarOn = true, minBtnOn = true, maxBtnOn = true, closeBtnOn = true;
     static bool  borderlessOn = false, topmostOn = false;
     static float opacity = 1.0f;
-    static int   titleNo = 0;
+    static int   titleNo = 1;
 
     // ---------------------------------------------------------------- row 1
     Kit::HBoxLayout& r1 = Row(content, 14.0f);
@@ -2955,6 +3014,7 @@ void Demo::BuildWindowPage(Kit::Panel& page) {
     {
         Kit::Card& c = NewCard(r3, "Child Windows", "子窗口", "CreateChildWindow \u00B7 DestroyChildWindow");
         Kit::Label& out = Readout(c);
+        out.SetObjectName("child_readout");
         Kit::Label* op = &out;
 
         Kit::HBoxLayout& a = Row(c, 6.0f);
@@ -2967,6 +3027,7 @@ void Demo::BuildWindowPage(Kit::Panel& page) {
         Btn(a, "Count", "计数", BtnTone::Normal, 72.0f, 28.0f).SetOnClick([op](Kit::Widget& self) {
             Kit::Window* w = self.window();
             if (!w) return;
+            PruneClosedChildren(w);
             char buf[128];
             std::snprintf(buf, sizeof buf, "%s %d  \u00B7  %s %s",
                 Tr("children", "子窗口"), w->childWindowCount(),
@@ -2983,6 +3044,7 @@ void Demo::BuildWindowPage(Kit::Panel& page) {
         Kit::Label* op = &out;
 
         Kit::HBoxLayout& a = Row(c, 6.0f);
+        a.SetButtonRowWrap(140.0f, 8.0f);
         Btn(a, "Native handle", "原生句柄", BtnTone::Normal, 108.0f, 28.0f).SetOnClick([op](Kit::Widget& self) {
             Kit::Window* w = self.window();
             if (!w) return;

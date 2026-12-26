@@ -138,8 +138,8 @@ namespace Kit {
     /// A separator (separator == true) ignores text/shortcut/action and occupies one separator row.
     /// A disabled item (enabled == false) is drawn grayed out, cannot be clicked, and keyboard navigation skips it.
     struct MenuItem {
-        std::string           text;        /// < menu item text (ignored for separators)
-        std::string           shortcut;    /// < right-side shortcut hint (may be empty; ignored for separators)
+        std::string           text{};      /// < menu item text (ignored for separators)
+        std::string           shortcut{};  /// < right-side shortcut hint (may be empty; ignored for separators)
         bool                  separator = false;  /// < true = this item is drawn as a separator
         bool                  enabled = true;     /// < disabled items are grayed out and cannot be activated
         /// @brief Fires on user activation (may be empty; the menu closes before it fires)
@@ -149,13 +149,13 @@ namespace Kit {
         ///    @code .action = [](Kit::Widget& self){ self.CloseWindow(); } @endcode
         ///  - `[]{...}` -- old style still usable; WARNING: do not capture external windows / widgets by reference
         ///    (under value semantics the capture made at construction time is a stack box that will become invalid).
-        MenuAction            action;
+        MenuAction            action{};
         /// @brief Submenu items (non-empty = this row opens a nested submenu on hover / click / Right)
-        std::vector<MenuItem> children;
+        std::vector<MenuItem> children{};
         /// @brief Draws a check mark in the leading slot (checkable menu item)
         bool                  checked = false;
         /// @brief Optional leading icon glyph text (UTF-8 symbol; drawn in the leading slot when checked == false)
-        std::string           icon;
+        std::string           icon{};
     };
 
     /// @brief Menu modal window: floating command menu + whole-window input capture while open

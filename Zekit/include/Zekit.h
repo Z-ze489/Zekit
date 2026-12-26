@@ -744,6 +744,9 @@ namespace Kit {
 		// Only call on widgets not yet attached; the argument is moved-from, so use the returned stable reference.
 		// Without SetSize, top-level widgets get their natural size at attach and before each frame's render.
 		template<class T>
+#if defined(__GNUC__) || defined(__clang__)
+		__attribute__((noinline))
+#endif
 		T& AddWidget(T&& w) {
 			static_assert(std::is_base_of_v<Widget, std::decay_t<T>>,
 				"AddWidget requires a Kit::Widget-derived control");

@@ -8,6 +8,7 @@
 #include "ZeFrameCollector.h"
 #include "ZeImageStore.h"
 #include "ZeFreeTypeWrapper.h"
+#include "ZeIndicatorPaint.h"
 
 #include <algorithm>
 #include <atomic>
@@ -109,6 +110,7 @@ struct MarkdownUIData {
         float height = 0.0f;
         size_t flat = 0;          // global flat offset of the first byte
         float bgPadX = 0.0f;
+        int taskState = -1;       // -1 = normal, 0 = unchecked task box, 1 = checked task box
     };
 
     struct LayoutLine {
@@ -2733,12 +2735,16 @@ void MarkdownUIDocument::ComputeLayout(float availWidth) const {
         case BlockKind::List: {
             const FontDesc markerFont = bl.baseFont;
             const TextMetrics mtm = mc(b.markerPrefix, markerFont);
-            const float markerW = mtm.width;
+            float markerW = mtm.width;
+            if (b.taskState >= 0) {
+                const float boxSide = std::max(10.0f,
+                    std::round(static_cast<float>(markerFont.pixelSize) * 0.82f));
+                markerW = std::max(markerW, boxSide + 6.0f);
+            }
             const float depthIndent = static_cast<float>(bl.listDepth) * st.listIndent;
             const float contentIndent = depthIndent + markerW;
             const float avail = std::max(16.0f, colW - contentIndent);
-            FlowRuns(b.runs, b.flatStart + b.markerPrefix.size(), eff, d, avail,
-                     mc, lineHMul, bl.lines);
+            FlowRuns(b.runs, b.flatStart, eff, d, avail, mc, lineHMul, bl.lines);
             if (bl.lines.empty()) {
                 MarkdownUIData::LayoutLine ll;
                 ll.height = fallbackH * lineHMul;
@@ -2762,6 +2768,7 @@ void MarkdownUIDocument::ComputeLayout(float availWidth) const {
                     mp.descent = mtm.descent;
                     mp.height = mtm.height > 0.0f ? mtm.height : fallbackH;
                     mp.flat = b.flatStart;
+                    mp.taskState = b.taskState;
                     // Insert marker at the front (keep sorted by x).
                     ln.pieces.insert(ln.pieces.begin(), std::move(mp));
                     ln.width += markerW;
@@ -3568,6 +3575,26 @@ namespace {
         for (const auto& p : ln.pieces) {
             const float px = absX + ln.x + p.x;
             const float baseline = absY + ln.ascent;
+            if (p.taskState >= 0) {
+                const float side = std::max(10.0f,
+                    std::round(static_cast<float>(p.font.pixelSize) * 0.82f));
+                const float bx = px;
+                const float by = absY + (ln.height - side) * 0.5f;
+                const Color4f accent = fc.GetTheme().primary;
+                const Color4f mark = p.color;
+                if (p.taskState == 1) {
+                    indicator::PaintContainer(fc, IndicatorShape::Square,
+                        bx, by, side, accent, accent, 0.0f);
+                    indicator::PaintTick(fc, bx, by, side, fc.GetTheme().onPrimary);
+                } else {
+                    const float bw = std::max(1.2f, side * 0.10f);
+                    fc.AddFlatRect(bx, by, side, bw, mark);
+                    fc.AddFlatRect(bx, by + side - bw, side, bw, mark);
+                    fc.AddFlatRect(bx, by, bw, side, mark);
+                    fc.AddFlatRect(bx + side - bw, by, bw, side, mark);
+                }
+                continue;
+            }
             if (p.image) {
                 const float iw = p.width;
                 const float ih = p.height;

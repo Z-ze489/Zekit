@@ -89,8 +89,16 @@ namespace Kit {
             if (!cur.items.empty()) rows.push_back(std::move(cur));
         };
 
-        // Narrow cards (< stackBelowWidth) fold 2+ buttons into two balanced rows (right-aligned by caller).
-        if (wrapStackBelowWidth_ > 0.0f && innerW < wrapStackBelowWidth_ && items.size() >= 2) {
+        // Narrow cards (< stackBelowWidth) fold 2+ buttons into two balanced rows
+        // only when the buttons cannot all fit on one row.
+        float totalWidth = 0.0f;
+        for (Widget* c : items) {
+            if (!c) continue;
+            if (totalWidth > 0.0f) totalWidth += colGap;
+            totalWidth += itemWidth(c);
+        }
+        if (wrapStackBelowWidth_ > 0.0f && innerW < wrapStackBelowWidth_
+            && items.size() >= 2 && totalWidth > innerW) {
             const std::size_t firstCount = items.size() - items.size() / 2;
             packRange(0, firstCount);
             packRange(firstCount, items.size());

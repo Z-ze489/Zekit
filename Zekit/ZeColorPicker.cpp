@@ -477,10 +477,12 @@ namespace Kit {
         const Color4f edge = (stateBorder.a > 0.0f) ? stateBorder
             : ((styleTheme_.borderColor.a > 0.0f) ? styleTheme_.borderColor : theme.border);
 
+        const Color4f faceColor = open_ ? draft_ : value_;
+
         const float swatchW = std::min(ch, cw * 0.5f);
         if (swatchW > 2.0f) {
             const float sy = cy + (ch - swatchW) * 0.5f;
-            drawutil::PaintBox(fc, cx, sy, swatchW, swatchW, 3.0f, 1.0f, edge, value_);
+            drawutil::PaintBox(fc, cx, sy, swatchW, swatchW, 3.0f, 1.0f, edge, faceColor);
         }
 
         if (!showHex_) return;
@@ -491,7 +493,7 @@ namespace Kit {
         const float textW = std::max(0.0f, cx + cw - textX);
         if (textW <= 0.0f) return;
 
-        const std::string shown = formatValue(value_);
+        const std::string shown = formatValue(faceColor);
         const TextMetrics tm = fc.MeasureText(shown, font);
         if (tm.width <= 0.0f) return;
 

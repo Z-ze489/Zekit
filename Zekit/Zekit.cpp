@@ -3713,6 +3713,19 @@ namespace Kit {
         if (key == Key::Tab && (type == EventType::KeyPress || type == EventType::KeyRelease)) {
             if (type == EventType::KeyRelease) return;
 
+            // Let the focused widget consume Tab first (multi-line editors insert
+            // indentation); fall through to focus traversal only when it declines.
+            if (focused) {
+                for (Widget* w = focused; w; w = w->parent()) {
+                    const bool consumed = w->OnKeyPress(e);
+                    if (consumed || e.accepted) {
+                        if (!isRepeat)
+                            m_impl->m_keyDownTarget[static_cast<uint32_t>(key) % kKeySlots] = w;
+                        return;
+                    }
+                }
+            }
+
             std::vector<Widget*> order;
             auto collect = [&order](auto&& self, Widget* w) -> void {
                 if (!w || !w->isVisible()) return;
