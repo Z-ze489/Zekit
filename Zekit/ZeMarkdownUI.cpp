@@ -223,6 +223,7 @@ struct MarkdownUIData {
         std::vector<AtlasPage> pages;
         ImageStore* store = nullptr;
         float scale = 1.0f;
+        uint32_t fontEpoch = 0;   // ftw::DefaultFontEpoch() faces were built with
         int frame = 0;
         bool disabled = false;
     };
@@ -2460,6 +2461,13 @@ namespace {
 
 void PrewarmAtlasFaces(MarkdownUIData& d) {
     if (d.atlas.disabled) return;
+    const uint32_t fontEpoch = ftw::DefaultFontEpoch();
+    if (d.atlas.fontEpoch != fontEpoch) {
+        d.atlas.sets.clear();
+        d.atlas.runs.clear();
+        d.atlas.pages.clear();
+        d.atlas.fontEpoch = fontEpoch;
+    }
     std::set<unsigned> sizes;
     for (const auto& bl : d.layouts) {
         for (const auto& ln : bl.lines) {
@@ -3194,9 +3202,13 @@ bool MarkdownUIDocument::HScrollBarAt(float lx, float ly, int& blockIdx,
 namespace {
 
     void ResetAtlasIfNeeded(MarkdownUIData& d, ImageStore* store, float scale) {
-        if (d.atlas.store == store && std::fabs(d.atlas.scale - scale) < 0.001f) return;
+        const uint32_t fontEpoch = ftw::DefaultFontEpoch();
+        const bool fontChanged = d.atlas.fontEpoch != fontEpoch;
+        if (!fontChanged && d.atlas.store == store && std::fabs(d.atlas.scale - scale) < 0.001f) return;
         d.atlas.store = store;
         d.atlas.scale = scale;
+        d.atlas.fontEpoch = fontEpoch;
+        if (fontChanged) d.atlas.sets.clear();
         d.atlas.pages.clear();
         d.atlas.runs.clear();
         d.atlas.frame = 0;

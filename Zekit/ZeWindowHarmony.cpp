@@ -1164,6 +1164,10 @@ namespace Plat {
 		return S ? S->systemDark : false;
 	}
 
+	// No system accent/palette bridge here yet: keep the built-in theme fallback.
+	bool ReadSystemTheme(SystemThemeInfo&) { return false; }
+	bool ReadSystemFont(SystemFontInfo&) { return false; }
+
 	bool HarmonySurfaceSize(int& widthPx, int& heightPx) {
 		return SurfacePhysicalSize(widthPx, heightPx);
 	}

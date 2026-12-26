@@ -156,6 +156,16 @@ namespace ftw {
     };
 
     // ---- Font discovery ----
+    // Preferred system default font file: tried FIRST by createDefaultFontFaces,
+    // followed by the built-in candidate lists (CJK/emoji fallbacks). Empty =
+    // built-in candidates only. Process-wide and thread-safe.
+    // SetPreferredFontFile is called when the system theme is applied; callers
+    // that cache faces (FontRenderer, MarkdownUI atlas) compare DefaultFontEpoch
+    // to detect a change.
+    void SetPreferredFontFile(std::string path);
+    std::string PreferredFontFile();
+    uint32_t DefaultFontEpoch();
+
     // @param library The specified library (the glyph worker thread passes its own); nullptr = use the singleton
     std::vector<std::unique_ptr<FontFace>>
         createDefaultFontFaces(unsigned int pixelSize,

@@ -906,6 +906,10 @@ namespace Plat {
 		       == ACONFIGURATION_UI_MODE_NIGHT_YES;
 	}
 
+	// No system accent/palette bridge here yet: keep the built-in theme fallback.
+	bool ReadSystemTheme(SystemThemeInfo&) { return false; }
+	bool ReadSystemFont(SystemFontInfo&) { return false; }
+
 }
 
 #endif

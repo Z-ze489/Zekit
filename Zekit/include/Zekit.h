@@ -861,11 +861,19 @@ namespace Kit {
 		// Injection overwrites styles set manually via Set;
 		// it does not change dark/light polarity or isFollowingSystemDarkMode().
 		// The theme's own polarity (bg luminance) syncs to isDarkMode() and the title bar.
+		// Once called, this app theme wins over the automatic system theme
+		// (Themes::System): later system-theme refreshes never replace its colors;
+		// only its light/dark polarity still follows the system until
+		// SetFollowSystemDarkMode(false). Global Kit::style<T> overrides fold on
+		// top of this theme as before.
+		// Font: an empty Theme::fontFile keeps the system default font
+		// (Themes::SystemFont); set Theme::fontFile to force a specific font.
 		void SetTheme(const Theme& theme);
 
 		// Switches the theme by name (built-ins plus custom themes registered via Register()).
 		// Returns false if the name is not registered; the theme stays as is.
-		// Same semantics as SetTheme(const Theme&): takes over the scheme and reinjects the whole tree.
+		// Same semantics as SetTheme(const Theme&): takes over the scheme, blocks
+		// the automatic system theme, and reinjects the whole tree.
 		bool SetThemeByName(const std::string& name);
 
 		// The currently active theme (widgets / drawing read it only).
@@ -885,7 +893,9 @@ namespace Kit {
 		void RefreshWidgetStyle(Widget& root);
 
 		// Dark mode follows the system by default: read the preference at startup, re-evaluate on system appearance change, and apply to canvas, title bar and widget styles.
-		// SetTheme takes over the color scheme;
+		// Appearance (palette/accent) also comes from the system theme (Themes::System)
+		// by default, falling back to Zekit's Light()/Dark() when unavailable.
+		// SetTheme takes over the color scheme and blocks the system theme;
 		// dark/light polarity still follows the system until SetFollowSystemDarkMode(false).
 		// Platform detection differs per OS;
 

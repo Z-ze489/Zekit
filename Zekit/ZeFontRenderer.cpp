@@ -87,6 +87,7 @@ namespace Kit {
 
         const unsigned int defPx = PhysicalSizeOf(kDefaultPixelSize);
 
+        facesFontEpoch_ = ftw::DefaultFontEpoch();
         faces_ = ftw::createDefaultFontFaces(defPx);
         if (faces_.empty()) {
             ZEKIT_LOGE("font", "no usable font found");
@@ -99,6 +100,30 @@ namespace Kit {
 
         StartWorker();
 
+        return true;
+    }
+
+    bool FontRenderer::RefreshDefaultFont() {
+        const uint32_t epoch = ftw::DefaultFontEpoch();
+        if (epoch == facesFontEpoch_) return false;
+        facesFontEpoch_ = epoch;
+
+        // Faces not built yet: Init() will pick up the new preferred file.
+        if (faces_.empty()) return false;
+
+        const unsigned int px = faceSize_ ? faceSize_ : PhysicalSizeOf(kDefaultPixelSize);
+        // Drops textures and bumps the glyph epochs so cached fragments and
+        // in-flight worker results from the old font are discarded.
+        DropAllGlyphTextures();
+
+        auto rebuilt = ftw::createDefaultFontFaces(px);
+        if (!rebuilt.empty())
+            faces_ = std::move(rebuilt);
+
+        faceSize_ = 0;
+        faceSizes_.assign(faces_.size(), 0u);
+        EnsureFaceSize(px);
+        ++contentEpoch_;
         return true;
     }
 
@@ -202,16 +227,19 @@ namespace Kit {
             std::sort(batch.begin(), batch.end(),
                 [](const GlyphTask& a, const GlyphTask& b) { return a.px < b.px; });
 
-            if (workerFaces_.empty()) {
+            const uint32_t fontEpoch = ftw::DefaultFontEpoch();
+            if (workerFaces_.empty() || workerFontEpoch_ != fontEpoch) {
                 try {
                     workerLib_ = ftw::Library::createIndependent();
                     workerFacePx_ = batch.empty() ? PhysicalSizeOf(0) : batch.front().px;
                     workerFaces_ = ftw::createDefaultFontFaces(workerFacePx_, workerLib_);
                     workerFaceSizes_.assign(workerFaces_.size(), workerFacePx_);
+                    workerFontEpoch_ = fontEpoch;
                 }
                 catch (const std::exception&) {
                     workerFaces_.clear();
                     workerLib_.reset();
+                    workerFontEpoch_ = 0;
                 }
             }
 

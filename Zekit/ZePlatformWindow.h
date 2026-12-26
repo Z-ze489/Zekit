@@ -710,6 +710,54 @@ namespace Plat {
 	// Win32 reads registry AppsUseLightTheme; X11 checks GTK_THEME, then XSETTINGS Gtk/ColorScheme, then settings.ini.
 	bool SystemPrefersDark();
 
+	// System appearance snapshot for the built-in system theme (Kit::Themes::System).
+	// has* flags mark which groups the platform actually supplied; anything absent
+	// keeps Zekit's base Light()/Dark() values. Colors are 0xRRGGBB.
+	struct SystemThemeInfo {
+		bool        valid = false;    // at least one real system value was read
+		bool        dark  = false;    // light/dark polarity (matches SystemPrefersDark when readable)
+		std::string source;           // "windows", "kde", "gtk", "apple", or empty
+
+		bool     hasAccent = false;
+		uint32_t accentRgb = 0;
+
+		bool     hasPalette = false;
+		uint32_t backgroundRgb = 0;
+		uint32_t surfaceRgb = 0;
+		uint32_t borderRgb = 0;
+		uint32_t textRgb = 0;
+		uint32_t mutedRgb = 0;
+		uint32_t disabledRgb = 0;
+
+		bool     hasSemantic = false;
+		uint32_t dangerRgb = 0;
+		uint32_t successRgb = 0;
+		uint32_t warningRgb = 0;
+
+		bool hasReduceMotion = false;
+		bool reduceMotion = false;
+	};
+
+	// Reads the system's built-in appearance. Process-level, independent of any window.
+	// Returns true and fills `out` when the platform exposes a usable system theme;
+	// false = unavailable (callers fall back to Zekit's built-in Light()/Dark()).
+	bool ReadSystemTheme(SystemThemeInfo& out);
+
+	// System default UI font (Kit::Themes::SystemFont).
+	// Windows reads NONCLIENTMETRICS.lfMessageFont and resolves the file through
+	// the Fonts registry key; Linux reads GNOME/KDE/XSETTINGS and resolves via
+	// fontconfig (fc-match). Colors/polarity are not part of this query.
+	struct SystemFontInfo {
+		bool        valid = false;
+		std::string family;   // human-readable face/family name (UTF-8)
+		std::string file;     // absolute font file path (ttf/ttc/otf)
+		std::string source;   // "windows", "gnome", "kde", "xsettings", "fontconfig", "apple", ...
+	};
+
+	// Returns true and fills `out` when a usable system default font file was found.
+	// false = unavailable (callers keep Zekit's built-in font candidates).
+	bool ReadSystemFont(SystemFontInfo& out);
+
 	// Lifecycle trace switch, off by default; set ZEKIT_TRACE_LIFECYCLE=1 to enable.
 	// When on, each step of the window-closed to message-loop-exit chain prints to stderr with a [Zekit/trace] prefix.
 	// When off, only a static init and a bool check run, with zero output.

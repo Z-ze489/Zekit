@@ -59,6 +59,7 @@ namespace Kit {
         struct InspectorAtlas {
             bool     ok = false;
             unsigned pixelSize = 0;
+            uint32_t fontEpoch = 0;
             int      width = 256;
             int      height = 128;
             std::vector<unsigned char> rgba;
@@ -330,9 +331,11 @@ namespace Kit {
         // per-glyph draw calls).
         bool BuildInspectorAtlas(InspectorState& st, unsigned pixelSize) {
             InspectorAtlas& a = st.atlas;
-            if (a.ok && a.pixelSize == pixelSize) return true;
+            const uint32_t fontEpoch = ftw::DefaultFontEpoch();
+            if (a.ok && a.pixelSize == pixelSize && a.fontEpoch == fontEpoch) return true;
             a = InspectorAtlas{};
             a.pixelSize = pixelSize;
+            a.fontEpoch = fontEpoch;
 
             auto faces = ftw::createDefaultFontFaces(pixelSize);
             if (faces.empty()) return false;

@@ -37,6 +37,7 @@ namespace { enum { kXFocusIn = FocusIn, kXFocusOut = FocusOut }; }
 #include <cstring>
 #include <deque>
 #include <fcntl.h>
+#include <filesystem>
 #include <iostream>
 #include <mutex>
 #include <string>
@@ -130,7 +131,8 @@ namespace {
 		}
 
 		bool WalkXSettings(const unsigned char* p, std::size_t n,
-			XsVerdict& outVerdict, bool& outThemeDark, unsigned int& outCount) {
+			XsVerdict& outVerdict, bool& outThemeDark, unsigned int& outCount,
+			std::string* outFontName = nullptr) {
 			outVerdict = 0;
 			outThemeDark = false;
 			outCount = 0;
@@ -200,6 +202,8 @@ namespace {
 					sawTheme = true;
 					if (LowerAscii(sval).find("dark") != std::string::npos)
 						outThemeDark = true;
+				} else if (key == "gtk/fontname" && gotStr) {
+					if (outFontName) *outFontName = sval;
 				}
 			}
 
@@ -732,6 +736,377 @@ namespace {
 			ZEKIT_LOGD("window", "_NET_WM_ICON <- %s %dx%d (%zu CARDINALs written)",
 				label.c_str(), w, h, data.size());
 	}
+
+	// ---- System theme probe (Linux) -------------------------------------
+	// Collects the desktop's built-in style from KDE kdeglobals and GTK/GNOME
+	// settings. Colors are plain 0xRRGGBB; the Kit layer builds the Theme.
+
+	namespace {
+
+		std::string SysLower(std::string s) {
+			for (char& c : s)
+				if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+			return s;
+		}
+
+		std::string TrimAscii(std::string s) {
+			while (!s.empty() && (s.back() == '\r' || s.back() == '\n' ||
+				s.back() == ' ' || s.back() == '\t'))
+				s.pop_back();
+			std::size_t i = 0;
+			while (i < s.size() && (s[i] == ' ' || s[i] == '\t')) ++i;
+			return s.substr(i);
+		}
+
+		bool ParseRgbTriplet(const std::string& v, uint32_t& rgb) {
+			int r = 0, g = 0, b = 0;
+			if (std::sscanf(v.c_str(), " %d , %d , %d", &r, &g, &b) != 3)
+				return false;
+			if (r < 0 || r > 255 || g < 0 || g > 255 || b < 0 || b > 255)
+				return false;
+			rgb = (static_cast<uint32_t>(r) << 16) |
+			      (static_cast<uint32_t>(g) << 8) |
+			       static_cast<uint32_t>(b);
+			return true;
+		}
+
+		float RgbLuma(uint32_t rgb) {
+			const float r = static_cast<float>((rgb >> 16) & 0xFFu);
+			const float g = static_cast<float>((rgb >> 8) & 0xFFu);
+			const float b = static_cast<float>(rgb & 0xFFu);
+			return (0.299f * r + 0.587f * g + 0.114f * b) / 255.0f;
+		}
+
+		uint32_t BlendRgb(uint32_t a, uint32_t b, float k) {
+			const auto ch = [&](int shift) {
+				const int ca = static_cast<int>((a >> shift) & 0xFFu);
+				const int cb = static_cast<int>((b >> shift) & 0xFFu);
+				return static_cast<uint32_t>(ca + (cb - ca) * k);
+			};
+			return (ch(16) << 16) | (ch(8) << 8) | ch(0);
+		}
+
+		std::string ConfigBaseDir() {
+			if (const char* x = std::getenv("XDG_CONFIG_HOME"))
+				if (*x) return x;
+			if (const char* h = std::getenv("HOME"))
+				if (*h) return std::string(h) + "/.config";
+			return {};
+		}
+
+		struct KdeGlobals {
+			bool saw = false;
+			std::string scheme;
+			bool hasFont = false;
+			std::string fontFamily;
+			bool hasWindowBg = false; uint32_t windowBg = 0;
+			bool hasViewBg = false;   uint32_t viewBg = 0;
+			bool hasText = false;     uint32_t text = 0;
+			bool hasInactive = false; uint32_t inactive = 0;
+			bool hasAccent = false;   uint32_t accent = 0;
+			bool hasSelection = false; uint32_t selection = 0;
+			bool hasDanger = false;   uint32_t danger = 0;
+			bool hasSuccess = false;  uint32_t success = 0;
+			bool hasWarning = false;  uint32_t warning = 0;
+		};
+
+		bool LoadKdeGlobals(KdeGlobals& k) {
+			const std::string base = ConfigBaseDir();
+			if (base.empty()) return false;
+			const std::string path = base + "/kdeglobals";
+			std::FILE* f = std::fopen(path.c_str(), "rb");
+			if (!f) return false;
+
+			std::string section;
+			char buf[512];
+			while (std::fgets(buf, sizeof buf, f)) {
+				const std::string line = TrimAscii(buf);
+				if (line.empty() || line[0] == '#') continue;
+				if (line.front() == '[' && line.back() == ']') {
+					section = line.substr(1, line.size() - 2);
+					continue;
+				}
+				const auto eq = line.find('=');
+				if (eq == std::string::npos) continue;
+				const std::string key = TrimAscii(line.substr(0, eq));
+				const std::string val = TrimAscii(line.substr(eq + 1));
+
+				if (section == "General") {
+					if (key == "ColorScheme") { k.scheme = val; k.saw = true; }
+					else if (key == "AccentColor" && ParseRgbTriplet(val, k.accent)) {
+						k.hasAccent = true;
+						k.saw = true;
+					} else if (key == "font") {
+						// e.g. "Noto Sans,10,-1,5,50,0,0,0,0,0" -> "Noto Sans"
+						const auto comma = val.find(',');
+						const std::string family = TrimAscii(
+							comma == std::string::npos ? val : val.substr(0, comma));
+						if (!family.empty()) {
+							k.fontFamily = family;
+							k.hasFont = true;
+						}
+					}
+				} else if (section == "Colors:Window") {
+					if (key == "BackgroundNormal" && ParseRgbTriplet(val, k.windowBg)) {
+						k.hasWindowBg = true;
+						k.saw = true;
+					} else if (key == "ForegroundNormal" && ParseRgbTriplet(val, k.text)) {
+						k.hasText = true;
+						k.saw = true;
+					} else if (key == "ForegroundInactive" && ParseRgbTriplet(val, k.inactive)) {
+						k.hasInactive = true;
+						k.saw = true;
+					}
+				} else if (section == "Colors:View") {
+					if (key == "BackgroundNormal" && ParseRgbTriplet(val, k.viewBg)) {
+						k.hasViewBg = true;
+						k.saw = true;
+					} else if (key == "ForegroundNegative" && ParseRgbTriplet(val, k.danger)) {
+						k.hasDanger = true;
+						k.saw = true;
+					} else if (key == "ForegroundPositive" && ParseRgbTriplet(val, k.success)) {
+						k.hasSuccess = true;
+						k.saw = true;
+					} else if (key == "ForegroundNeutral" && ParseRgbTriplet(val, k.warning)) {
+						k.hasWarning = true;
+						k.saw = true;
+					}
+				} else if (section == "Colors:Selection") {
+					if (key == "BackgroundNormal" && ParseRgbTriplet(val, k.selection)) {
+						k.hasSelection = true;
+						k.saw = true;
+					}
+				}
+			}
+			std::fclose(f);
+			return k.saw;
+		}
+
+		bool KdePrefersDark() {
+			KdeGlobals k;
+			if (!LoadKdeGlobals(k)) return false;
+			if (SysLower(k.scheme).find("dark") != std::string::npos) return true;
+			if (k.hasWindowBg) return RgbLuma(k.windowBg) < 0.5f;
+			return false;
+		}
+
+		void LoadGtkSettingsFile(const std::string& path,
+			std::string& themeName, bool& hasTheme,
+			bool& preferDark, bool& hasPreferDark) {
+			std::FILE* f = std::fopen(path.c_str(), "rb");
+			if (!f) return;
+			char buf[512];
+			while (std::fgets(buf, sizeof buf, f)) {
+				const std::string line = TrimAscii(buf);
+				if (line.empty() || line[0] == '#' || line[0] == '[') continue;
+				const auto eq = line.find('=');
+				if (eq == std::string::npos) continue;
+				const std::string key = TrimAscii(line.substr(0, eq));
+				const std::string val = TrimAscii(line.substr(eq + 1));
+				if (key == "gtk-theme-name" && !hasTheme && !val.empty()) {
+					themeName = val;
+					hasTheme = true;
+				} else if (key == "gtk-application-prefer-dark-theme" && !hasPreferDark) {
+					preferDark = (val == "1" || val == "true" || val == "True" ||
+						val == "t" || val == "T" || val == "yes");
+					hasPreferDark = true;
+				}
+			}
+			std::fclose(f);
+		}
+
+		struct GnomeAccent {
+			bool has = false;
+			uint32_t rgb = 0;
+		};
+
+		bool IsGnomeLikeDesktop() {
+			if (std::getenv("GNOME_DESKTOP_SESSION_ID") != nullptr) return true;
+			const char* desktop = std::getenv("XDG_CURRENT_DESKTOP");
+			return desktop && (
+				std::strstr(desktop, "GNOME") || std::strstr(desktop, "Unity") ||
+				std::strstr(desktop, "Cinnamon") || std::strstr(desktop, "ubuntu") ||
+				std::strstr(desktop, "Pantheon"));
+		}
+
+		std::string RunCommandFirstLine(const std::string& cmd) {
+			std::FILE* p = popen((cmd + " 2>/dev/null").c_str(), "r");
+			if (!p) return {};
+			char buf[1024] = {};
+			const bool got = std::fgets(buf, sizeof buf, p) != nullptr;
+			pclose(p);
+			return got ? TrimAscii(buf) : std::string();
+		}
+
+		GnomeAccent ReadGnomeAccent() {
+			if (!IsGnomeLikeDesktop()) return {};
+
+			std::string name = RunCommandFirstLine(
+				"gsettings get org.gnome.desktop.interface accent-color");
+			if (name.empty()) return {};
+			if (name.size() >= 2 && (name.front() == '\'' || name.front() == '"') &&
+				name.back() == name.front())
+				name = name.substr(1, name.size() - 2);
+			name = SysLower(name);
+
+			static const struct { const char* name; uint32_t rgb; } kAccents[] = {
+				{ "blue",   0x3584E4 },
+				{ "teal",   0x2190A4 },
+				{ "green",  0x3A944A },
+				{ "yellow", 0xC88800 },
+				{ "orange", 0xED5B00 },
+				{ "red",    0xE62D42 },
+				{ "pink",   0xD56199 },
+				{ "purple", 0x9141AC },
+				{ "slate",  0x6F8396 },
+			};
+			for (const auto& a : kAccents)
+				if (name == a.name) return { true, a.rgb };
+			return {};
+		}
+
+		std::string ShellSingleQuote(const std::string& s) {
+			std::string out = "'";
+			for (char c : s) {
+				if (c == '\'') out += "'\\''";
+				else out += c;
+			}
+			out += "'";
+			return out;
+		}
+
+		// "Cantarell 11" / "'Noto Sans CJK SC 11'" -> "Cantarell" / "Noto Sans CJK SC".
+		std::string StripFontSize(const std::string& spec) {
+			std::string s = TrimAscii(spec);
+			if (s.size() >= 2 && (s.front() == '\'' || s.front() == '"') &&
+				s.back() == s.front())
+				s = TrimAscii(s.substr(1, s.size() - 2));
+			const auto sp = s.find_last_of(" \t");
+			if (sp != std::string::npos && sp + 1 < s.size()) {
+				bool numeric = true;
+				for (std::size_t i = sp + 1; i < s.size(); ++i) {
+					if (!((s[i] >= '0' && s[i] <= '9') || s[i] == '.')) {
+						numeric = false;
+						break;
+					}
+				}
+				if (numeric) s = TrimAscii(s.substr(0, sp));
+			}
+			return s;
+		}
+
+		bool IsFontFilePath(const std::string& path) {
+			if (path.empty()) return false;
+			const std::string lower = SysLower(path);
+			const bool extOk = lower.size() >= 4 &&
+				(lower.compare(lower.size() - 4, 4, ".ttf") == 0 ||
+				 lower.compare(lower.size() - 4, 4, ".ttc") == 0 ||
+				 lower.compare(lower.size() - 4, 4, ".otf") == 0);
+			if (!extOk) return false;
+			std::error_code ec;
+			return std::filesystem::is_regular_file(path, ec);
+		}
+
+		struct FcFont {
+			std::string file;
+			std::string family;
+		};
+
+		// Runs `fc-match` for a family/pattern and returns file + first family name.
+		// Results are cached by pattern: installed font faces rarely change while
+		// the process is alive, and the desktop family string is re-read each time.
+		FcFont FcMatchCached(const std::string& pattern) {
+			static std::mutex cacheMutex;
+			static std::unordered_map<std::string, FcFont> cache;
+			{
+				std::lock_guard<std::mutex> lock(cacheMutex);
+				auto it = cache.find(pattern);
+				if (it != cache.end()) return it->second;
+			}
+
+			FcFont result;
+			const std::string arg = pattern.empty() ? std::string("sans-serif") : pattern;
+			const std::string cmd = "fc-match -f '%{file}\\n%{family}\\n' " + ShellSingleQuote(arg);
+			std::FILE* p = popen((cmd + " 2>/dev/null").c_str(), "r");
+			if (p) {
+				char buf[1024] = {};
+				std::string file, family;
+				if (std::fgets(buf, sizeof buf, p)) file = TrimAscii(buf);
+				if (std::fgets(buf, sizeof buf, p)) family = TrimAscii(buf);
+				pclose(p);
+				const auto comma = family.find(',');
+				if (comma != std::string::npos) family = TrimAscii(family.substr(0, comma));
+				if (IsFontFilePath(file)) {
+					result.file = file;
+					result.family = family;
+				}
+			}
+
+			std::lock_guard<std::mutex> lock(cacheMutex);
+			cache.emplace(pattern, result);
+			return result;
+		}
+
+		std::string ReadGsettingsFontFamily() {
+			if (!IsGnomeLikeDesktop()) return {};
+			const std::string line = RunCommandFirstLine(
+				"gsettings get org.gnome.desktop.interface font-name");
+			return StripFontSize(line);
+		}
+
+		// Reads Gtk/FontName (e.g. "Cantarell 11") out of the XSETTINGS property.
+		std::string ReadXSettingsFontName(Display* dpy, ::Window mgr) {
+			X11State& s = XS();
+			if (!dpy) return {};
+			if (!mgr) mgr = FindXSettingsWindow(dpy);
+			if (!mgr || !s.xsSettingsAtom) return {};
+
+			Atom type = 0;
+			int fmt = 0;
+			unsigned long nitems = 0, after = 0;
+			unsigned char* data = nullptr;
+			const int rc = XGetWindowProperty(dpy, mgr, s.xsSettingsAtom,
+				0, LONG_MAX / 4, False, AnyPropertyType,
+				&type, &fmt, &nitems, &after, &data);
+			if (rc != Success || !data) {
+				if (data) XFree(data);
+				return {};
+			}
+
+			XsVerdict verdict = 0;
+			bool themeDark = false;
+			unsigned int count = 0;
+			std::string fontName;
+			if (fmt == 8)
+				WalkXSettings(data, nitems, verdict, themeDark, count, &fontName);
+			XFree(data);
+			return fontName;
+		}
+
+		// Desktop font family from the first available source (empty if unknown).
+		std::string DetectSystemFontFamily(std::string& source) {
+			if (IsGnomeLikeDesktop()) {
+				std::string family = ReadGsettingsFontFamily();
+				if (!family.empty()) { source = "gnome"; return family; }
+			}
+
+			KdeGlobals kde;
+			LoadKdeGlobals(kde);
+			if (kde.hasFont) {
+				source = "kde";
+				return kde.fontFamily;
+			}
+
+			std::string xsFamily = StripFontSize(
+				ReadXSettingsFontName(XS().dpy, XS().xsWindow));
+			if (!xsFamily.empty()) {
+				source = "xsettings";
+				return xsFamily;
+			}
+			return {};
+		}
+
+	} // namespace
 
 }
 
@@ -3381,45 +3756,173 @@ namespace Plat {
 			return v > 0;
 		}
 
-		const char* home = std::getenv("HOME");
-		if (!home) {
+		std::string themeName;
+		bool hasTheme = false, preferDark = false, hasPreferDark = false;
+		const std::string baseDir = ConfigBaseDir();
+		if (!baseDir.empty()) {
+			LoadGtkSettingsFile(baseDir + "/gtk-4.0/settings.ini",
+				themeName, hasTheme, preferDark, hasPreferDark);
+			LoadGtkSettingsFile(baseDir + "/gtk-3.0/settings.ini",
+				themeName, hasTheme, preferDark, hasPreferDark);
+		}
+		if (hasPreferDark) {
 			if (Plat::TraceTheme())
-				ZEKIT_LOGD("theme",
-					"criterion 3: HOME not set, cannot read settings.ini");
-			return false;
+				ZEKIT_LOGD("theme", "criterion 3: settings.ini -> %s",
+					preferDark ? "dark" : "light");
+			return preferDark;
+		}
+		if (hasTheme && SysLower(themeName).find("dark") != std::string::npos) {
+			if (Plat::TraceTheme())
+				ZEKIT_LOGD("theme", "criterion 3: gtk-theme-name=%s -> dark",
+					themeName.c_str());
+			return true;
 		}
 
-		const char* rel[] = {
-			"/.config/gtk-4.0/settings.ini",
-			"/.config/gtk-3.0/settings.ini",
-		};
-		for (const char* r : rel) {
-			const std::string path = std::string(home) + r;
-			std::FILE* f = std::fopen(path.c_str(), "rb");
-			if (!f) continue;
-			char line[512];
-			while (std::fgets(line, sizeof(line), f)) {
-				if (!std::strstr(line, "gtk-application-prefer-dark-theme")) continue;
-				const char* eq = std::strchr(line, '=');
-				if (!eq) continue;
-				++eq;
-				while (*eq == ' ' || *eq == '\t') ++eq;
-				std::fclose(f);
-				const bool dark = (*eq == '1' || *eq == 't' || *eq == 'T' ||
-					*eq == 'y' || *eq == 'Y');
-				if (Plat::TraceTheme())
-					ZEKIT_LOGD("theme", "criterion 3: %s -> %s",
-						path.c_str(), dark ? "dark" : "light");
-				return dark;
-			}
-			std::fclose(f);
+		if (KdePrefersDark()) {
+			if (Plat::TraceTheme())
+				ZEKIT_LOGD("theme", "criterion 4: kdeglobals -> dark");
+			return true;
 		}
+
 		if (Plat::TraceTheme())
 			ZEKIT_LOGD("theme",
-				"all three criteria were silent -> using light (normal when there is no "
-				"XSETTINGS daemon / settings.ini / GTK_THEME; set GTK_THEME=Adwaita:dark "
-				"to force dark and test the theme-switch path alone)");
+				"all four criteria were silent -> using light (normal when there is no "
+				"XSETTINGS daemon / settings.ini / GTK_THEME / kdeglobals; set "
+				"GTK_THEME=Adwaita:dark to force dark and test the theme-switch path alone)");
 		return false;
+	}
+
+	bool ReadSystemTheme(SystemThemeInfo& out) {
+		SystemThemeInfo info;
+		info.dark = SystemPrefersDark();
+
+		// 1) KDE Plasma: kdeglobals holds a complete palette + accent.
+		KdeGlobals kde;
+		if (LoadKdeGlobals(kde)) {
+			info.source = "kde";
+			info.valid = true;
+			info.hasPalette = true;
+
+			const uint32_t bg = kde.hasWindowBg
+				? kde.windowBg : (info.dark ? 0x232629u : 0xEFF0F1u);
+			const uint32_t surface = kde.hasViewBg ? kde.viewBg : bg;
+			const uint32_t text = kde.hasText
+				? kde.text : (info.dark ? 0xFCFCFCu : 0x232629u);
+
+			info.backgroundRgb = bg;
+			info.surfaceRgb = surface;
+			info.textRgb = text;
+			info.borderRgb = BlendRgb(bg, text, 0.18f);
+			info.mutedRgb = kde.hasInactive ? kde.inactive : BlendRgb(bg, text, 0.55f);
+			info.disabledRgb = BlendRgb(bg, text, 0.35f);
+
+			if (kde.hasAccent || kde.hasSelection) {
+				info.hasAccent = true;
+				info.accentRgb = kde.hasAccent ? kde.accent : kde.selection;
+			}
+			if (kde.hasDanger || kde.hasSuccess || kde.hasWarning) {
+				info.hasSemantic = true;
+				info.dangerRgb = kde.hasDanger ? kde.danger : 0xDA4453u;
+				info.successRgb = kde.hasSuccess ? kde.success : 0x27AE60u;
+				info.warningRgb = kde.hasWarning ? kde.warning : 0xF67400u;
+			}
+			out = info;
+			return true;
+		}
+
+		// 2) GTK / GNOME: theme from GTK_THEME or settings.ini; accent from gsettings.
+		std::string themeName;
+		bool hasTheme = false;
+		bool preferDark = false, hasPreferDark = false;
+
+		if (const char* env = std::getenv("GTK_THEME")) {
+			std::string s = env;
+			const auto colon = s.find(':');
+			const std::string base = colon == std::string::npos ? s : s.substr(0, colon);
+			if (!base.empty()) {
+				themeName = base;
+				hasTheme = true;
+			}
+			if (colon != std::string::npos &&
+				SysLower(s.substr(colon + 1)).find("dark") != std::string::npos) {
+				preferDark = true;
+				hasPreferDark = true;
+			}
+		}
+
+		const std::string baseDir = ConfigBaseDir();
+		if (!baseDir.empty()) {
+			LoadGtkSettingsFile(baseDir + "/gtk-4.0/settings.ini",
+				themeName, hasTheme, preferDark, hasPreferDark);
+			LoadGtkSettingsFile(baseDir + "/gtk-3.0/settings.ini",
+				themeName, hasTheme, preferDark, hasPreferDark);
+		}
+
+		if (hasTheme && SysLower(themeName).find("dark") != std::string::npos)
+			preferDark = true;
+
+		bool gtkDetected = hasTheme || hasPreferDark;
+		if (!gtkDetected) {
+			if (const XsVerdict v = ReadXSettingsDark(XS().dpy, XS().xsWindow)) {
+				gtkDetected = true;
+				preferDark = v > 0;
+			}
+		}
+		if (!gtkDetected) return false;
+
+		info.source = "gtk";
+		info.valid = true;
+		info.hasPalette = true;
+		info.hasSemantic = true;
+		if (info.dark) {
+			info.backgroundRgb = 0x242424;
+			info.surfaceRgb    = 0x303030;
+			info.borderRgb     = 0x454545;
+			info.textRgb       = 0xFFFFFF;
+			info.mutedRgb      = 0xB0B0B0;
+			info.disabledRgb   = 0x6F6F6F;
+			info.dangerRgb     = 0xFF7B72;
+			info.successRgb    = 0x8FF0A4;
+			info.warningRgb    = 0xF8E45C;
+		} else {
+			info.backgroundRgb = 0xF6F5F4;
+			info.surfaceRgb    = 0xFFFFFF;
+			info.borderRgb     = 0xCDCDCD;
+			info.textRgb       = 0x2E3436;
+			info.mutedRgb      = 0x5E5C64;
+			info.disabledRgb   = 0x9C9A9A;
+			info.dangerRgb     = 0xC01C28;
+			info.successRgb    = 0x26A269;
+			info.warningRgb    = 0x9C6E03;
+		}
+
+		const GnomeAccent accent = ReadGnomeAccent();
+		info.hasAccent = true;
+		info.accentRgb = accent.has ? accent.rgb : 0x3584E4u;   // Adwaita blue
+
+		out = info;
+		return true;
+	}
+
+	bool ReadSystemFont(SystemFontInfo& out) {
+		std::string source;
+		const std::string family = DetectSystemFontFamily(source);
+
+		FcFont match;
+		if (!family.empty())
+			match = FcMatchCached(family);
+		if (match.file.empty())
+			match = FcMatchCached("sans-serif");
+		if (match.file.empty())
+			return false;
+
+		SystemFontInfo info;
+		info.valid = true;
+		info.family = match.family.empty() ? family : match.family;
+		info.file = match.file;
+		info.source = source.empty() ? "fontconfig" : source;
+		out = info;
+		return true;
 	}
 
 	void X11Window::Minimize() {

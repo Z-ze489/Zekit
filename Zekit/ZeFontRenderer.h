@@ -57,6 +57,11 @@ namespace Kit {
         /// Also invalidates in-flight glyph tasks (size epoch +1, returned results discarded).
         void DropAllGlyphTextures();
 
+        /// @brief Rebuilds the face list when ftw's preferred system font changed.
+        /// Returns true when faces/textures were rebuilt (callers should invalidate layout/paint caches).
+        /// Safe to call before Init (records the value only; Init picks it up).
+        bool RefreshDefaultFont();
+
         /// @brief Lays out a run of text into glyph quads (vertex level, for FrameCollector assembly)
         /// @param baseX, baseY start x and baseline y (top-left origin); the run origin is snapped to integer pixels
         /// @return one quad per visible glyph (with texture name and UV);
@@ -155,6 +160,9 @@ namespace Kit {
 
         std::vector<std::unique_ptr<ftw::FontFace>> faces_;   /// < primary font first, fallback fonts (emoji/symbol) after
 
+        /// @brief ftw::DefaultFontEpoch() the current faces_ were built with
+        uint32_t facesFontEpoch_ = 0;
+
         /// @brief Glyph cache for one font size (codepoint -> uploaded glyph texture)
         struct SizeCache {
             std::unordered_map<char32_t, GlyphTex> glyphs;
@@ -212,6 +220,7 @@ namespace Kit {
         std::vector<std::unique_ptr<ftw::FontFace>> workerFaces_;   /// < font faces exclusive to the glyph thread
         std::vector<unsigned int>                  workerFaceSizes_; /// < confirmed font sizes, same length as workerFaces_
         unsigned int                               workerFacePx_ = 0;
+        uint32_t                                   workerFontEpoch_ = 0;   /// < preferred-font epoch workerFaces_ were built with
 
         std::function<void()>   wake_;            /// < callback when new glyphs are ready (executed on the glyph thread)
 

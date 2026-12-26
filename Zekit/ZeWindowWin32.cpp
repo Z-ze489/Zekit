@@ -20,6 +20,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <cwchar>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -49,16 +50,53 @@ namespace {
 		SetProcessDPIAware();
 	}
 
+	bool ReadRegistryDword(HKEY root, const wchar_t* subKey, const wchar_t* valueName,
+		DWORD& out) {
+		DWORD size = sizeof(out);
+		return RegGetValueW(root, subKey, valueName, RRF_RT_REG_DWORD, nullptr,
+			&out, &size) == ERROR_SUCCESS;
+	}
+
 	bool ReadSystemPrefersDark() {
 		DWORD value = 1;
-		DWORD size = sizeof(value);
-		const LSTATUS st = RegGetValueW(
-			HKEY_CURRENT_USER,
+		if (!ReadRegistryDword(HKEY_CURRENT_USER,
 			L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-			L"AppsUseLightTheme",
-			RRF_RT_REG_DWORD, nullptr, &value, &size);
-		if (st != ERROR_SUCCESS) return false;
+			L"AppsUseLightTheme", value))
+			return false;
 		return value == 0;
+	}
+
+	// System accent from DWM's registry value (0xAABBGGRR) or, if absent,
+	// DwmGetColorizationColor (0xAARRGGBB, loaded dynamically like the rest
+	// of our dwmapi usage).
+	bool ReadSystemAccent(uint32_t& outRgb) {
+		DWORD accent = 0;
+		if (ReadRegistryDword(HKEY_CURRENT_USER,
+			L"Software\\Microsoft\\Windows\\DWM", L"AccentColor", accent)) {
+			const uint32_t r = accent & 0xFFu;
+			const uint32_t g = (accent >> 8) & 0xFFu;
+			const uint32_t b = (accent >> 16) & 0xFFu;
+			if ((r | g | b) != 0) {
+				outRgb = (r << 16) | (g << 8) | b;
+				return true;
+			}
+		}
+
+		using DwmGetColorizationColor_t = HRESULT(WINAPI*)(DWORD*, BOOL*);
+		static HMODULE dll = LoadLibraryW(L"dwmapi.dll");
+		static auto fn = dll ? reinterpret_cast<DwmGetColorizationColor_t>(
+			GetProcAddress(dll, "DwmGetColorizationColor")) : nullptr;
+		if (!fn) return false;
+
+		DWORD argb = 0;
+		BOOL opaque = FALSE;
+		if (FAILED(fn(&argb, &opaque))) return false;
+		const uint32_t r = (argb >> 16) & 0xFFu;
+		const uint32_t g = (argb >> 8) & 0xFFu;
+		const uint32_t b = argb & 0xFFu;
+		if ((r | g | b) == 0) return false;
+		outRgb = (r << 16) | (g << 8) | b;
+		return true;
 	}
 
 	void SetTitleBarDark(HWND hwnd, bool dark) {
@@ -220,6 +258,170 @@ namespace {
 		::WideCharToMultiByte(CP_UTF8, 0, w.c_str(),
 			static_cast<int>(w.size()), &out[0], n, nullptr, nullptr);
 		return out;
+	}
+
+	// ---- System default font probe (Windows) -----------------------------
+
+	std::wstring ToLowerWide(std::wstring s) {
+		for (wchar_t& c : s)
+			if (c >= L'A' && c <= L'Z') c = static_cast<wchar_t>(c - L'A' + L'a');
+		return s;
+	}
+
+	std::wstring TrimWide(std::wstring s) {
+		while (!s.empty() && (s.back() == L' ' || s.back() == L'\t')) s.pop_back();
+		std::size_t i = 0;
+		while (i < s.size() && (s[i] == L' ' || s[i] == L'\t')) ++i;
+		return s.substr(i);
+	}
+
+	bool WinFileExists(const std::wstring& path) {
+		const DWORD attr = ::GetFileAttributesW(path.c_str());
+		return attr != INVALID_FILE_ATTRIBUTES &&
+			(attr & FILE_ATTRIBUTE_DIRECTORY) == 0;
+	}
+
+	bool IsFontFileNameW(const std::wstring& path) {
+		const std::wstring lower = ToLowerWide(path);
+		return lower.size() >= 4 &&
+			(lower.compare(lower.size() - 4, 4, L".ttf") == 0 ||
+			 lower.compare(lower.size() - 4, 4, L".ttc") == 0 ||
+			 lower.compare(lower.size() - 4, 4, L".otf") == 0);
+	}
+
+	std::wstring WindowsFontsDir() {
+		wchar_t winDir[MAX_PATH] = {};
+		const UINT n = ::GetWindowsDirectoryW(winDir, MAX_PATH);
+		if (n == 0 || n >= MAX_PATH) return L"C:\\Windows\\Fonts";
+		return std::wstring(winDir, n) + L"\\Fonts";
+	}
+
+	bool IsRegularStyleDescriptor(const std::wstring& lowerDesc) {
+		static const wchar_t* kStyles[] = {
+			L"bold", L"italic", L"oblique", L"light", L"thin", L"semibold",
+			L"semi bold", L"black", L"heavy", L"medium", L"condensed", L"narrow",
+			L"mono", L"symbol", L"ui bold", L"ui italic", L"ui light",
+		};
+		const std::wstring padded = L" " + lowerDesc + L" ";
+		for (const wchar_t* st : kStyles)
+			if (padded.find(std::wstring(L" ") + st + L" ") != std::wstring::npos)
+				return false;
+		return true;
+	}
+
+	// Matches a registry value name such as "Segoe UI (TrueType)" or
+	// "Microsoft YaHei & Microsoft YaHei UI (TrueType)" against a family name.
+	int ScoreFontValueName(const std::wstring& valueName, const std::wstring& familyLower) {
+		std::wstring lower = ToLowerWide(valueName);
+		const std::size_t paren = lower.find(L" (");
+		std::wstring desc = paren == std::wstring::npos ? lower : lower.substr(0, paren);
+
+		if (desc == familyLower) return 3;
+		if (!IsRegularStyleDescriptor(desc)) return 0;
+
+		// Alias lists use '&' or ',' (e.g. "Microsoft YaHei & Microsoft YaHei UI").
+		std::size_t start = 0;
+		while (start <= desc.size()) {
+			const std::size_t sep = desc.find_first_of(L"&,", start);
+			const std::wstring token = TrimWide(
+				sep == std::wstring::npos ? desc.substr(start) : desc.substr(start, sep - start));
+			if (token == familyLower) return 2;
+			if (sep == std::wstring::npos) break;
+			start = sep + 1;
+		}
+
+		// "Segoe UI Variable Text" style descriptors still belong to the family.
+		if (desc.rfind(familyLower + L" ", 0) == 0) return 1;
+		return 0;
+	}
+
+	bool ResolveFontFromRegistry(const std::wstring& familyLower,
+		const std::wstring& fontsDir, std::wstring& outPath) {
+		HKEY roots[2] = { HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE };
+		const wchar_t* subKey = L"Software\\Microsoft\\Windows NT\\CurrentVersion\\Fonts";
+		int bestScore = 0;
+		std::wstring bestPath;
+
+		for (HKEY root : roots) {
+			HKEY key = nullptr;
+			if (RegOpenKeyExW(root, subKey, 0, KEY_READ | KEY_WOW64_64KEY, &key) != ERROR_SUCCESS)
+				continue;
+
+			DWORD index = 0;
+			for (;;) {
+				wchar_t name[512] = {};
+				DWORD nameLen = 511;
+				DWORD type = 0, dataSize = 0;
+				const LONG rc = RegEnumValueW(key, index++, name, &nameLen, nullptr,
+					&type, nullptr, &dataSize);
+				if (rc == ERROR_NO_MORE_ITEMS) break;
+				if (rc != ERROR_SUCCESS) break;
+				if (type != REG_SZ && type != REG_EXPAND_SZ) continue;
+
+				std::wstring value(static_cast<std::size_t>(dataSize) / sizeof(wchar_t) + 1, L'\0');
+				DWORD got = dataSize;
+				if (RegQueryValueExW(key, name, nullptr, &type,
+					reinterpret_cast<LPBYTE>(&value[0]), &got) != ERROR_SUCCESS)
+					continue;
+				value.resize(std::wcslen(value.c_str()));
+				if (!IsFontFileNameW(value)) continue;
+
+				const int score = ScoreFontValueName(std::wstring(name, nameLen), familyLower);
+				if (score <= bestScore) continue;
+
+				std::wstring path;
+				if (value.find(L':') != std::wstring::npos ||
+					(value.find(L'\\') != std::wstring::npos && value[0] == L'\\'))
+					path = value;
+				else
+					path = fontsDir + L"\\" + value;
+				if (!WinFileExists(path)) continue;
+
+				bestScore = score;
+				bestPath = path;
+				if (bestScore >= 3) break;
+			}
+			RegCloseKey(key);
+			if (bestScore >= 3) break;
+		}
+
+		if (bestPath.empty()) return false;
+		outPath = bestPath;
+		return true;
+	}
+
+	bool ResolveFontByKnownNames(const std::wstring& familyLower,
+		const std::wstring& fontsDir, std::wstring& outPath) {
+		static const struct {
+			const wchar_t* family;
+			const wchar_t* files[2];
+		} kKnown[] = {
+			{ L"segoe ui",                  { L"segoeui.ttf", nullptr } },
+			{ L"segoe ui variable",         { L"SegUIVar.ttf", L"segoeui.ttf" } },
+			{ L"segoe ui variable text",    { L"SegUIVar.ttf", L"segoeui.ttf" } },
+			{ L"segoe ui variable display", { L"SegUIVar.ttf", L"segoeui.ttf" } },
+			{ L"segoe ui variable small",   { L"SegUIVar.ttf", L"segoeui.ttf" } },
+			{ L"microsoft yahei",           { L"msyh.ttc", L"msyh.ttf" } },
+			{ L"microsoft yahei ui",        { L"msyh.ttc", L"msyh.ttf" } },
+			{ L"simsun",                    { L"simsun.ttc", nullptr } },
+			{ L"nsimsun",                   { L"simsun.ttc", nullptr } },
+			{ L"simhei",                    { L"simhei.ttf", nullptr } },
+			{ L"arial",                     { L"arial.ttf", nullptr } },
+			{ L"tahoma",                    { L"tahoma.ttf", nullptr } },
+			{ L"verdana",                   { L"verdana.ttf", nullptr } },
+			{ L"calibri",                   { L"calibri.ttf", nullptr } },
+			{ L"malgun gothic",             { L"malgun.ttf", nullptr } },
+			{ L"consolas",                  { L"consola.ttf", nullptr } },
+		};
+		for (const auto& k : kKnown) {
+			if (familyLower != k.family) continue;
+			for (const wchar_t* file : k.files) {
+				if (!file) break;
+				const std::wstring path = fontsDir + L"\\" + file;
+				if (WinFileExists(path)) { outPath = path; return true; }
+			}
+		}
+		return false;
 	}
 
 	void ReadHdrop(HDROP drop, std::vector<std::string>& out) {
@@ -1836,6 +2038,90 @@ namespace Plat {
 	void* Win32Window::NativeHandle() const { return m_impl->m_hwnd; }
 
 	bool SystemPrefersDark() { return ReadSystemPrefersDark(); }
+
+	bool ReadSystemTheme(SystemThemeInfo& out) {
+		SystemThemeInfo info;
+		bool any = false;
+
+		DWORD appsLight = 1;
+		if (ReadRegistryDword(HKEY_CURRENT_USER,
+			L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+			L"AppsUseLightTheme", appsLight)) {
+			info.dark = appsLight == 0;
+			any = true;
+		}
+
+		info.hasAccent = ReadSystemAccent(info.accentRgb);
+		any = any || info.hasAccent;
+
+		if (!any) return false;
+
+		// Windows 11 neutral surface set (light / dark) + semantic accents.
+		info.hasPalette = true;
+		info.hasSemantic = true;
+		if (info.dark) {
+			info.backgroundRgb = 0x202020;
+			info.surfaceRgb    = 0x2B2B2B;
+			info.borderRgb     = 0x3D3D3D;
+			info.textRgb       = 0xFFFFFF;
+			info.mutedRgb      = 0xA6A6A6;
+			info.disabledRgb   = 0x6B6B6B;
+			info.dangerRgb     = 0xFF99A4;
+			info.successRgb    = 0x6CCB5F;
+			info.warningRgb    = 0xFCE100;
+		} else {
+			info.backgroundRgb = 0xF3F3F3;
+			info.surfaceRgb    = 0xFFFFFF;
+			info.borderRgb     = 0xE0E0E0;
+			info.textRgb       = 0x1A1A1A;
+			info.mutedRgb      = 0x5D5D5D;
+			info.disabledRgb   = 0x9A9A9A;
+			info.dangerRgb     = 0xC42B1C;
+			info.successRgb    = 0x0F7B0F;
+			info.warningRgb    = 0x9D5D00;
+		}
+
+		BOOL anim = TRUE;
+		if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &anim, 0)) {
+			info.hasReduceMotion = true;
+			info.reduceMotion = anim == FALSE;
+		}
+
+		info.source = "windows";
+		info.valid = true;
+		out = info;
+		return true;
+	}
+
+	bool ReadSystemFont(SystemFontInfo& out) {
+		std::wstring family;
+		NONCLIENTMETRICSW ncm{};
+		ncm.cbSize = static_cast<UINT>(sizeof(ncm));
+		if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, ncm.cbSize, &ncm, 0) &&
+			ncm.lfMessageFont.lfFaceName[0] != L'\0') {
+			family = ncm.lfMessageFont.lfFaceName;
+		}
+		if (family.empty()) family = L"Segoe UI";
+
+		const std::wstring fontsDir = WindowsFontsDir();
+		const std::wstring familyLower = ToLowerWide(family);
+		std::wstring file;
+		if (!ResolveFontFromRegistry(familyLower, fontsDir, file))
+			ResolveFontByKnownNames(familyLower, fontsDir, file);
+
+		// Last resort: Windows' stock UI face.
+		if (file.empty()) {
+			const std::wstring fallback = fontsDir + L"\\segoeui.ttf";
+			if (WinFileExists(fallback)) file = fallback;
+		}
+		if (file.empty()) return false;
+
+		out.valid = true;
+		out.family = WideToUtf8(family);
+		out.file = WideToUtf8(file);
+		out.source = "windows";
+		return true;
+	}
 
 	void Win32Window::Minimize() {
 		if (!m_impl->m_hwnd) return;

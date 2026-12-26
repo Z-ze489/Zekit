@@ -1620,13 +1620,31 @@ namespace Kit {
 
         void applyTheme(const Theme& t) {
             m_theme = t;
+
+            // System default font: when the active theme does not name a font
+            // file, fall back to the OS/desktop default. A downstream theme can
+            // override it by setting Theme::fontFile; ZEKIT_SYSTEM_FONT=0
+            // disables the fallback. Built-in light/dark end up here too, so
+            // even a custom palette renders with the native UI font.
+            if (m_theme.fontFile.empty()) {
+                if (auto font = Themes::SystemFont()) {
+                    m_theme.fontFamily = font->family;
+                    m_theme.fontFile = font->file;
+                }
+            }
+
+            // Point the shared face builder at the resolved file before widgets
+            // are re-injected; a live change rebuilds faces and bumps glyph epochs.
+            ftw::SetPreferredFontFile(m_theme.fontFile);
+            m_fontRenderer.RefreshDefaultFont();
+
             if (t.reduceMotion) Kit::SetReduceMotion(true);
 
             // Fold the global per-type overrides into the copy that widgets
             // are injected with. Recomputed on every theme application, so
             // overrides survive SetTheme / dark-mode flips / child windows
             // without any extra bookkeeping.
-            m_themeGlobal = t;
+            m_themeGlobal = m_theme;
             Detail::ApplyGlobalStyles(m_themeGlobal);
 
             // One copy per style tag. Tags come from the tables, so a tag that
@@ -1634,7 +1652,7 @@ namespace Kit {
             // cheaper than special-casing "tag without theme patches".
             m_themeByTag.clear();
             for (std::type_index tag : Detail::GlobalStyleTable::Instance().Tags()) {
-                Theme named = t;
+                Theme named = m_theme;
                 Detail::ApplyGlobalStyles(named, tag);
                 m_themeByTag.emplace(tag, std::move(named));
             }
@@ -1651,9 +1669,15 @@ namespace Kit {
                     ThemeHex(m_theme.bg).c_str());
         }
 
+        // Base theme precedence:
+        //   1. App override (SetTheme/SetThemeByName): user palette wins; system
+        //      changes only recolor its polarity, never replace its colors.
+        //   2. System theme (Themes::System): default look on supported desktops.
+        //   3. Zekit built-ins (Light/Dark): fallback when no system theme exists.
         Theme themeForPolarity(bool dark) const {
-            return m_userTheme ? Themes::ForDarkMode(m_baseTheme, dark)
-                               : Themes::ForDarkMode(dark);
+            if (m_userTheme) return Themes::ForDarkMode(m_baseTheme, dark);
+            if (auto system = Themes::System(dark)) return std::move(*system);
+            return Themes::ForDarkMode(dark);
         }
 
         // Which of the three copies a given widget should see:
@@ -4222,7 +4246,10 @@ namespace Kit {
         if (!m_impl->m_followSystem) return;
 
         const bool dark = Plat::SystemPrefersDark();
-        m_impl->applyDarkMode(dark);
+        // With no app theme override, re-read the whole system appearance:
+        // the accent / neutral palette can change without the polarity bit
+        // flipping, so force re-injection instead of returning early.
+        m_impl->applyDarkMode(dark, /*force=*/!m_impl->m_userTheme);
         m_impl->frameAfterInput();
     }
 
@@ -4337,7 +4364,7 @@ namespace Kit {
         ++AnchorWindowCount();
 
         m_impl->m_dark = m_impl->m_followSystem ? Plat::SystemPrefersDark() : m_impl->m_dark;
-        m_impl->applyTheme(Themes::ForDarkMode(m_impl->m_dark));
+        m_impl->applyTheme(m_impl->themeForPolarity(m_impl->m_dark));
         m_impl->publishCrashSummary();
 
     }
@@ -4386,7 +4413,7 @@ namespace Kit {
         }
 
         m_impl->m_dark = m_impl->m_followSystem ? Plat::SystemPrefersDark() : m_impl->m_dark;
-        m_impl->applyTheme(Themes::ForDarkMode(m_impl->m_dark));
+        m_impl->applyTheme(m_impl->themeForPolarity(m_impl->m_dark));
         m_impl->publishCrashSummary();
     }
 

@@ -7,13 +7,37 @@
 #include "ZeFreeTypeWrapper.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <mutex>
 #include <string>
 
 namespace ftw {
+	namespace {
+		std::mutex            g_preferredFontMutex;
+		std::string           g_preferredFontFile;
+		std::atomic<uint32_t> g_preferredFontEpoch{ 1u };
+	}
+
+	void SetPreferredFontFile(std::string path) {
+		std::lock_guard<std::mutex> lock(g_preferredFontMutex);
+		if (path == g_preferredFontFile) return;
+		g_preferredFontFile = std::move(path);
+		g_preferredFontEpoch.fetch_add(1u, std::memory_order_relaxed);
+	}
+
+	std::string PreferredFontFile() {
+		std::lock_guard<std::mutex> lock(g_preferredFontMutex);
+		return g_preferredFontFile;
+	}
+
+	uint32_t DefaultFontEpoch() {
+		return g_preferredFontEpoch.load(std::memory_order_relaxed);
+	}
+
 	Library::Library() {
 		if (FT_Init_FreeType(&library_))
 			throw FreeTypeError("FT_Init_FreeType failed");
@@ -267,6 +291,21 @@ namespace ftw {
             return std::filesystem::is_regular_file(path, ec);
         }
 
+        std::string NormalizeFontPath(const std::string& path) {
+            std::string out = path;
+            for (char& c : out) {
+                if (c == '\\') c = '/';
+                if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+            }
+            return out;
+        }
+
+        bool PathAlreadyLoaded(const std::vector<std::string>& loaded, const char* path) {
+            if (!path) return true;
+            const std::string key = NormalizeFontPath(path);
+            return std::find(loaded.begin(), loaded.end(), key) != loaded.end();
+        }
+
         bool HasFamilyToken(const std::string& name, const char* token) {
             const std::string tok(token);
             std::size_t p = name.find(tok);
@@ -320,15 +359,18 @@ namespace ftw {
         }
 
         void tryLoadFonts(std::vector<std::unique_ptr<FontFace>>& out,
+            std::vector<std::string>& loaded,
             const FontCandidate* list, size_t count,
             unsigned int pixelSize,
             const std::shared_ptr<Library>& library) {
             for (size_t i = 0; i < count; ++i) {
+                if (PathAlreadyLoaded(loaded, list[i].path)) continue;
                 if (!FontFileExists(list[i].path)) continue;
                 try {
                     auto f = std::make_unique<FontFace>();
                     f->load(library, list[i].path, pixelSize,
                         PickPreferredFace(library ? library : Library::getInstance(), list[i].path));
+                    loaded.push_back(NormalizeFontPath(list[i].path));
                     out.push_back(std::move(f));
                 }
                 catch (const std::exception&) {
@@ -430,20 +472,41 @@ namespace ftw {
         createDefaultFontFaces(unsigned int pixelSize,
             const std::shared_ptr<Library>& library) {
         std::vector<std::unique_ptr<FontFace>> faces;
+        std::vector<std::string> loaded;
 
-        tryLoadFonts(faces, kPrimaryFontPaths,
+        // The system default font goes first so UI text matches the OS/desktop;
+        // the built-in candidates stay behind it as CJK / emoji fallbacks.
+        const std::string preferred = PreferredFontFile();
+        if (!preferred.empty() && FontFileExists(preferred.c_str())) {
+            try {
+                auto f = std::make_unique<FontFace>();
+                const auto& lib = library ? library : Library::getInstance();
+                f->load(lib, preferred, pixelSize,
+                    PickPreferredFace(lib, preferred.c_str()));
+                loaded.push_back(NormalizeFontPath(preferred));
+                faces.push_back(std::move(f));
+            }
+            catch (const std::exception&) {
+            }
+        }
+
+        const size_t beforePrimary = faces.size();
+        tryLoadFonts(faces, loaded, kPrimaryFontPaths,
             sizeof(kPrimaryFontPaths) / sizeof(kPrimaryFontPaths[0]),
             pixelSize, library);
 
 #if defined(__linux__) && !defined(__OHOS__)
-        if (faces.empty()) {
+        if (faces.size() == beforePrimary) {
             std::vector<std::string> found;
             ScanSystemFonts(found, 4);
             for (const std::string& path : found) {
+                if (PathAlreadyLoaded(loaded, path.c_str())) continue;
                 try {
                     auto f = std::make_unique<FontFace>();
-                    f->load(library, path, pixelSize,
-                        PickPreferredFace(library ? library : Library::getInstance(), path.c_str()));
+                    const auto& lib = library ? library : Library::getInstance();
+                    f->load(lib, path, pixelSize,
+                        PickPreferredFace(lib, path.c_str()));
+                    loaded.push_back(NormalizeFontPath(path));
                     faces.push_back(std::move(f));
                 }
                 catch (const std::exception&) {
@@ -452,7 +515,7 @@ namespace ftw {
         }
 #endif
 
-        tryLoadFonts(faces, kFallbackFontPaths,
+        tryLoadFonts(faces, loaded, kFallbackFontPaths,
             sizeof(kFallbackFontPaths) / sizeof(kFallbackFontPaths[0]),
             pixelSize, library);
 

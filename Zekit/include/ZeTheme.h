@@ -13,6 +13,7 @@
 #include <map>
 #include <vector>
 #include <functional>
+#include <optional>
 #include <utility>
 #include "color4f.h"
 #include "FontDesc.h"
@@ -785,6 +786,13 @@ namespace Kit {
 
     struct Theme {
         std::string name = "custom";   // Theme name (built-ins all carry one; SetThemeByName looks it up)
+
+        // ---- System default font ----
+        // Filled from the OS/desktop default UI font (see Themes::SystemFont) by
+        // Themes::System and by Window when the active theme leaves them empty.
+        // Empty = Zekit's built-in font candidates (no override).
+        std::string fontFamily;        // System UI family name (informational, UTF-8)
+        std::string fontFile;          // Resolved font file path used for rendering
 
         // ---- Color tokens ----
         Color4f bg = Color4f::FromHex(0xF8FAFC);
@@ -2531,6 +2539,35 @@ namespace Kit {
         inline Theme ForDarkMode(const Theme& base, bool dark) {
             return Recolor(base, dark);
         }
+
+        // ---- System theme ---------------------------------------------------
+
+        // Reads the OS/desktop built-in appearance (light/dark polarity, accent
+        // color, neutral palette, and the system default font when the platform
+        // exposes one) and builds a fully derived Theme from it.
+        // Returns std::nullopt when no system theme could be read; callers must
+        // fall back to Zekit's own Light()/Dark().
+        //
+        // Precedence: Window uses this only while the application has not called
+        // SetTheme/SetThemeByName. An explicit app theme always wins and is never
+        // replaced by a system-theme refresh. Global per-type overrides
+        // (ZeGlobalStyle.h) fold on top of whichever base wins, so downstream
+        // style<T> customizations survive system-theme changes too.
+        std::optional<Theme> System();
+
+        // Same as System(), but forces the requested light/dark polarity while
+        // keeping the system's accent/semantic/font data. Used by manual SetDarkMode.
+        std::optional<Theme> System(bool dark);
+
+        // System default UI font (family + resolved file path).
+        // Windows: NONCLIENTMETRICS.lfMessageFont + Fonts registry lookup.
+        // Linux: GNOME gsettings / KDE kdeglobals / XSETTINGS, resolved by fontconfig.
+        // Returns std::nullopt when unavailable (callers keep Zekit's built-in font).
+        struct SystemFontInfo {
+            std::string family;
+            std::string file;
+        };
+        std::optional<SystemFontInfo> SystemFont();
 
         // Ocean light theme: larger radii (8/14/20), bluish shadow, sea-blue primary.
         // Widgets using RadiusMode::Small/Normal/Large follow automatically, no per-widget edits.

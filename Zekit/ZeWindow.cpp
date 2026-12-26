@@ -126,6 +126,8 @@ namespace Plat {
 #if !defined(_WIN32) && !defined(__linux__) && !defined(__ANDROID__) \
  && !defined(__OHOS__) && !defined(__APPLE__)
 	bool SystemPrefersDark() { return false; }
+	bool ReadSystemTheme(SystemThemeInfo&) { return false; }
+	bool ReadSystemFont(SystemFontInfo&) { return false; }
 #endif
 
 #if !defined(_WIN32) && !(defined(__linux__) && !defined(__OHOS__))
