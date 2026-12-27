@@ -3703,6 +3703,19 @@ namespace Kit {
             if (w->runMouseFilters(*this, e)) return;
         }
 
+        {
+            auto capture = [&](auto&& self, Widget* w) -> bool {
+                if (!w) return false;
+                if (self(self, w->parent())) return true;
+                if (w->OnMousePressCapture(e) || e.accepted) {
+                    PaintCacheAccess::MarkDirty(*w);
+                    return true;
+                }
+                return false;
+            };
+            if (capture(capture, hit)) return;
+        }
+
         m_impl->m_pressed = hit;
         m_impl->m_pressedButton = button;
         m_impl->m_pressX = x;
@@ -3762,6 +3775,22 @@ namespace Kit {
 
         for (Widget* w = target; w; w = w->parent()) {
             if (w->runMouseFilters(*this, e)) return;
+        }
+
+        {
+            auto capture = [&](auto&& self, Widget* w) -> bool {
+                if (!w) return false;
+                if (self(self, w->parent())) return true;
+                if (w->OnMouseReleaseCapture(e) || e.accepted) {
+                    PaintCacheAccess::MarkDirty(*w);
+                    return true;
+                }
+                return false;
+            };
+            if (capture(capture, target)) return;
+        }
+
+        for (Widget* w = target; w; w = w->parent()) {
             if (w->OnMouseRelease(e) || e.accepted) { PaintCacheAccess::MarkDirty(*w); break; }
         }
     }

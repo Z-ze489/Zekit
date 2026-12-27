@@ -38,8 +38,8 @@
 /// win.AddWidget(list);
 /// @endcode
 ///
-/// @note Fixed row height only: a data source reporting variable heights is rejected with a
-///       one-shot warning and uses RowHeight(0).
+/// @note Fixed heights use O(1) division; variable heights (RowHeightIsFixed() == false) use a
+///       block prefix sum (256 rows per block) for O(log blocks) geometry.
 
 #pragma once
 #include "ZeScrollView.h"
@@ -68,7 +68,8 @@ public:
     /// @brief Row height in pixels (fixed-height mode reads RowHeight(0) only).
     virtual float RowHeight(std::size_t row) const { (void)row; return 26.0f; }
 
-    /// @brief Whether all rows share one height (the only mode implemented now; must return true).
+    /// @brief Whether all rows share one height; false selects the variable-height path,
+    ///        where RowHeight(row) is called per row and cached in a block prefix sum.
     virtual bool RowHeightIsFixed() const { return true; }
 
     /// @brief Binds row data onto a pooled host widget.
@@ -167,6 +168,10 @@ public:
     void SetOverscan(int rows);
     int overscan() const { return overscan_; }
 
+    /// @brief Rows moved per mouse-wheel notch (default 3); scrolling snaps to row boundaries.
+    void SetWheelRows(int rows);
+    int wheelRows() const { return wheelRows_; }
+
     // -------------------------------------------------------------------
     // Selection (stored by row index, survives scrolling)
     // -------------------------------------------------------------------
@@ -251,6 +256,9 @@ public:
 
     bool OnMousePress(MouseEvent& e) override;
     bool OnMouseRelease(MouseEvent& e) override;
+    bool OnMousePressCapture(MouseEvent& e) override;
+    bool OnMouseReleaseCapture(MouseEvent& e) override;
+    bool OnMouseWheel(MouseEvent& e) override;
     bool OnKeyPress(KeyEvent& e) override;
     void DoLayout() override;
     void Paint(FrameCollector& fc) const override;
@@ -274,7 +282,17 @@ private:
     };
 
     float  effectiveRowHeight() const;
+    bool   isVariableHeights() const;
     double rowStride() const;
+    double rowHeightAt(std::size_t row) const;
+    double rowTopExact(std::size_t row) const;
+    double contentHeightExact() const;
+    std::size_t rowAtContentY(double contentY) const;
+    void ensureHeightIndex() const;
+    void rebuildHeightIndex() const;
+    void updateHeightIndexRange(std::size_t first, std::size_t end) const;
+    void ensureBlockCache(std::size_t block) const;
+    void invalidateHeightIndex();
 
     void onScrollOffsetChanged(double x, double y) override;
 
@@ -295,6 +313,8 @@ private:
     void notifyActivated(std::size_t row);
     void notifyClicked(std::size_t row);
     bool rowAtLocalY(float localY, std::size_t& row) const;
+    void finishRowClick(std::size_t row, float x, float y, KeyboardModifiers mods);
+    void preserveVisibleAnchor();
 
     // ---- Data ----
     std::shared_ptr<IVirtualDataSource> source_;
@@ -306,6 +326,7 @@ private:
     bool   rowHeightExplicit_ = false;
     float  rowGap_ = 0.0f;
     int    overscan_ = 2;
+    int    wheelRows_ = 3;
     double rowStride_ = 26.0;
     float  rowHeightNow_ = 26.0f;
 
@@ -317,12 +338,26 @@ private:
     std::size_t firstVisible_ = 0;
     std::size_t visibleCount_ = 0;
 
+    // Anchor captured before a row-height / spacing change and applied once the new stride is known.
+    std::size_t pendingAnchorRow_ = kNoRow;
+    double      pendingAnchorFrac_ = 0.0;
+
     // ---- Refresh bookkeeping ----
     std::vector<std::pair<std::size_t, std::size_t>> dirtyRanges_;   /// < [first, end) intervals
     bool rebindAll_ = false;
-    bool warnedVariableHeight_ = false;
     bool warnedBindStructure_ = false;
     bool warnedInvalidFactory_ = false;
+
+    // ---- Variable-height index (block prefix sum, 256 rows per block) ----
+    // blockSums_[b] = sum of (rowHeight + rowGap) in block b;
+    // blockPrefix_[b] = sum of all blocks before b.
+    static constexpr std::size_t kHeightBlock = 256;
+    mutable std::vector<double> blockSums_;
+    mutable std::vector<double> blockPrefix_;
+    mutable std::vector<double> cachedBlockPrefix_;   /// < size kHeightBlock + 1, local prefix of cachedBlock_
+    mutable std::size_t cachedBlock_ = kNoRow;
+    mutable std::size_t heightIndexRows_ = 0;
+    mutable bool heightIndexValid_ = false;
 
     // ---- Selection ----
     bool        multiSelect_ = false;

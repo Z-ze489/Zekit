@@ -891,6 +891,13 @@ namespace Kit {
         // Mouse released
         virtual bool OnMouseRelease(MouseEvent& e) { (void)e; return false; }
 
+        // Capture-phase mouse handlers: ancestors on the hit path are called top-down before
+        // normal press/release dispatch, even when a descendant consumes the event. Containers
+        // that need to observe clicks on interactive children override these; return true (or
+        // set e.accepted) to consume the event and skip the normal dispatch pass.
+        virtual bool OnMousePressCapture(MouseEvent& e) { (void)e; return false; }
+        virtual bool OnMouseReleaseCapture(MouseEvent& e) { (void)e; return false; }
+
         // Mouse moving over the widget (also received with no button down)
         virtual bool OnMouseMove(MouseEvent& e) { (void)e; return false; }
 

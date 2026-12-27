@@ -17,11 +17,6 @@ namespace Kit {
     namespace {
         constexpr float kFallbackRowHeight = 26.0f;
 
-        // Pool content coordinates are laid out relative to a chunk origin that changes rarely.
-        // Keeping the local pixel range below ~64K px leaves float geometry well inside exact
-        // pixel precision (ULP <= 0.008 px) even at 10^7 rows.
-        constexpr double kMaxChunkPixels = 65536.0;
-
         long long NowMs() {
             return std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -48,6 +43,158 @@ namespace Kit {
             + static_cast<double>(rowGap_));
     }
 
+    bool VirtualList::isVariableHeights() const {
+        return source_ && !rowHeightExplicit_ && !source_->RowHeightIsFixed();
+    }
+
+    double VirtualList::rowHeightAt(std::size_t row) const {
+        if (!isVariableHeights())
+            return static_cast<double>(effectiveRowHeight());
+        const float h = source_ ? source_->RowHeight(row) : kFallbackRowHeight;
+        return (std::isfinite(h) && h > 0.0f) ? static_cast<double>(h) : 1.0;
+    }
+
+    void VirtualList::invalidateHeightIndex() {
+        heightIndexValid_ = false;
+        cachedBlock_ = kNoRow;
+    }
+
+    void VirtualList::rebuildHeightIndex() const {
+        cachedBlock_ = kNoRow;
+        const std::size_t n = rowCount();
+        const std::size_t blocks = (n + kHeightBlock - 1) / kHeightBlock;
+        blockSums_.assign(blocks, 0.0);
+        blockPrefix_.assign(blocks + 1, 0.0);
+        if (!source_) {
+            heightIndexRows_ = 0;
+            heightIndexValid_ = true;
+            return;
+        }
+        for (std::size_t b = 0; b < blocks; ++b) {
+            const std::size_t begin = b * kHeightBlock;
+            const std::size_t end = std::min(n, begin + kHeightBlock);
+            double sum = 0.0;
+            for (std::size_t r = begin; r < end; ++r)
+                sum += rowHeightAt(r) + static_cast<double>(rowGap_);
+            blockSums_[b] = sum;
+            blockPrefix_[b + 1] = blockPrefix_[b] + sum;
+        }
+        heightIndexRows_ = n;
+        heightIndexValid_ = true;
+    }
+
+    void VirtualList::updateHeightIndexRange(std::size_t first, std::size_t end) const {
+        if (!heightIndexValid_ || source_ == nullptr) return;
+        const std::size_t n = rowCount();
+        if (n != heightIndexRows_) {
+            heightIndexValid_ = false;
+            cachedBlock_ = kNoRow;
+            return;
+        }
+        if (n == 0 || first >= end || first >= n) return;
+        if (end > n) end = n;
+        const std::size_t b0 = first / kHeightBlock;
+        const std::size_t b1 = (end - 1) / kHeightBlock;
+        for (std::size_t b = b0; b <= b1 && b < blockSums_.size(); ++b) {
+            const std::size_t begin = b * kHeightBlock;
+            const std::size_t bend = std::min(n, begin + kHeightBlock);
+            double sum = 0.0;
+            for (std::size_t r = begin; r < bend; ++r)
+                sum += rowHeightAt(r) + static_cast<double>(rowGap_);
+            blockSums_[b] = sum;
+        }
+        for (std::size_t b = b0; b < blockSums_.size(); ++b)
+            blockPrefix_[b + 1] = blockPrefix_[b] + blockSums_[b];
+        cachedBlock_ = kNoRow;
+    }
+
+    void VirtualList::ensureHeightIndex() const {
+        if (!isVariableHeights()) return;
+        if (heightIndexValid_ && heightIndexRows_ == rowCount()) return;
+        rebuildHeightIndex();
+    }
+
+    void VirtualList::ensureBlockCache(std::size_t block) const {
+        if (cachedBlock_ == block && cachedBlockPrefix_.size() == kHeightBlock + 1) return;
+        const std::size_t n = rowCount();
+        const std::size_t begin = block * kHeightBlock;
+        const std::size_t end = std::min(n, begin + kHeightBlock);
+        cachedBlockPrefix_.assign(kHeightBlock + 1, 0.0);
+        double sum = 0.0;
+        for (std::size_t r = begin; r < end; ++r) {
+            sum += rowHeightAt(r) + static_cast<double>(rowGap_);
+            cachedBlockPrefix_[r - begin + 1] = sum;
+        }
+        // Rows past the block end keep the total so binary search never sees a drop.
+        for (std::size_t k = (end - begin) + 1; k <= kHeightBlock; ++k)
+            cachedBlockPrefix_[k] = sum;
+        cachedBlock_ = block;
+    }
+
+    double VirtualList::rowTopExact(std::size_t row) const {
+        const std::size_t n = rowCount();
+        if (!isVariableHeights()) {
+            if (n == 0) return 0.0;
+            return static_cast<double>(row) * rowStride();
+        }
+        ensureHeightIndex();
+        if (n == 0) return 0.0;
+        if (row >= n) {
+            const double totalStride = blockPrefix_.empty() ? 0.0 : blockPrefix_.back();
+            return std::max(0.0, totalStride - static_cast<double>(rowGap_));
+        }
+        const std::size_t block = row / kHeightBlock;
+        ensureBlockCache(block);
+        return blockPrefix_[block] + cachedBlockPrefix_[row - block * kHeightBlock];
+    }
+
+    double VirtualList::contentHeightExact() const {
+        const std::size_t n = rowCount();
+        if (n == 0) return 0.0;
+        if (!isVariableHeights())
+            return std::max(0.0, static_cast<double>(n) * rowStride()
+                - static_cast<double>(rowGap_));
+        ensureHeightIndex();
+        const double totalStride = blockPrefix_.empty() ? 0.0 : blockPrefix_.back();
+        return std::max(0.0, totalStride - static_cast<double>(rowGap_));
+    }
+
+    std::size_t VirtualList::rowAtContentY(double contentY) const {
+        const std::size_t n = rowCount();
+        if (n == 0) return kNoRow;
+        if (!(contentY > 0.0)) return 0;
+        if (!isVariableHeights()) {
+            const double stride = rowStride();
+            const double idx = std::floor(contentY / stride);
+            if (idx >= static_cast<double>(n - 1)) return n - 1;
+            return static_cast<std::size_t>(idx);
+        }
+        ensureHeightIndex();
+        const std::size_t blocks = blockSums_.size();
+        if (blocks == 0) return 0;
+        if (contentY >= contentHeightExact()) return n - 1;
+
+        std::size_t lo = 0, hi = blocks;
+        while (lo < hi) {
+            const std::size_t mid = lo + (hi - lo) / 2;
+            if (blockPrefix_[mid + 1] <= contentY) lo = mid + 1;
+            else hi = mid;
+        }
+        std::size_t block = (lo < blocks) ? lo : blocks - 1;
+        ensureBlockCache(block);
+        const std::size_t begin = block * kHeightBlock;
+        const std::size_t end = std::min(n, begin + kHeightBlock);
+        const double localY = contentY - blockPrefix_[block];
+        std::size_t a = 0, b = end - begin;
+        while (a < b) {
+            const std::size_t mid = a + (b - a) / 2;
+            if (cachedBlockPrefix_[mid + 1] <= localY) a = mid + 1;
+            else b = mid;
+        }
+        if (a >= end - begin) return end - 1;
+        return std::min(begin + a, n - 1);
+    }
+
     void VirtualList::SetDataSource(std::shared_ptr<IVirtualDataSource> source) {
         if (rejectIfMovedFrom(__func__)) return;
         if (source_ == source) return;
@@ -65,6 +212,9 @@ namespace Kit {
             s.row = kNoRow;
             s.revision = 0;
         }
+        pendingAnchorRow_ = kNoRow;
+        pendingAnchorFrac_ = 0.0;
+        invalidateHeightIndex();
         // Reset selection: row indices refer to the new data set.
         selectedRow_ = kNoRow;
         selectionAnchor_ = kNoRow;
@@ -124,6 +274,9 @@ namespace Kit {
         std::sort(next.begin(), next.end());
         dirtyRanges_ = std::move(next);
 
+        if (isVariableHeights())
+            updateHeightIndexRange(first, end);
+
         dirty_ = true;
         RequestWindowRedraw();
         noteHoverResync();
@@ -133,6 +286,7 @@ namespace Kit {
         if (rejectIfMovedFrom(__func__)) return;
         rebindAll_ = true;
         dirtyRanges_.clear();
+        invalidateHeightIndex();
         dirty_ = true;
         RequestWindowRedraw();
         noteHoverResync();
@@ -142,13 +296,32 @@ namespace Kit {
         return source_ ? source_->RowCount() : 0;
     }
 
+    void VirtualList::preserveVisibleAnchor() {
+        const std::size_t n = rowCount();
+        if (n == 0) {
+            pendingAnchorRow_ = kNoRow;
+            pendingAnchorFrac_ = 0.0;
+            return;
+        }
+        const double eff = effectiveScrollYExact();
+        std::size_t row = RowAt(eff);
+        if (row == kNoRow) row = 0;
+        const double top = rowTopExact(row);
+        const double h = rowHeightAt(row);
+        const double frac = (h > 0.0) ? (eff - top) / h : 0.0;
+        pendingAnchorRow_ = row;
+        pendingAnchorFrac_ = std::min(std::max(frac, 0.0), 1.0);
+    }
+
     void VirtualList::SetRowHeight(float h) {
         if (rejectIfMovedFrom(__func__)) return;
         const bool explicitNow = (h > 0.0f);
         const float clamped = explicitNow ? h : kFallbackRowHeight;
         if (rowHeightExplicit_ == explicitNow && rowHeight_ == clamped) return;
+        preserveVisibleAnchor();
         rowHeightExplicit_ = explicitNow;
         rowHeight_ = clamped;
+        invalidateHeightIndex();
         Invalidate();
     }
 
@@ -161,7 +334,9 @@ namespace Kit {
         if (rejectIfMovedFrom(__func__)) return;
         const float v = (std::isfinite(gap) && gap > 0.0f) ? gap : 0.0f;
         if (rowGap_ == v) return;
+        preserveVisibleAnchor();
         rowGap_ = v;
+        invalidateHeightIndex();
         Invalidate();
     }
 
@@ -174,59 +349,51 @@ namespace Kit {
         RequestWindowRedraw();
     }
 
+    void VirtualList::SetWheelRows(int rows) {
+        if (rejectIfMovedFrom(__func__)) return;
+        wheelRows_ = std::min(std::max(rows, 1), 1000);
+    }
+
     std::size_t VirtualList::RowAt(double contentY) const {
-        const std::size_t n = rowCount();
-        if (n == 0) return kNoRow;
-        if (!(contentY > 0.0)) return 0;
-        const double stride = rowStride();
-        const double idx = std::floor(contentY / stride);
-        if (!(idx > 0.0)) return 0;
-        if (idx >= static_cast<double>(n - 1)) return n - 1;
-        return static_cast<std::size_t>(idx);
+        return rowAtContentY(contentY);
     }
 
     double VirtualList::RowTop(std::size_t row) const {
-        return static_cast<double>(row) * rowStride();
+        return rowTopExact(row);
     }
 
     void VirtualList::RowRect(std::size_t row, float& x, float& y, float& w, float& h) const {
-        const double stride = rowStride();
         x = 0.0f;
-        y = static_cast<float>(static_cast<double>(row) * stride - effectiveScrollYExact());
+        y = static_cast<float>(rowTopExact(row) - effectiveScrollYExact());
         w = contentAvailableW();
-        h = effectiveRowHeight();
+        h = static_cast<float>(rowHeightAt(row));
     }
 
     std::size_t VirtualList::FirstVisibleRow() const {
         const std::size_t n = rowCount();
         if (n == 0) return 0;
         if (contentAvailableH() <= 0.0f) return 0;
-        const double stride = rowStride();
-        double f = std::floor(effectiveScrollYExact() / stride);
-        if (!(f > 0.0)) f = 0.0;
-        if (f >= static_cast<double>(n)) return n - 1;
-        return static_cast<std::size_t>(f);
+        const std::size_t row = rowAtContentY(effectiveScrollYExact());
+        return (row == kNoRow) ? 0 : row;
     }
 
     std::size_t VirtualList::VisibleRowCount() const {
         const std::size_t n = rowCount();
         if (n == 0) return 0;
-        const double viewH = contentAvailableH();
+        const double viewH = static_cast<double>(contentAvailableH());
         if (viewH <= 0.0) return 0;
-        const double stride = rowStride();
         const double top = effectiveScrollYExact();
         const double bottom = top + viewH;
-
-        double fd = std::floor(top / stride);
-        if (!(fd > 0.0)) fd = 0.0;
-        double ld = std::ceil(bottom / stride);
-        if (!(ld > 0.0)) ld = 0.0;
-
-        const std::size_t first = fd >= static_cast<double>(n) ? n : static_cast<std::size_t>(fd);
-        std::size_t last = ld >= static_cast<double>(n) ? n : static_cast<std::size_t>(ld);
-        if (first >= n) return 0;
-        if (last <= first) last = first + 1;
-        return last - first;
+        if (bottom <= 0.0) return 0;
+        std::size_t first = rowAtContentY(top);
+        if (first == kNoRow) return 0;
+        const double totalH = contentHeightExact();
+        std::size_t last = n - 1;
+        if (bottom < totalH)
+            last = rowAtContentY(std::nextafter(bottom, 0.0));
+        if (last == kNoRow || last < first) last = first;
+        if (last >= n) last = n - 1;
+        return last - first + 1;
     }
 
     void VirtualList::ScrollToRow(std::size_t row, ScrollAlign align) {
@@ -235,11 +402,10 @@ namespace Kit {
         if (n == 0) return;
         if (row >= n) row = n - 1;
 
-        const double stride = rowStride();
-        const double h = effectiveRowHeight();
+        const double h = rowHeightAt(row);
         const double viewH = static_cast<double>(contentAvailableH());
-        const double top = static_cast<double>(row) * stride;
-        const double totalH = static_cast<double>(n) * stride - static_cast<double>(rowGap_);
+        const double top = rowTopExact(row);
+        const double totalH = contentHeightExact();
         const double maxScroll = std::max(totalH - viewH, 0.0);
 
         double target = effectiveScrollYExact();
@@ -459,13 +625,8 @@ namespace Kit {
 
     void VirtualList::DoLayout() {
         if (rejectIfMovedFrom(__func__)) return;
-        if (source_ && !source_->RowHeightIsFixed() && !warnedVariableHeight_) {
-            warnedVariableHeight_ = true;
-            ZEKIT_LOGW("layout",
-                "VirtualList variable row heights are not supported yet; "
-                "using a fixed height (RowHeight(0)) — printed once");
-        }
 
+        const bool variable = isVariableHeights();
         const double rh = std::max(1.0, static_cast<double>(effectiveRowHeight()));
         const double stride = std::max(1.0, rh + static_cast<double>(rowGap_));
         rowHeightNow_ = static_cast<float>(rh);
@@ -474,39 +635,48 @@ namespace Kit {
         const std::size_t n = rowCount();
         const double availW = std::max(0.0, static_cast<double>(contentAvailableW()));
         const double viewH = std::max(0.0, static_cast<double>(contentAvailableH()));
-        const double contentH = (n > 0)
-            ? static_cast<double>(n) * stride - static_cast<double>(rowGap_) : 0.0;
+        const double contentH = variable
+            ? contentHeightExact()
+            : ((n > 0) ? static_cast<double>(n) * stride - static_cast<double>(rowGap_) : 0.0);
 
         contentW_ = static_cast<float>(availW);
         contentH_ = static_cast<float>(std::max(contentH, 0.0));
         applyScrollBounds(0.0, std::max(contentH - viewH, 0.0));
 
+        if (pendingAnchorRow_ != kNoRow) {
+            const double target = rowTopExact(pendingAnchorRow_)
+                + pendingAnchorFrac_ * rowHeightAt(pendingAnchorRow_);
+            pendingAnchorRow_ = kNoRow;
+            pendingAnchorFrac_ = 0.0;
+            SetScrollYExact(target);
+        }
+
         const double eff = effectiveScrollYExact();
 
         std::size_t firstVis = 0, lastVis = 0;
         if (n > 0 && viewH > 0.0) {
-            double fd = std::floor(eff / stride);
-            double ld = std::ceil((eff + viewH) / stride);
-            if (!(fd > 0.0)) fd = 0.0;
-            if (!(ld > 0.0)) ld = 0.0;
-            firstVis = fd >= static_cast<double>(n) ? n : static_cast<std::size_t>(fd);
-            lastVis = ld >= static_cast<double>(n) ? n : static_cast<std::size_t>(ld);
+            firstVis = rowAtContentY(eff);
+            if (firstVis == kNoRow) firstVis = 0;
             if (firstVis >= n) firstVis = n - 1;
+            const double bottom = eff + viewH;
+            if (bottom >= contentH) {
+                lastVis = n;
+            } else {
+                const std::size_t lastRow =
+                    rowAtContentY(std::nextafter(bottom, 0.0));
+                lastVis = (lastRow == kNoRow) ? firstVis + 1 : lastRow + 1;
+                if (lastVis > n) lastVis = n;
+            }
             if (lastVis <= firstVis) lastVis = std::min(n, firstVis + 1);
         }
         firstVisible_ = firstVis;
         visibleCount_ = (lastVis > firstVis) ? (lastVis - firstVis) : 0;
 
-        // Chunk origin for precise local geometry.
-        std::size_t chunkRows = static_cast<std::size_t>(kMaxChunkPixels / stride);
-        if (chunkRows < 1) chunkRows = 1;
-        if (chunkRows > 4096) chunkRows = 4096;
-        baseRow_ = (firstVis > 0) ? (firstVis / chunkRows) * chunkRows : 0;
+        baseRow_ = firstVis;
 
-        const std::size_t visMax = (viewH > 0.0)
-            ? static_cast<std::size_t>(std::ceil(viewH / stride)) + 1 : 0;
+        const std::size_t visibleRows = lastVis - firstVis;
         const std::size_t os = static_cast<std::size_t>(std::max(overscan_, 0));
-        std::size_t capacity = (viewH > 0.0) ? (visMax + 2 * os) : 0;
+        std::size_t capacity = (viewH > 0.0) ? (visibleRows + 2 * os) : 0;
         if (factory_ && capacity < 1) capacity = 1;
         ensurePool(capacity);
 
@@ -522,16 +692,25 @@ namespace Kit {
         const float cLeft = contentLeft();
         const float cTop = contentTop();
         const float availWF = static_cast<float>(availW);
+        const double baseTop = rowTopExact(baseRow_);
         for (Slot& s : slots_) {
             if (!s.widget || s.row == kNoRow) continue;
-            const double deltaRows = static_cast<double>(
-                static_cast<long long>(s.row) - static_cast<long long>(baseRow_));
-            const float y = cTop + static_cast<float>(deltaRows * stride);
-            LayoutAccess::SetActual(*s.widget, availWF, static_cast<float>(rh));
+            double localOffset = 0.0;
+            double slotH = rh;
+            if (variable) {
+                localOffset = rowTopExact(s.row) - baseTop;
+                slotH = rowHeightAt(s.row);
+            } else {
+                const double deltaRows = static_cast<double>(
+                    static_cast<long long>(s.row) - static_cast<long long>(baseRow_));
+                localOffset = deltaRows * stride;
+            }
+            const float y = cTop + static_cast<float>(localOffset);
+            LayoutAccess::SetActual(*s.widget, availWF, static_cast<float>(slotH));
             LayoutAccess::SetActualPosition(*s.widget, cLeft, y);
         }
 
-        translateY_ = static_cast<float>(eff - static_cast<double>(baseRow_) * stride);
+        translateY_ = static_cast<float>(eff - baseTop);
 
         clearFocusOutsideVisible(firstVis, lastVis);
         pruneSelection();
@@ -541,19 +720,18 @@ namespace Kit {
         const std::size_t n = rowCount();
         if (n == 0) return false;
         // Events bubbling up from a pooled row arrive in the pool's local coordinate
-        // space (contentTop + (row - baseRow) * stride); the visible band is that space
-        // translated by translateY_.
+        // space (contentTop + rowTop(row) - rowTop(baseRow)); the visible band is that
+        // space translated by translateY_.
         const double viewTop = static_cast<double>(contentTop()) + static_cast<double>(translateY_);
         const double viewBottom = viewTop + static_cast<double>(contentAvailableH());
         const double y = static_cast<double>(localY);
         if (y < viewTop || y >= viewBottom) return false;
 
-        const double stride = rowStride();
-        const double rel = y - static_cast<double>(contentTop());
-        const double offset = std::floor(rel / stride);
-        const double r = static_cast<double>(baseRow_) + offset;
-        if (!(r >= 0.0) || r >= static_cast<double>(n)) return false;
-        row = static_cast<std::size_t>(r);
+        const double baseTop = rowTopExact(baseRow_);
+        const double contentY = (y - static_cast<double>(contentTop())) + baseTop;
+        const std::size_t r = rowAtContentY(contentY);
+        if (r == kNoRow || r >= n) return false;
+        row = r;
         return true;
     }
 
@@ -571,16 +749,26 @@ namespace Kit {
             const float clipY = contentTop();
             const float clipW = contentAvailableW();
             const float clipH = contentAvailableH();
+            const bool variable = isVariableHeights();
             const double stride = (rowStride_ > 0.0) ? rowStride_ : rowStride();
             const float rh = (rowHeightNow_ > 0.0f) ? rowHeightNow_ : effectiveRowHeight();
+            const double baseTop = rowTopExact(baseRow_);
             if (clipW > 0.0f && clipH > 0.0f) {
                 for (std::size_t r = firstVisible_; r < firstVisible_ + visibleCount_; ++r) {
                     if (!IsRowSelected(r)) continue;
-                    const double deltaRows = static_cast<double>(
-                        static_cast<long long>(r) - static_cast<long long>(baseRow_));
-                    const float rowY = clipY + static_cast<float>(deltaRows * stride) - translateY_;
+                    double localOffset = 0.0;
+                    double rowH = rh;
+                    if (variable) {
+                        localOffset = rowTopExact(r) - baseTop;
+                        rowH = rowHeightAt(r);
+                    } else {
+                        const double deltaRows = static_cast<double>(
+                            static_cast<long long>(r) - static_cast<long long>(baseRow_));
+                        localOffset = deltaRows * stride;
+                    }
+                    const float rowY = clipY + static_cast<float>(localOffset) - translateY_;
                     const float y0 = std::max(rowY, clipY);
-                    const float y1 = std::min(rowY + rh, clipY + clipH);
+                    const float y1 = std::min(rowY + static_cast<float>(rowH), clipY + clipH);
                     if (y1 > y0)
                         fc.AddRect(clipX, y0, clipW, y1 - y0, selectionColor_);
                 }
@@ -774,6 +962,65 @@ namespace Kit {
     // Input
     // -------------------------------------------------------------------
 
+    void VirtualList::finishRowClick(std::size_t row, float x, float y, KeyboardModifiers mods) {
+        applyUserSelection(row, mods);
+        notifyClicked(row);
+
+        const long long now = NowMs();
+        const bool dbl = lastClickRow_ == row
+            && (now - lastClickMs_) <= 400
+            && std::fabs(x - lastClickX_) <= 4.0f
+            && std::fabs(y - lastClickY_) <= 4.0f;
+        if (dbl) {
+            lastClickRow_ = kNoRow;
+            notifyActivated(row);
+        } else {
+            lastClickMs_ = now;
+            lastClickRow_ = row;
+            lastClickX_ = x;
+            lastClickY_ = y;
+        }
+    }
+
+    bool VirtualList::OnMousePressCapture(MouseEvent& e) {
+        if (!isEnabled() || e.button != MouseButton::Left) return false;
+        if (hitsScrollBar(e.x, e.y)) return false;
+
+        const float x0 = contentLeft();
+        if (e.x < x0 || e.x >= x0 + contentAvailableW()) return false;
+
+        std::size_t row = kNoRow;
+        if (!rowAtLocalY(e.y, row)) return false;
+
+        // Record before the hit child gets a chance to consume the press; release uses geometry
+        // again so row clicks/selection still work when a row contains a Button/Checkbox.
+        pressedRow_ = row;
+        return false;
+    }
+
+    bool VirtualList::OnMouseReleaseCapture(MouseEvent& e) {
+        if (!isEnabled()) {
+            pressedRow_ = kNoRow;
+            lastClickRow_ = kNoRow;
+            return false;
+        }
+        if (e.button != MouseButton::Left || pressedRow_ == kNoRow) return false;
+
+        const std::size_t was = pressedRow_;
+        pressedRow_ = kNoRow;
+
+        const float x0 = contentLeft();
+        std::size_t row = kNoRow;
+        if (e.x < x0 || e.x >= x0 + contentAvailableW()
+            || !rowAtLocalY(e.y, row) || row != was) {
+            lastClickRow_ = kNoRow;
+            return false;
+        }
+
+        finishRowClick(was, e.x, e.y, e.modifiers);
+        return false;
+    }
+
     bool VirtualList::OnMousePress(MouseEvent& e) {
         if (!isEnabled()) return false;
         if (ScrollView::OnMousePress(e)) return true;
@@ -829,24 +1076,41 @@ namespace Kit {
             return true;
         }
 
-        applyUserSelection(was, e.modifiers);
-        notifyClicked(was);
+        finishRowClick(was, e.x, e.y, e.modifiers);
+        e.accept();
+        return true;
+    }
 
-        const long long now = NowMs();
-        const bool dbl = lastClickRow_ == was
-            && (now - lastClickMs_) <= 400
-            && std::fabs(e.x - lastClickX_) <= 4.0f
-            && std::fabs(e.y - lastClickY_) <= 4.0f;
-        if (dbl) {
-            lastClickRow_ = kNoRow;
-            notifyActivated(was);
+    bool VirtualList::OnMouseWheel(MouseEvent& e) {
+        if (!isEnabled()) return false;
+        if (e.wheelDelta == 0) return false;
+
+        const double notches = static_cast<double>(e.wheelDelta) / 120.0;
+        const std::size_t n = rowCount();
+        if (n == 0) return false;
+
+        // One notch moves whole rows and lands on a row boundary, so the viewport never stops
+        // with rows cut in half (unlike ScrollView's fixed 40 px step).
+        double target = 0.0;
+        if (isVariableHeights()) {
+            const std::size_t curRow = rowAtContentY(effectiveScrollYExact());
+            long long tr = static_cast<long long>(curRow == kNoRow ? 0 : curRow)
+                - static_cast<long long>(std::llround(notches * static_cast<double>(wheelRows_)));
+            if (tr < 0) tr = 0;
+            if (tr >= static_cast<long long>(n)) tr = static_cast<long long>(n - 1);
+            target = rowTopExact(static_cast<std::size_t>(tr));
         } else {
-            lastClickMs_ = now;
-            lastClickRow_ = was;
-            lastClickX_ = e.x;
-            lastClickY_ = e.y;
+            const double stride = rowStride();
+            if (!(stride > 0.0)) return false;
+            const double curRow = effectiveScrollYExact() / stride;
+            const double targetRow = std::round(curRow - notches * static_cast<double>(wheelRows_));
+            target = targetRow * stride;
         }
+        const double maxY = maxScrollYExact();
+        target = std::min(std::max(target, 0.0), maxY);
+        if (target == effectiveScrollYExact()) return false;
 
+        SetScrollYExact(target);
         e.accept();
         return true;
     }
@@ -858,14 +1122,15 @@ namespace Kit {
 
         const double stride = rowStride();
         const double viewH = static_cast<double>(contentAvailableH());
-        const std::size_t page = static_cast<std::size_t>(
-            std::max(1.0, std::floor(viewH / stride) - 1.0));
+        const std::size_t page = isVariableHeights()
+            ? std::max<std::size_t>(1, (VisibleRowCount() > 1) ? VisibleRowCount() - 1 : 1)
+            : static_cast<std::size_t>(std::max(1.0, std::floor(viewH / stride) - 1.0));
 
-        auto moveTo = [&](long long target) {
+        auto moveTo = [&](long long target, KeyboardModifiers mods) {
             if (target < 0) target = 0;
             if (target >= static_cast<long long>(n)) target = static_cast<long long>(n - 1);
             const std::size_t r = static_cast<std::size_t>(target);
-            applyUserSelection(r, KeyboardModifiers::NoModifier);
+            applyUserSelection(r, mods);
             EnsureRowVisible(r);
         };
 
@@ -874,27 +1139,27 @@ namespace Kit {
 
         switch (e.key) {
         case Key::UpArrow:
-            moveTo(cur < 0 ? static_cast<long long>(n - 1) : cur - 1);
+            moveTo(cur < 0 ? static_cast<long long>(n - 1) : cur - 1, e.modifiers);
             e.accept();
             return true;
         case Key::DownArrow:
-            moveTo(cur < 0 ? 0 : cur + 1);
+            moveTo(cur < 0 ? 0 : cur + 1, e.modifiers);
             e.accept();
             return true;
         case Key::Home:
-            moveTo(0);
+            moveTo(0, e.modifiers);
             e.accept();
             return true;
         case Key::End:
-            moveTo(static_cast<long long>(n - 1));
+            moveTo(static_cast<long long>(n - 1), e.modifiers);
             e.accept();
             return true;
         case Key::PageUp:
-            moveTo(cur < 0 ? 0 : cur - static_cast<long long>(page));
+            moveTo(cur < 0 ? 0 : cur - static_cast<long long>(page), e.modifiers);
             e.accept();
             return true;
         case Key::PageDown:
-            moveTo(cur < 0 ? 0 : cur + static_cast<long long>(page));
+            moveTo(cur < 0 ? 0 : cur + static_cast<long long>(page), e.modifiers);
             e.accept();
             return true;
         case Key::Enter:
