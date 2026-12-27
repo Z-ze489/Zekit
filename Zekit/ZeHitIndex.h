@@ -1,12 +1,20 @@
 // ZeHitIndex.h
 // Window-level spatial index for hit testing (internal header, not part of the public include tree).
 //
-// A uniform hash grid over widget layout coordinates. Widgets keep their layout coordinates
-// stable; ScrollView applies its scroll offset as a translation at paint/hit time instead of
-// baking it into child positions, so scrolling never invalidates the index. Entries are
-// partitioned by their nearest scrolling ancestor: a query walks the (usually very small) set
-// of partitions and looks up one grid cell per partition with the partition's current offset
-// applied to the query point.
+// Two complementary structures:
+//
+// 1. A uniform hash grid over widget layout coordinates. Widgets keep their layout coordinates
+//    stable; ScrollView applies its scroll offset as a translation at paint/hit time instead of
+//    baking it into child positions, so scrolling never invalidates the index. Entries are
+//    partitioned by their nearest scrolling ancestor: a query walks the (usually very small) set
+//    of partitions and looks up one grid cell per partition with the partition's current offset
+//    applied to the query point.
+//
+// 2. Linear-layout blocks: a LayoutBase that lays out its children linearly and whose children
+//    are all leaves (the common "long list" shape) is indexed as a single block. Its children are
+//    located at query time by a binary search over the main-axis spans the layout already
+//    computed (LayoutBase::linearSpans), so building the index costs O(1) per list regardless
+//    of the row count and a query costs O(log rows).
 //
 // The index is only a candidate filter. Every candidate is verified against the exact
 // semantics of Kit::HitTest (visibility, ancestor clipChildrenRect chain, widget HitTest),
@@ -15,7 +23,6 @@
 #pragma once
 
 #include <cstdint>
-#include <unordered_map>
 #include <vector>
 
 namespace Kit {
@@ -52,6 +59,7 @@ namespace Kit {
                 Widget* w = nullptr;
                 const Widget* clipStop = nullptr; // overlay root: stop ancestor clip checks at it
                 uint32_t seq = 0;                 // hit priority: higher = checked first
+                bool linear = false;              // w is a linear-layout block (children via spans)
             };
 
             // Flat open-addressing hash table (cell key -> linked list of cell nodes).
@@ -78,7 +86,7 @@ namespace Kit {
                 std::vector<Partition> parts;
             };
 
-            static constexpr float kCellSize = 64.0f;
+            static constexpr float kCellSize = 256.0f;
             static constexpr int   kMaxCellsPerWidget = 128;
 
             Pass normal_;
@@ -97,8 +105,8 @@ namespace Kit {
             static uint32_t CellFind(const Partition& part, uint64_t key);
 
             Partition& PartitionFor(Pass& pass, Widget* scrollOwner);
-            void AddEntry(Pass& pass, Widget* w, const Widget* clipStop,
-                          uint32_t seq, Widget* scrollOwner, bool forceBig);
+            void AddEntry(Pass& pass, const Entry& e, Widget* scrollOwner,
+                          bool forceBig, float minX, float minY, float maxX, float maxY);
             void Walk(Widget* w, Widget* scrollOwner, uint32_t& seq,
                       bool inOverlay, const Widget* clipStop);
             Widget* QueryPass(const Pass& pass, float x, float y) const;

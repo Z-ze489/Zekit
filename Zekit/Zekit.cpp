@@ -2249,7 +2249,7 @@ namespace Kit {
 
                 float cx = 0, cy = 0, cw = 0, ch = 0;
                 const bool clip = w->clipChildrenRect(cx, cy, cw, ch);
-                if (clip) fc.PushClip(cx - offX, cy - offY, cw, ch);
+                if (clip) fc.PushClip(cx, cy, cw, ch);
 
                 // Children may be translated by this widget's scroll offset.
                 float sdx = 0.0f, sdy = 0.0f;
@@ -2356,7 +2356,7 @@ namespace Kit {
 
                     float cx = 0.0f, cy = 0.0f, cw = 0.0f, ch = 0.0f;
                     const bool clip = w->clipChildrenRect(cx, cy, cw, ch);
-                    if (clip) sfc.PushClip(cx - offX, cy - offY, cw, ch);
+                    if (clip) sfc.PushClip(cx, cy, cw, ch);
 
                     float sdx = 0.0f, sdy = 0.0f;
                     const bool scrolls = w->childContentOffset(sdx, sdy);

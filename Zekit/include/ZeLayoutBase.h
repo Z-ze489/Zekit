@@ -333,6 +333,11 @@ namespace Kit {
         float scrollOffsetX_ = 0.0f;
         float scrollOffsetY_ = 0.0f;
 
+        // Pre-layout geometry snapshot of direct children, used by EnsureLayout to decide
+        // whether the pass actually moved/resized anything (no hit-index rebuild when not).
+        struct ChildGeom { float x, y, w, h; };
+        std::vector<ChildGeom> prevChildGeom_;
+
         // Cached linear-layout child extents (see linearSpans / visibleLinearRange).
         std::vector<LinearSpan> linearSpans_;
         int   linearSpanAxis_ = 0;      // 0 = none, 1 = vertical, 2 = horizontal

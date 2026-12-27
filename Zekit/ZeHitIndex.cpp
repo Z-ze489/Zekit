@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "ZeHitIndex.h"
 #include "include/ZeWidget.h"
+#include "include/ZeLayoutBase.h"
 
 #include <algorithm>
 #include <atomic>
@@ -92,29 +93,28 @@ namespace Kit {
             built_ = false;
         }
 
-        void HitIndex::AddEntry(Pass& pass, Widget* w, const Widget* clipStop,
-                                uint32_t seq, Widget* scrollOwner, bool forceBig) {
-            const float wx = w->x();
-            const float wy = w->y();
-            const float ww = w->width();
-            const float wh = w->height();
+        void HitIndex::AddEntry(Pass& pass, const Entry& e, Widget* scrollOwner,
+                                bool forceBig, float minX, float minY,
+                                float maxX, float maxY) {
+            const float ww = maxX - minX;
+            const float wh = maxY - minY;
 
             Partition& part = PartitionFor(pass, scrollOwner);
 
             const uint32_t idx = static_cast<uint32_t>(pass.entries.size());
-            pass.entries.push_back(Entry{ w, clipStop, seq });
+            pass.entries.push_back(e);
 
-            bool big = forceBig || ww <= 0.0f || wh <= 0.0f
-                || !std::isfinite(wx) || !std::isfinite(wy)
+            bool big = forceBig || !(ww > 0.0f) || !(wh > 0.0f)
+                || !std::isfinite(minX) || !std::isfinite(minY)
                 || !std::isfinite(ww) || !std::isfinite(wh)
-                || std::fabs(wx) > 1e8f || std::fabs(wy) > 1e8f
+                || std::fabs(minX) > 1e8f || std::fabs(minY) > 1e8f
                 || ww > 1e8f || wh > 1e8f;
             int cx0 = 0, cy0 = 0, cx1 = 0, cy1 = 0;
             if (!big) {
-                cx0 = CellIndex(wx);
-                cy0 = CellIndex(wy);
-                cx1 = CellIndex(wx + ww);
-                cy1 = CellIndex(wy + wh);
+                cx0 = CellIndex(minX);
+                cy0 = CellIndex(minY);
+                cx1 = CellIndex(maxX);
+                cy1 = CellIndex(maxY);
                 // Guard against absurd spans (and float overflow in the product).
                 const long long nx = static_cast<long long>(cx1) - cx0 + 1;
                 const long long ny = static_cast<long long>(cy1) - cy0 + 1;
@@ -145,14 +145,56 @@ namespace Kit {
                 myStop = w;
                 overlayRootHere = true;
             }
-
-            // Overlay roots may report hits outside their own rect (e.g. an open popup
-            // claiming the whole window); keep them in the always-checked list.
-            AddEntry(overlay ? overlay_ : normal_, w, myStop, mySeq, scrollOwner, overlayRootHere);
+            Pass& pass = overlay ? overlay_ : normal_;
 
             float dx = 0.0f, dy = 0.0f;
             const bool scrolls = w->childContentOffset(dx, dy);
             Widget* childOwner = scrolls ? w : scrollOwner;
+
+            // Linear-layout block: a layout whose children are all leaves is indexed as one
+            // entry. Its children are resolved at query time by binary-searching the layout's
+            // main-axis spans, so a long list never enters the grid entry-per-row.
+            if (!w->children().empty() && w->childrenLeafOnly()) {
+                if (auto* lb = dynamic_cast<LayoutBase*>(w)) {
+                    const int axis = lb->linearSpanAxis();
+                    const std::vector<LayoutBase::LinearSpan>& spans = lb->linearSpans();
+                    const std::vector<Widget*>& kids = w->children();
+                    if ((axis == 1 || axis == 2) && spans.size() == kids.size()) {
+                        bool usable = true;
+                        float minX = w->x();
+                        float minY = w->y();
+                        float maxX = minX + w->width();
+                        float maxY = minY + w->height();
+                        for (Widget* c : kids) {
+                            if (!c) continue;
+                            // Overlay children belong to the overlay pass; keep the generic walk.
+                            if (c->paintsOnTop()) { usable = false; break; }
+                            const float cx = c->x(), cy = c->y();
+                            if (cx < minX) minX = cx;
+                            if (cy < minY) minY = cy;
+                            if (cx + c->width() > maxX) maxX = cx + c->width();
+                            if (cy + c->height() > maxY) maxY = cy + c->height();
+                        }
+                        if (usable) {
+                            for (const LayoutBase::LinearSpan& s : spans) {
+                                if (axis == 1) {
+                                    if (s.start < minY) minY = s.start;
+                                    if (s.end > maxY) maxY = s.end;
+                                } else {
+                                    if (s.start < minX) minX = s.start;
+                                    if (s.end > maxX) maxX = s.end;
+                                }
+                            }
+                            AddEntry(pass, Entry{ w, myStop, mySeq, true }, childOwner,
+                                     overlayRootHere, minX, minY, maxX, maxY);
+                            return;
+                        }
+                    }
+                }
+            }
+
+            AddEntry(pass, Entry{ w, myStop, mySeq, false }, scrollOwner, overlayRootHere,
+                     w->x(), w->y(), w->x() + w->width(), w->y() + w->height());
 
             const std::vector<Widget*>& kids = w->children();
             for (Widget* c : kids)
@@ -167,12 +209,11 @@ namespace Kit {
             for (Widget* r : roots)
                 Walk(r, nullptr, seq, false, nullptr);
 
-            // Shrink oversized cell vectors that were grown by large layouts.
             built_ = true;
         }
 
         Widget* HitIndex::QueryPass(const Pass& pass, float x, float y) const {
-            const Entry* best = nullptr;
+            Widget* bestW = nullptr;
             uint32_t bestSeq = 0;
 
             for (const Partition& part : pass.parts) {
@@ -191,6 +232,36 @@ namespace Kit {
                 const float qx = x + shiftX;
                 const float qy = y + shiftY;
 
+                // Verifies the ancestor clip chain with the same half-open semantics as
+                // Kit::HitTest::FindInSubtree. node == clipStop skips the chain (an overlay
+                // root escapes ancestor clips).
+                auto verifyChain = [&](const Entry& e, const Widget* node) -> bool {
+                    if (e.clipStop && node == e.clipStop) return true;
+                    float curShiftX = shiftX;
+                    float curShiftY = shiftY;
+                    for (const Widget* p = node->parent(); p; p = p->parent()) {
+                        float ox = 0.0f, oy = 0.0f;
+                        p->childContentOffset(ox, oy);
+                        const float pShiftX = curShiftX - ox;
+                        const float pShiftY = curShiftY - oy;
+
+                        if (!p->isVisible()) return false;
+
+                        float cx = 0.0f, cy = 0.0f, cw = 0.0f, ch = 0.0f;
+                        if (p->clipChildrenRect(cx, cy, cw, ch)) {
+                            const float rxp = x + pShiftX;
+                            const float ryp = y + pShiftY;
+                            if (!(rxp >= cx && rxp < cx + cw && ryp >= cy && ryp < cy + ch))
+                                return false;
+                        }
+
+                        curShiftX = pShiftX;
+                        curShiftY = pShiftY;
+                        if (p == e.clipStop) break;
+                    }
+                    return true;
+                };
+
                 auto consider = [&](uint32_t idx) {
                     if (idx >= pass.entries.size()) return;
                     const Entry& e = pass.entries[idx];
@@ -199,39 +270,44 @@ namespace Kit {
                     Widget* w = e.w;
                     if (!w->isVisible()) return;
 
-                    // Verify the ancestor clip chain with the same half-open semantics as
-                    // Kit::HitTest::FindInSubtree. curShift tracks the shift of the node
-                    // currently being checked (strict ancestors of the original widget).
-                    float curShiftX = shiftX;
-                    float curShiftY = shiftY;
-                    if (!(e.clipStop && w == e.clipStop)) {
-                        const Widget* p = w->parent();
-                        while (p) {
-                            float ox = 0.0f, oy = 0.0f;
-                            p->childContentOffset(ox, oy);
-                            const float pShiftX = curShiftX - ox;
-                            const float pShiftY = curShiftY - oy;
-
-                            if (!p->isVisible()) return;
-
-                            float cx = 0.0f, cy = 0.0f, cw = 0.0f, ch = 0.0f;
-                            if (p->clipChildrenRect(cx, cy, cw, ch)) {
-                                const float rxp = x + pShiftX;
-                                const float ryp = y + pShiftY;
-                                if (!(rxp >= cx && rxp < cx + cw && ryp >= cy && ryp < cy + ch))
-                                    return;
+                    if (e.linear) {
+                        auto* lb = dynamic_cast<LayoutBase*>(w);
+                        if (lb) {
+                            const int axis = lb->linearSpanAxis();
+                            const std::vector<LayoutBase::LinearSpan>& spans = lb->linearSpans();
+                            const std::vector<Widget*>& kids = w->children();
+                            if ((axis == 1 || axis == 2) && spans.size() == kids.size()
+                                && !spans.empty()) {
+                                const float pos = (axis == 1) ? qy : qx;
+                                // First span whose end is after pos.
+                                std::size_t lo = 0, hi = spans.size();
+                                while (lo < hi) {
+                                    const std::size_t mid = lo + (hi - lo) / 2;
+                                    if (spans[mid].end <= pos) lo = mid + 1;
+                                    else hi = mid;
+                                }
+                                if (lo < spans.size() && spans[lo].start <= pos) {
+                                    Widget* c = kids[lo];
+                                    if (c && c->isVisible()
+                                        && verifyChain(e, c) && c->HitTest(qx, qy)) {
+                                        bestW = c;
+                                        bestSeq = e.seq;
+                                        return;
+                                    }
+                                }
                             }
-
-                            curShiftX = pShiftX;
-                            curShiftY = pShiftY;
-                            if (p == e.clipStop) break;
-                            p = p->parent();
                         }
+                        // No child hit: the container itself may still claim the point.
+                        if (verifyChain(e, w) && w->HitTest(qx, qy)) {
+                            bestW = w;
+                            bestSeq = e.seq;
+                        }
+                        return;
                     }
 
-                    // HitTest receives the point in the widget's own layout coordinate space.
+                    if (!verifyChain(e, w)) return;
                     if (w->HitTest(qx, qy)) {
-                        best = &e;
+                        bestW = w;
                         bestSeq = e.seq;
                     }
                 };
@@ -250,7 +326,7 @@ namespace Kit {
                 for (uint32_t idx : part.big) consider(idx);
             }
 
-            return best ? best->w : nullptr;
+            return bestW;
         }
 
         Widget* HitIndex::Topmost(float x, float y) const {

@@ -166,6 +166,15 @@ namespace Kit {
 
         noteHoverResync();
 
+        // Snapshot direct-child geometry so the pass can tell whether it actually changed
+        // anything (e.g. a text edit that leaves every rect identical needs no re-index).
+        const std::vector<Widget*>& kidsBefore = children();
+        prevChildGeom_.resize(kidsBefore.size());
+        for (std::size_t i = 0; i < kidsBefore.size(); ++i) {
+            const Widget* c = kidsBefore[i];
+            prevChildGeom_[i] = ChildGeom{ c->x(), c->y(), c->width(), c->height() };
+        }
+
         for (Widget* c : children()) LayoutAccess::RestorePref(*c);
 
         linearSpanAxis_ = 0;
@@ -174,8 +183,20 @@ namespace Kit {
         LayoutScope scope(laying_);
         DoLayout();
 
-        // Layout wrote child geometry: the hit index must be rebuilt on the next query.
-        BumpHitIndexEpoch();
+        const std::vector<Widget*>& kidsAfter = children();
+        bool geomChanged = (kidsAfter.size() != prevChildGeom_.size());
+        if (!geomChanged) {
+            for (std::size_t i = 0; i < kidsAfter.size(); ++i) {
+                const Widget* c = kidsAfter[i];
+                const ChildGeom& g = prevChildGeom_[i];
+                if (c->x() != g.x || c->y() != g.y || c->width() != g.w || c->height() != g.h) {
+                    geomChanged = true;
+                    break;
+                }
+            }
+        }
+        if (geomChanged)
+            BumpHitIndexEpoch();
     }
 
     float LayoutBase::contentAvailableW() const {

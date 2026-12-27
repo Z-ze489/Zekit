@@ -1237,12 +1237,11 @@ namespace Kit {
             ctx.windowTouched = false;
         }
         ++ctx.depth;
-        // A parent inside its own DoLayout recomputes all child geometry anyway and bumps
-        // the hit-index epoch once when the pass finishes; skip the per-child work.
-        const bool insideParentLayout = parent_ && parent_->performingLayout();
-        if (parent_ && !insideParentLayout) parent_->OnLayoutInputChanged();
+        // A parent inside its own DoLayout recomputes all child geometry anyway; skip the
+        // per-child notification. Hit-index invalidation is driven by actual geometry
+        // changes (see EnsureLayout / the geometry setters), not by layout-input hints.
+        if (parent_ && !parent_->performingLayout()) parent_->OnLayoutInputChanged();
         --ctx.depth;
-        if (!insideParentLayout) BumpHitIndexEpoch();
         if (outermost) {
             ctx.win = nullptr;
             ctx.origin = nullptr;
@@ -1277,6 +1276,7 @@ namespace Kit {
         x_ = x;
         y_ = y;
         if (x_ == ox && y_ == oy) return;
+        BumpHitIndexEpoch();
         notifyLayoutInputChanged();
     }
 
@@ -1303,20 +1303,24 @@ namespace Kit {
         prefW_ = w_;
         prefH_ = h_;
         if (w_ == ow && h_ == oh) return;
+        BumpHitIndexEpoch();
         notifyLayoutInputChanged();
     }
 
     void Widget::SetGeometry(float x, float y, float width, float height) {
         if (rejectIfMovedFrom(__func__)) return;
+        const bool posChanged = (x_ != x || y_ != y);
         x_ = x;
         y_ = y;
         SetSize(width, height);
+        if (posChanged) BumpHitIndexEpoch();
     }
 
     void Widget::SetX(float x) {
         if (rejectIfMovedFrom(__func__)) return;
         if (x_ == x) return;
         x_ = x;
+        BumpHitIndexEpoch();
         notifyLayoutInputChanged();
     }
 
@@ -1324,6 +1328,7 @@ namespace Kit {
         if (rejectIfMovedFrom(__func__)) return;
         if (y_ == y) return;
         y_ = y;
+        BumpHitIndexEpoch();
         notifyLayoutInputChanged();
     }
 
@@ -1335,6 +1340,7 @@ namespace Kit {
         clampSize();
         prefW_ = w_;
         if (w_ == ow) return;
+        BumpHitIndexEpoch();
         notifyLayoutInputChanged();
     }
 
@@ -1346,6 +1352,7 @@ namespace Kit {
         clampSize();
         prefH_ = h_;
         if (h_ == oh) return;
+        BumpHitIndexEpoch();
         notifyLayoutInputChanged();
     }
 
@@ -1404,6 +1411,7 @@ namespace Kit {
 
         if (w_ == ow && h_ == oh) return false;
 
+        BumpHitIndexEpoch();
         notifyLayoutInputChanged();
         RequestWindowRedraw();
         return true;
@@ -1444,7 +1452,9 @@ namespace Kit {
         if (maxW_ < minW_) maxW_ = minW_;
         if (maxH_ < minH_) maxH_ = minH_;
 
+        const float ow = w_, oh = h_;
         clampSize();
+        if (w_ != ow || h_ != oh) BumpHitIndexEpoch();
         notifyLayoutInputChanged();
     }
 
@@ -1460,7 +1470,9 @@ namespace Kit {
         if (minW_ > maxW_) minW_ = maxW_;
         if (minH_ > maxH_) minH_ = maxH_;
 
+        const float ow = w_, oh = h_;
         clampSize();
+        if (w_ != ow || h_ != oh) BumpHitIndexEpoch();
         notifyLayoutInputChanged();
     }
 
@@ -1470,7 +1482,9 @@ namespace Kit {
         if (minW_ == v) return;
         minW_ = v;
         if (maxW_ < minW_) maxW_ = minW_;
+        const float ow = w_, oh = h_;
         clampSize();
+        if (w_ != ow || h_ != oh) BumpHitIndexEpoch();
         notifyLayoutInputChanged();
     }
 
@@ -1480,7 +1494,9 @@ namespace Kit {
         if (minH_ == v) return;
         minH_ = v;
         if (maxH_ < minH_) maxH_ = minH_;
+        const float ow = w_, oh = h_;
         clampSize();
+        if (w_ != ow || h_ != oh) BumpHitIndexEpoch();
         notifyLayoutInputChanged();
     }
 
@@ -1490,7 +1506,9 @@ namespace Kit {
         if (maxW_ == v) return;
         maxW_ = v;
         if (minW_ > maxW_) minW_ = maxW_;
+        const float ow = w_, oh = h_;
         clampSize();
+        if (w_ != ow || h_ != oh) BumpHitIndexEpoch();
         notifyLayoutInputChanged();
     }
 
@@ -1500,7 +1518,9 @@ namespace Kit {
         if (maxH_ == v) return;
         maxH_ = v;
         if (minH_ > maxH_) minH_ = maxH_;
+        const float ow = w_, oh = h_;
         clampSize();
+        if (w_ != ow || h_ != oh) BumpHitIndexEpoch();
         notifyLayoutInputChanged();
     }
 
