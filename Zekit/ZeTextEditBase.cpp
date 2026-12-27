@@ -38,6 +38,29 @@ namespace {
         }
         return s.size();
     }
+
+    std::string CleanInputText(std::string_view utf8, bool keepNewline, int tabSpaces) {
+        const int spaces = std::max(1, tabSpaces);
+        std::string clean;
+        clean.reserve(utf8.size());
+        for (std::size_t i = 0; i < utf8.size(); ++i) {
+            const unsigned char c = static_cast<unsigned char>(utf8[i]);
+            if (c == '\r') {
+                if (!keepNewline) { clean.push_back(' '); continue; }
+                clean.push_back('\n');
+                if (i + 1 < utf8.size() && utf8[i + 1] == '\n') ++i;
+                continue;
+            }
+            if (c == '\n') { clean.push_back(keepNewline ? '\n' : ' '); continue; }
+            if (c == '\t') {
+                if (!keepNewline) { clean.push_back(' '); continue; }
+                clean.append(static_cast<std::size_t>(spaces), ' ');
+                continue;
+            }
+            clean.push_back((c >= 0x20 && c != 0x7F) ? static_cast<char>(c) : ' ');
+        }
+        return clean;
+    }
 }
 
 namespace Kit {
@@ -485,18 +508,12 @@ namespace Kit {
 
     void TextEditBase::SetText(const std::string& text) {
         if (rejectIfMovedFrom(__func__)) return;
+        std::string clean = CleanInputText(text, acceptsNewline(), tabSpaces());
         if (maxLength_ > 0) {
-            const std::size_t keep = Utf8ByteLimit(text, maxLength_);
-            if (keep < text.size()) {
-                TextWidget::SetText(text.substr(0, keep));
-            }
-            else {
-                TextWidget::SetText(text);
-            }
+            const std::size_t keep = Utf8ByteLimit(clean, maxLength_);
+            if (keep < clean.size()) clean.resize(keep);
         }
-        else {
-            TextWidget::SetText(text);
-        }
+        TextWidget::SetText(clean);
         caret_ = text_.size();
         selAnchor_ = caret_;
         cancelVerticalPending();
@@ -564,25 +581,7 @@ namespace Kit {
         }
 
         const bool keepNewline = acceptsNewline();
-        const int  spaces = std::max(1, tabSpaces());
-        std::string clean;
-        clean.reserve(utf8.size());
-        for (std::size_t i = 0; i < utf8.size(); ++i) {
-            const unsigned char c = static_cast<unsigned char>(utf8[i]);
-            if (c == '\r') {
-                if (!keepNewline) { clean.push_back(' '); continue; }
-                clean.push_back('\n');
-                if (i + 1 < utf8.size() && utf8[i + 1] == '\n') ++i;
-                continue;
-            }
-            if (c == '\n') { clean.push_back(keepNewline ? '\n' : ' '); continue; }
-            if (c == '\t') {
-                if (!keepNewline) { clean.push_back(' '); continue; }
-                clean.append(static_cast<std::size_t>(spaces), ' ');
-                continue;
-            }
-            clean.push_back((c >= 0x20 && c != 0x7F) ? static_cast<char>(c) : ' ');
-        }
+        std::string clean = CleanInputText(utf8, keepNewline, tabSpaces());
 
         if (maxLength_ > 0) {
             const std::size_t cur = Utf8CharCount(text_);

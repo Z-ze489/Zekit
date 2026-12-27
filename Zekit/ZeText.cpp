@@ -255,9 +255,12 @@ namespace Kit {
         if (std::strstr(pattern, "%s") == nullptr) return std::string(pattern);
 
         const std::string s(arg);
-        char buf[512];
-        std::snprintf(buf, sizeof buf, pattern, s.c_str());
-        return std::string(buf);
+        const int needed = std::snprintf(nullptr, 0, pattern, s.c_str());
+        if (needed < 0) return {};
+        std::string out(static_cast<std::size_t>(needed) + 1, '\0');
+        std::snprintf(out.data(), out.size(), pattern, s.c_str());
+        out.resize(static_cast<std::size_t>(needed));
+        return out;
     }
 
     const DateFormat& CurrentDateFormat() { return *Pack(Resolved()).fmt; }

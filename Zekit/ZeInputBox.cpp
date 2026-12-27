@@ -32,13 +32,17 @@ namespace Kit {
         if (!win) return Widget::hintWidth();
 
         constexpr float kCaretW = 1.5f;
+        const float insets = box_.padding.left + box_.padding.right
+                           + box_.border.width[1] + box_.border.width[3];
         const std::string_view shown = text_.empty() ? std::string_view(Placeholder())
                                                      : std::string_view(text_);
         const float textW = win->MeasureText(shown, textStyle_.font).width;
+        if (textW <= 0.0f) {
+            const float fb = defaultWidth();
+            return (fb > 0.0f) ? fb : (kCaretW + insets);
+        }
 
-        return textW + kCaretW
-             + box_.padding.left + box_.padding.right
-             + box_.border.width[1] + box_.border.width[3];
+        return textW + kCaretW + insets;
     }
 
     float InputBox::hintHeight() const {
@@ -47,9 +51,11 @@ namespace Kit {
         Window* win = window();
         if (!win) return Widget::hintHeight();
 
-        const TextMetrics tm = win->MeasureText(
-            text_.empty() ? std::string_view(Placeholder()) : std::string_view("Ag"),
-            textStyle_.font);
+        const TextMetrics tm = win->MeasureText(std::string_view("Ag"), textStyle_.font);
+        if (tm.height <= 0.0f) {
+            const float fb = defaultHeight();
+            return (fb > 0.0f) ? fb : Widget::hintHeight();
+        }
 
         return tm.height
              + box_.padding.top + box_.padding.bottom

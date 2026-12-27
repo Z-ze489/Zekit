@@ -68,7 +68,7 @@ namespace Kit {
 
         // Appearance
 
-        /// @brief Title bar height (pixels); also resets the container's top padding
+        /// @brief Title bar height (pixels; 0 hides the title bar); also updates the container's top padding
         void SetTitleBarHeight(float h);
         float titleBarHeight() const { return titleBarHeight_; }
 
@@ -80,7 +80,8 @@ namespace Kit {
         void SetContentPadding(float all);
 
         // Overlay / hit test
-        // @brief Returns true when shown; makes Window defer it (with its subtree) to the second paint pass
+        // @brief True for a top-level shown window: Window defers it (with its subtree) to the second paint pass.
+        // A SubWindow embedded in another widget behaves like an ordinary child and respects ancestor clips.
         bool paintsOnTop() const override;
         /// @brief Claims only the window rectangle; clicks outside pass through to the widgets below.
         bool HitTest(float x, float y) const override;
@@ -113,8 +114,14 @@ namespace Kit {
         float closeButtonSize() const { return 22.0f; }
 
     private:
+        void clampToHost(float& px, float& py) const;
+        void applyContentPadding();
+
         std::string title_;
         float   titleBarHeight_ = 30.0f;
+        bool    titleBarHeightCustom_ = false;
+        float   contentPadding_ = 0.0f;
+        bool    contentPaddingCustom_ = false;
         bool    closable_ = true;
         bool    movable_ = true;
 
@@ -131,6 +138,9 @@ namespace Kit {
         Color4f titleColor_{ 0, 0, 0, 1 };
         Color4f closeColor_{ 0, 0, 0, 1 };
         Color4f closeHoverColor_{ 0, 0, 0, 1 };
+        bool    titleBarBgCustom_ = false;
+        bool    titleColorCustom_ = false;
+        bool    closeColorCustom_ = false;
         Color4f background_{ 0, 0, 0, 0 };
         Color4f borderColor_{ 0, 0, 0, 0 };
         Color4f shadowColor_{ 0, 0, 0, 0 };

@@ -2,6 +2,7 @@
 #include "pch.h"
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include <utility>
 
@@ -43,20 +44,44 @@ namespace Kit {
         RequestWindowRedraw();
     }
 
+    void SubWindow::clampToHost(float& px, float& py) const {
+        Window* win = window();
+        if (!win || rejectIfMovedFrom(__func__)) return;
+        const float hostW = static_cast<float>(win->width());
+        const float hostH = static_cast<float>(win->height());
+        if (hostW <= 0.0f || hostH <= 0.0f) return;
+
+        const float w = width();
+        const float h = height();
+        if (w <= hostW) px = std::clamp(px, 0.0f, hostW - w);
+        else            px = std::clamp(px, hostW - w, 0.0f);
+
+        if (h <= hostH) {
+            py = std::clamp(py, 0.0f, hostH - h);
+        } else {
+            // Taller than the host: keep the title bar reachable at the top.
+            const float titleH = std::min(titleBarHeight_, hostH);
+            py = std::clamp(py, 0.0f, std::max(0.0f, hostH - titleH));
+        }
+    }
+
     void SubWindow::SetWindowPosition(float x, float y) {
+        clampToHost(x, y);
         SetPosition(x, y);
         requestRepaint();
         RequestWindowRedraw();
     }
 
     void SubWindow::MoveBy(float dx, float dy) {
-        SetPosition(x() + dx, y() + dy);
-        requestRepaint();
+        SetWindowPosition(x() + dx, y() + dy);
     }
 
     void SubWindow::SetWindowSize(float w, float h) {
         if (w <= 0.0f || h <= 0.0f) return;
         SetSize(w, h);
+        float px = x(), py = y();
+        clampToHost(px, py);
+        if (px != x() || py != y()) SetPosition(px, py);
         Invalidate();
         requestRepaint();
         RequestWindowRedraw();
@@ -88,47 +113,59 @@ namespace Kit {
         RequestWindowRedraw();
     }
 
+    void SubWindow::applyContentPadding() {
+        if (contentPaddingCustom_) {
+            SetPadding(contentPadding_, titleBarHeight_ + contentPadding_, contentPadding_, contentPadding_);
+        } else {
+            SetPadding(0.0f, titleBarHeight_, 0.0f, 0.0f);
+        }
+    }
+
     void SubWindow::SetTitleBarHeight(float h) {
-        if (h <= 0.0f) return;
+        if (!std::isfinite(h) || h < 0.0f) return;
         titleBarHeight_ = h;
-        SetPadding(0.0f, titleBarHeight_, 0.0f, 0.0f);
+        titleBarHeightCustom_ = true;
+        applyContentPadding();
         Invalidate();
         requestRepaint();
         RequestWindowRedraw();
     }
 
-    void SubWindow::SetTitleBarBackground(const Color4f& c) { titleBarBg_ = c; requestRepaint();   RequestWindowRedraw();}
-    void SubWindow::SetTitleColor(const Color4f& c) { titleColor_ = c; requestRepaint();   RequestWindowRedraw();}
-    void SubWindow::SetCloseButtonColor(const Color4f& c) { closeColor_ = c; requestRepaint();   RequestWindowRedraw();}
+    void SubWindow::SetTitleBarBackground(const Color4f& c) { titleBarBg_ = c; titleBarBgCustom_ = true; requestRepaint();   RequestWindowRedraw();}
+    void SubWindow::SetTitleColor(const Color4f& c) { titleColor_ = c; titleColorCustom_ = true; requestRepaint();   RequestWindowRedraw();}
+    void SubWindow::SetCloseButtonColor(const Color4f& c) { closeColor_ = c; closeColorCustom_ = true; requestRepaint();   RequestWindowRedraw();}
 
     void SubWindow::SetContentPadding(float all) {
         const float p = (all > 0.0f) ? all : 0.0f;
-        SetPadding(p, titleBarHeight_ + p, p, p);
+        contentPadding_ = p;
+        contentPaddingCustom_ = true;
+        applyContentPadding();
         Invalidate();
         requestRepaint();
         RequestWindowRedraw();
     }
 
     void SubWindow::ApplyTheme(const Theme& t) {
-        titleBarHeight_ = (t.subwindow.titleBarHeight > 0.0f) ? t.subwindow.titleBarHeight : 30.0f;
+        if (!titleBarHeightCustom_)
+            titleBarHeight_ = (t.subwindow.titleBarHeight > 0.0f) ? t.subwindow.titleBarHeight : 30.0f;
         radius_ = (t.subwindow.radius >= 0.0f) ? t.subwindow.radius : 0.0f;
-        titleBarBg_ = t.subwindow.titleBarBackground;
+        if (!titleBarBgCustom_) titleBarBg_ = t.subwindow.titleBarBackground;
         background_ = t.subwindow.background;
         borderColor_ = t.subwindow.borderColor;
         shadowColor_ = t.subwindow.shadowColor;
         shadowOffsetY_ = t.subwindow.shadowOffsetY;
         shadowSpread_ = t.subwindow.shadowSpread;
-        closeColor_ = t.subwindow.closeColor;
+        if (!closeColorCustom_) closeColor_ = t.subwindow.closeColor;
         closeHoverColor_ = t.subwindow.closeHoverColor;
         titleTextStyle_ = t.subwindow.title;
-        titleColor_ = t.subwindow.title.colors.get(WidgetState::Normal).text;
+        if (!titleColorCustom_) titleColor_ = t.subwindow.title.colors.get(WidgetState::Normal).text;
 
-        SetPadding(0.0f, titleBarHeight_, 0.0f, 0.0f);
+        applyContentPadding();
         Invalidate();
     }
 
     bool SubWindow::paintsOnTop() const {
-        return isVisible();
+        return isVisible() && parent() == nullptr;
     }
 
     bool SubWindow::HitTest(float px, float py) const {
@@ -142,7 +179,7 @@ namespace Kit {
     }
 
     SubWindow::Rect SubWindow::closeButtonRect() const {
-        if (!closable_) return Rect{ 0.0f, 0.0f, 0.0f, 0.0f };
+        if (!closable_ || titleBarHeight_ <= 0.0f) return Rect{ 0.0f, 0.0f, 0.0f, 0.0f };
         const float s = closeButtonSize();
         return Rect{ x() + width() - s - kCloseMargin,
                      y() + (titleBarHeight_ - s) * 0.5f, s, s };
@@ -152,9 +189,9 @@ namespace Kit {
         if (!isVisible()) return false;
         if (e.button != MouseButton::Left) return false;
 
-        if (closable_) {
+        if (closable_ && titleBarHeight_ > 0.0f) {
             const Rect cb = closeButtonRect();
-            if (e.x >= cb.x && e.x < cb.x + cb.w && e.y >= cb.y && e.y < cb.y + cb.h) {
+            if (cb.w > 0.0f && e.x >= cb.x && e.x < cb.x + cb.w && e.y >= cb.y && e.y < cb.y + cb.h) {
                 Close();
                 e.accept();
                 return true;
@@ -212,13 +249,11 @@ namespace Kit {
     }
 
     void SubWindow::Paint(FrameCollector& fc) const {
-        if (!paintsOnTop()) return;
+        if (!isVisible()) return;
 
         const float w = width();
         const float h = height();
         if (w <= 0.0f || h <= 0.0f) return;
-
-        fc.ResetClip();
 
         const float r = std::min(radius_, std::min(w, h) * 0.5f);
         const float tbH = std::min(titleBarHeight_, h);

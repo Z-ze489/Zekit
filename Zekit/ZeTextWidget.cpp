@@ -69,6 +69,7 @@ namespace Kit {
         textStyle_.lineHeight = savedLineHeight_;
         // L1：行高是 hint 测量的输入 → 推进布局轮使缓存失效
         BumpLayoutEpoch();
+        notifyLayoutInputChanged();
         RequestWindowRedraw();
     }
 
@@ -79,6 +80,7 @@ namespace Kit {
         textStyle_.letterSpacing = letterSpacing;
         // L1：字距是 hint 测量的输入 → 推进布局轮使缓存失效
         BumpLayoutEpoch();
+        notifyLayoutInputChanged();
         RequestWindowRedraw();
     }
 
@@ -89,6 +91,7 @@ namespace Kit {
         textStyle_.font = font;
         // L1：字体是文本测量的输入 → 推进布局轮使缓存失效
         BumpLayoutEpoch();
+        notifyLayoutInputChanged();
         RequestWindowRedraw();
     }
 
@@ -97,6 +100,8 @@ namespace Kit {
         fontCustom_ = true;
         savedFont_.file = file;
         textStyle_.font.file = std::move(file);
+        BumpLayoutEpoch();
+        notifyLayoutInputChanged();
         RequestWindowRedraw();
     }
 
@@ -105,6 +110,8 @@ namespace Kit {
         fontCustom_ = true;
         savedFont_.pixelSize = (pixelSize > 0u) ? pixelSize : 1u;
         textStyle_.font.pixelSize = savedFont_.pixelSize;
+        BumpLayoutEpoch();
+        notifyLayoutInputChanged();
         RequestWindowRedraw();
     }
 
@@ -113,6 +120,8 @@ namespace Kit {
         fontCustom_ = true;
         savedFont_.weight = weight;
         textStyle_.font.weight = weight;
+        BumpLayoutEpoch();
+        notifyLayoutInputChanged();
         RequestWindowRedraw();
     }
 
@@ -121,6 +130,8 @@ namespace Kit {
         fontCustom_ = true;
         savedFont_.italic = italic;
         textStyle_.font.italic = italic;
+        BumpLayoutEpoch();
+        notifyLayoutInputChanged();
         RequestWindowRedraw();
     }
 
@@ -129,6 +140,8 @@ namespace Kit {
         fontCustom_ = true;
         savedFont_.SetBold(bold);
         textStyle_.font.SetBold(bold);
+        BumpLayoutEpoch();
+        notifyLayoutInputChanged();
         RequestWindowRedraw();
     }
 

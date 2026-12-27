@@ -252,7 +252,7 @@ namespace Kit {
         if (rejectIfMovedFrom(__func__)) return 0.0f;
         // L1：记忆化短路（同 hintWidth）
         const uint64_t ep = LayoutEpochNow();
-        if (hintCacheEpoch_ == ep && hintCacheChildCount_ == children().size()
+        if (hintCacheHEpoch_ == ep && hintCacheChildCount_ == children().size()
             && hintCacheH_ >= 0.0f) {
             return hintCacheH_;
         }
@@ -277,7 +277,7 @@ namespace Kit {
             }
         }
 
-        hintCacheEpoch_ = ep;
+        hintCacheHEpoch_ = ep;
         hintCacheChildCount_ = children().size();
         hintCacheH_ = result;
         return result;
@@ -289,7 +289,7 @@ namespace Kit {
         // 该查询在 layoutLinear/measureWidthDependentHeights 里对每个子项调用一次，
         // 每次递归整棵子树——不缓存时深层嵌套为 O(n²)。
         const uint64_t ep = LayoutEpochNow();
-        if (hintCacheEpoch_ == ep && hintCacheChildCount_ == children().size()
+        if (hintCacheHDWEpoch_ == ep && hintCacheChildCount_ == children().size()
             && hintCacheHDWValid_) {
             return hintCacheHDW_;
         }
@@ -300,7 +300,7 @@ namespace Kit {
             if (c->heightDependsOnWidth()) { result = true; break; }
         }
 
-        hintCacheEpoch_ = ep;
+        hintCacheHDWEpoch_ = ep;
         hintCacheChildCount_ = children().size();
         hintCacheHDW_ = result;
         hintCacheHDWValid_ = true;
@@ -311,7 +311,7 @@ namespace Kit {
         if (rejectIfMovedFrom(__func__)) { (void)availWidth; return 0.0f; }
         // L1：记忆化短路——键 = 布局轮版本号 + 子项数 + availWidth（结果随可用宽度变化）。
         const uint64_t ep = LayoutEpochNow();
-        if (hintCacheEpoch_ == ep && hintCacheChildCount_ == children().size()
+        if (hintCacheForEpoch_ == ep && hintCacheChildCount_ == children().size()
             && hintCacheForAvailW_ == availWidth && hintCacheForH_ >= 0.0f) {
             return hintCacheForH_;
         }
@@ -365,7 +365,7 @@ namespace Kit {
             result = hintHeight();
         }
 
-        hintCacheEpoch_ = ep;
+        hintCacheForEpoch_ = ep;
         hintCacheChildCount_ = children().size();
         hintCacheForAvailW_ = availWidth;
         hintCacheForH_ = result;

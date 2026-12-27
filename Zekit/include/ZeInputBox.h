@@ -30,12 +30,12 @@ namespace Kit {
 
         /// @brief Natural width = text (or placeholder) width + caret width + padding + border
         /// @note Returns the explicit value if `SetSize` was called explicitly;
-        /// when content is empty, measures by the placeholder text.
+        /// when content is empty, measures by the placeholder text; if both are empty, falls back to the default width.
         /// Adds one caret width so the trailing caret is not clipped.
         float hintWidth() const override;
 
         /// @brief Natural height = one line of text height + padding + border
-        /// The input box is always single-line, so the height is constant regardless of content length.
+        /// The input box is always single-line, so the height is constant regardless of content or placeholder.
         float hintHeight() const override;
     };
 

@@ -56,6 +56,10 @@ namespace Kit {
         for (std::string_view line : SplitLines(text_))
             widest = std::max(widest, win->MeasureText(line, font).width);
 
+        if (widest <= 0.0f) {
+            const float fb = defaultWidth();
+            return (fb > 0.0f) ? fb : (widest + dx);
+        }
         return widest + dx;
     }
 
@@ -77,6 +81,11 @@ namespace Kit {
             for (std::string_view l : lines) {
                 lineH = std::max(lineH, win->MeasureText(l, font).height);
             }
+            if (lineH <= 0.0f) lineH = win->MeasureText(std::string_view("Ag"), font).height;
+        }
+        if (lineH <= 0.0f) {
+            const float fb = defaultHeight();
+            return (fb > 0.0f) ? fb : Widget::hintHeight();
         }
 
         return lineH * static_cast<float>(lines.size()) + dy;

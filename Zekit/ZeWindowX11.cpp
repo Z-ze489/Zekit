@@ -2856,7 +2856,42 @@ namespace Plat {
 			KeySym dummy = NoSymbol;
 			const int len = XLookupString(&ke, buf, static_cast<int>(sizeof(buf) - 1),
 				&dummy, nullptr);
-			if (len > 0) text.assign(buf, static_cast<std::size_t>(len));
+			if (len > 0) {
+				// XLookupString returns Latin-1 bytes; promote non-ASCII to UTF-8.
+				for (int i = 0; i < len; ++i) {
+					const unsigned char c = static_cast<unsigned char>(buf[i]);
+					if (c < 0x80) {
+						text.push_back(static_cast<char>(c));
+					} else {
+						text.push_back(static_cast<char>(0xC0 | (c >> 6)));
+						text.push_back(static_cast<char>(0x80 | (c & 0x3F)));
+					}
+				}
+			} else {
+				// No XIM: xdotool / synthetic input may expose a Unicode keysym
+				// directly even though XLookupString returns no Latin-1 bytes.
+				const KeySym sym = (dummy != NoSymbol) ? dummy : ks;
+				uint32_t cp = 0;
+				if (sym >= 0x01000000 && sym <= 0x0110FFFF) cp = static_cast<uint32_t>(sym - 0x01000000);
+				else if (sym >= 0x20 && sym <= 0x7E) cp = static_cast<uint32_t>(sym);
+				if (cp > 0) {
+					if (cp < 0x80) {
+						text.push_back(static_cast<char>(cp));
+					} else if (cp < 0x800) {
+						text.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+						text.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+					} else if (cp < 0x10000) {
+						text.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+						text.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+						text.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+					} else {
+						text.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+						text.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+						text.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+						text.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+					}
+				}
+			}
 			status = XLookupChars;
 		}
 		if (text.empty()) return;

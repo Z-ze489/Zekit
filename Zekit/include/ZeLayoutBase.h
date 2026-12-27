@@ -366,7 +366,10 @@ namespace Kit {
         mutable float    hintCacheForH_ = -1.0f;           /// < hintHeightFor() 结果缓存
         mutable bool     hintCacheHDW_ = false;            /// < heightDependsOnWidth() 结果缓存
         mutable bool     hintCacheHDWValid_ = false;       /// < 该缓存是否有效
-        mutable uint64_t hintCacheEpoch_ = 0;              /// < 缓存写入时的布局轮版本号
+        mutable uint64_t hintCacheEpoch_ = 0;              /// < hintWidth() 缓存写入时的布局轮版本号
+        mutable uint64_t hintCacheHEpoch_ = 0;             /// < hintHeight() 缓存写入时的布局轮版本号
+        mutable uint64_t hintCacheHDWEpoch_ = 0;           /// < heightDependsOnWidth() 缓存写入时的布局轮版本号
+        mutable uint64_t hintCacheForEpoch_ = 0;           /// < hintHeightFor() 缓存写入时的布局轮版本号
         mutable size_t   hintCacheChildCount_ = 0;         /// < 缓存写入时的子项数（增删检测）
 
         // —— L2：visibleChildrenBuf() 的复用缓冲（免分配收集）——
