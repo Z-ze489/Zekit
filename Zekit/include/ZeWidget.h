@@ -69,6 +69,12 @@ namespace Kit {
     uint64_t HitIndexEpochNow();
     void BumpHitIndexEpoch();
 
+    // Global measurement epoch: advanced only when every widget's natural-size
+    // measurement may change (theme, global style, DPI/font scale). Per-widget layout
+    // input changes invalidate that widget's own hint cache instead.
+    uint64_t MeasureEpochNow();
+    void BumpMeasureEpoch();
+
     // Widget base class.
 
     struct TooltipContent;   // Tooltip content (ZeTooltip.h) - forward declaration only,
@@ -1134,6 +1140,39 @@ namespace Kit {
         // See hintWidth.
         virtual float hintHeight() const { return prefHeight(); }
 
+        // Per-layout-round memoized hint queries: layout calls hintWidth/hintHeight several
+        // times per child in one round (restore, measure, place), and text measuring is
+        // expensive. The cache is keyed on the global layout epoch (advanced at every frame
+        // start and on layout-input changes) and cleared whenever this widget's own layout
+        // inputs change. Callers outside layout may keep calling the virtual hints directly.
+        float cachedHintWidth() const {
+            if (rejectIfMovedFrom(__func__)) return 0.0f;
+            const uint32_t ep = static_cast<uint32_t>(MeasureEpochNow());
+            if (hintMeasureEpoch_ != ep) {
+                hintMeasureEpoch_ = ep;
+                hintMeasureWValid_ = hintMeasureHValid_ = false;
+            }
+            if (hintMeasureWValid_) return hintMeasureW_;
+            hintMeasureW_ = hintWidth();
+            hintMeasureWValid_ = true;
+            return hintMeasureW_;
+        }
+        virtual void invalidateHintCache() const {
+            hintMeasureWValid_ = hintMeasureHValid_ = false;
+        }
+        float cachedHintHeight() const {
+            if (rejectIfMovedFrom(__func__)) return 0.0f;
+            const uint32_t ep = static_cast<uint32_t>(MeasureEpochNow());
+            if (hintMeasureEpoch_ != ep) {
+                hintMeasureEpoch_ = ep;
+                hintMeasureWValid_ = hintMeasureHValid_ = false;
+            }
+            if (hintMeasureHValid_) return hintMeasureH_;
+            hintMeasureH_ = hintHeight();
+            hintMeasureHValid_ = true;
+            return hintMeasureH_;
+        }
+
         // Returns the height needed under a given outer width (incl. padding/border); default forwards to hintHeight().
         // Vertical containers call this before layout for children with heightDependsOnWidth() == true.
         // availWidth is the outer width the parent plans to give this widget.
@@ -1335,7 +1374,7 @@ namespace Kit {
         // Marks this widget's style as user-set;
         // call from style setters. Window then skips theme overwrite at ATTACH (AddWidget),
         // but an explicit theme change (Window::SetTheme / dark-mode switch) still overwrites. Granularity is the whole widget, not per-field.
-        void markStyled() { styled_ = true; }
+        void markStyled() { styled_ = true; invalidateHintCache(); }
 
         // Notification hook when layout input changes (default empty). A "layout input" is any field that changes the PARENT's layout
         // result: size, min/max constraints, margin, flexGrow, alignSelf, visibility. After any of these changes, Widget notifies its DIRECT
@@ -1573,6 +1612,13 @@ namespace Kit {
         PaintFragment* paintCache_ = nullptr;   // This widget's own fragment cache (owned)
         mutable bool paintDirty_ = true;  // true = Paint must re-run this frame (mutable: repaint request is logically const)
         mutable bool paintTimed_ = false;  // Last recording scheduled a timed wake (cursor blink) -> never cached
+
+        // Per-layout-epoch hint measurement cache (see cachedHintWidth / cachedHintHeight).
+        mutable uint32_t hintMeasureEpoch_ = 0;
+        mutable float    hintMeasureW_ = 0.0f;
+        mutable float    hintMeasureH_ = 0.0f;
+        mutable bool     hintMeasureWValid_ = false;
+        mutable bool     hintMeasureHValid_ = false;
 
         // Storage for AddWidget value takeover; this widget owns the children's storage.
         // Must be declared AFTER children_: reverse-order destruction frees storage first, so children's

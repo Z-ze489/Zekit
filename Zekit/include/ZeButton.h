@@ -163,6 +163,18 @@ namespace Kit {
         std::string     iconPath_;                             /// < image path (empty = no icon)
         IconPosition    iconPos_ = IconPosition::Left;         /// < icon position relative to the text
         float           iconW_ = 0.0f, iconH_ = 0.0f;          /// < icon box size (0 = use original image size)
+
+        // Per-widget memo of contentBlockSize (see the .cpp).
+        void invalidateHintCache() const override {
+            Kit::Widget::invalidateHintCache();
+            contentCacheValid_ = false;
+        }
+        bool contentBlockSizeUncached(float& w, float& h) const;
+        mutable uint32_t contentCacheEpoch_ = 0;
+        mutable float    contentCacheW_ = 0.0f;
+        mutable float    contentCacheH_ = 0.0f;
+        mutable bool     contentCacheHas_ = false;
+        mutable bool     contentCacheValid_ = false;
         float           iconGap_ = 6.0f;                       /// < spacing between icon and text (pixels)
         BgImageDrawMode iconMode_ = BgImageDrawMode::Fit;      /// < icon scaling mode
         Color4f         iconTint_ = Color4f::White();          /// < icon tint (white = as-is)

@@ -486,8 +486,13 @@ namespace Kit {
 
     int FontRenderer::AdvanceOf(char32_t cp, unsigned int pxPhys) {
         SizeCache& bucket = caches_[pxPhys];
-        auto it = bucket.advances.find(cp);
-        if (it != bucket.advances.end()) return it->second;
+        if (cp < 128) {
+            const int cached = bucket.asciiAdv[cp];
+            if (cached != SizeCache::kAsciiUnknown) return cached;
+        } else {
+            auto it = bucket.advances.find(cp);
+            if (it != bucket.advances.end()) return it->second;
+        }
 
         EnsureFaceSize(pxPhys);
         int adv = 0;
@@ -496,7 +501,8 @@ namespace Kit {
             adv = f->advanceOf(cp);
             break;
         }
-        bucket.advances.emplace(cp, adv);
+        if (cp < 128) bucket.asciiAdv[cp] = adv;
+        else          bucket.advances.emplace(cp, adv);
         return adv;
     }
 
@@ -509,12 +515,19 @@ namespace Kit {
         const float s = (scale_ > 0.0f) ? scale_ : 1.0f;
         const unsigned int pxPhys = PhysicalSizeOf(px);
 
+        SizeCache& bucket = caches_[pxPhys];
         float penX = 0.0f;
         ftw::CodePointCursor cursor(utf8);
         char32_t cp = 0;
         while (cursor.next(cp)) {
             if (IsLayoutControl(cp)) continue;
-            penX += static_cast<float>(AdvanceOf(cp, pxPhys)) / s;
+            if (cp < 128) {
+                int adv = bucket.asciiAdv[cp];
+                if (adv == SizeCache::kAsciiUnknown) adv = AdvanceOf(cp, pxPhys);
+                penX += static_cast<float>(adv) / s;
+            } else {
+                penX += static_cast<float>(AdvanceOf(cp, pxPhys)) / s;
+            }
         }
         m.width = penX;
 

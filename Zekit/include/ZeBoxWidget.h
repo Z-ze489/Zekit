@@ -35,6 +35,8 @@ namespace Kit {
         BoxStyle& box() {
             static BoxStyle rejected;
             if (rejectIfMovedFrom(__func__)) return rejected;
+            // Direct mutation may change padding/border and therefore the measured size.
+            notifyLayoutInputChanged();
             return box_;
         }
         const BoxStyle& box() const {

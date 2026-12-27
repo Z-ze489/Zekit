@@ -274,6 +274,7 @@ namespace Kit {
         if (colorsCustom_)    next.colors = savedColors_;
 
         textStyle_ = std::move(next);
+        invalidateHintCache();
     }
 
     void TextWidget::contentRect(float& ox, float& oy, float& ow, float& oh) const {

@@ -348,6 +348,7 @@ namespace Kit {
         box_.hAlign = keepHA;
         box_.vAlign = keepVA;
         box_.tint = keepTint;
+        invalidateHintCache();
     }
 
     WidgetState BoxWidget::currentState() const {

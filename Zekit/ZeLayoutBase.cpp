@@ -99,6 +99,11 @@ namespace Kit {
         // Cached child-extent / leaf snapshot no longer describes the pending layout.
         childLeavesKnown_ = false;
         linearSpanAxis_ = 0;
+        hintCacheEpoch_ = 0;
+        hintCacheHEpoch_ = 0;
+        hintCacheHDWEpoch_ = 0;
+        hintCacheForEpoch_ = 0;
+        invalidateHintCache();
         BumpHitIndexEpoch();
 
         if (!laying_) {
@@ -121,6 +126,13 @@ namespace Kit {
         dirty_ = true;
         childLeavesKnown_ = false;
         linearSpanAxis_ = 0;
+        // This container's own measurement inputs changed: drop its hint caches. The
+        // cached per-child hints of untouched descendants stay valid.
+        hintCacheEpoch_ = 0;
+        hintCacheHEpoch_ = 0;
+        hintCacheHDWEpoch_ = 0;
+        hintCacheForEpoch_ = 0;
+        invalidateHintCache();
         PaintCacheAccess::MarkDirty(*this);
 
         if (Window* win = detail::ResolvePropagationWindow()) {
@@ -246,6 +258,42 @@ namespace Kit {
         return tallest + pad.top + pad.bottom;
     }
 
+    void LayoutBase::computeHintPair(float& outW, float& outH) const {
+        // Iterate children() directly (no visibleChildrenBuf copy) and measure both axes
+        // in one pass: hintWidth() and hintHeight() are requested back-to-back, and on a
+        // huge list the win is one memory pass over the children instead of two.
+        const std::vector<Widget*>& kids = children();
+        std::size_t count = 0;
+        float sumW = 0.0f, sumH = 0.0f;
+        float maxW = 0.0f, maxH = 0.0f;
+        for (Widget* c : kids) {
+            if (!c || !c->isVisible()) continue;
+            const Margin& m = c->margin();
+            const float cw = effectiveWidth(c) + m.left + m.right;
+            const float ch = effectiveHeight(c) + m.top + m.bottom;
+            sumW += cw;
+            sumH += ch;
+            if (cw > maxW) maxW = cw;
+            if (ch > maxH) maxH = ch;
+            ++count;
+        }
+        const float innerW = padding_.left + padding_.right;
+        const float innerH = padding_.top + padding_.bottom;
+        if (style_.direction == FlexDirection::Row) {
+            outW = ((count > 0) ? sumW + style_.columnGap * static_cast<float>(count - 1) : 0.0f) + innerW;
+            outH = maxH + innerH;
+        } else {
+            outW = maxW + innerW;
+            outH = ((count > 0) ? sumH + style_.rowGap * static_cast<float>(count - 1) : 0.0f) + innerH;
+        }
+        const uint64_t ep = LayoutEpochNow();
+        hintCacheEpoch_ = ep;
+        hintCacheHEpoch_ = ep;
+        hintCacheChildCount_ = kids.size();
+        hintCacheW_ = outW;
+        hintCacheH_ = outH;
+    }
+
     float LayoutBase::hintWidth() const {
         if (rejectIfMovedFrom(__func__)) return 0.0f;
         // L1：记忆化短路——本布局轮（版本号 + 子项数）内已测过且输入未变则直接复用。
@@ -255,31 +303,9 @@ namespace Kit {
             && hintCacheW_ >= 0.0f) {
             return hintCacheW_;
         }
-
-        const std::span<Widget*> items = visibleChildrenBuf();
-        const float inner = padding_.left + padding_.right;
-
-        float result = inner;
-        if (!items.empty()) {
-            if (style_.direction == FlexDirection::Row) {
-                float sum = 0.0f;
-                for (Widget* c : items) sum += effectiveWidth(c) + c->margin().left + c->margin().right;
-                sum += style_.columnGap * static_cast<float>(items.size() - 1);
-                result = sum + inner;
-            } else {
-                float widest = 0.0f;
-                for (Widget* c : items) {
-                    const Margin& m = c->margin();
-                    widest = std::max(widest, effectiveWidth(c) + m.left + m.right);
-                }
-                result = widest + inner;
-            }
-        }
-
-        hintCacheEpoch_ = ep;
-        hintCacheChildCount_ = children().size();
-        hintCacheW_ = result;
-        return result;
+        float w = 0.0f, h = 0.0f;
+        computeHintPair(w, h);
+        return w;
     }
 
     float LayoutBase::hintHeight() const {
@@ -290,31 +316,9 @@ namespace Kit {
             && hintCacheH_ >= 0.0f) {
             return hintCacheH_;
         }
-
-        const std::span<Widget*> items = visibleChildrenBuf();
-        const float inner = padding_.top + padding_.bottom;
-
-        float result = inner;
-        if (!items.empty()) {
-            if (style_.direction == FlexDirection::Column) {
-                float sum = 0.0f;
-                for (Widget* c : items) sum += effectiveHeight(c) + c->margin().top + c->margin().bottom;
-                sum += style_.rowGap * static_cast<float>(items.size() - 1);
-                result = sum + inner;
-            } else {
-                float tallest = 0.0f;
-                for (Widget* c : items) {
-                    const Margin& m = c->margin();
-                    tallest = std::max(tallest, effectiveHeight(c) + m.top + m.bottom);
-                }
-                result = tallest + inner;
-            }
-        }
-
-        hintCacheHEpoch_ = ep;
-        hintCacheChildCount_ = children().size();
-        hintCacheH_ = result;
-        return result;
+        float w = 0.0f, h = 0.0f;
+        computeHintPair(w, h);
+        return h;
     }
 
     bool LayoutBase::heightDependsOnWidth() const {
@@ -503,7 +507,28 @@ namespace Kit {
 
         for (Widget* c : items) LayoutAccess::RestorePref(*c);
 
-        if (vertical) measureWidthDependentHeights();
+        // Capture each child's effective size once (and, for vertical layouts, fold the
+        // width-dependent height measurement into the same pass).
+        effW_.resize(items.size());
+        effH_.resize(items.size());
+        if (vertical) {
+            measuredH_.clear();
+            const float fillW = contentAvailableW();
+            for (size_t i = 0; i < items.size(); ++i) {
+                Widget* c = items[i];
+                if (c->prefHeight() <= 0.0f && c->heightDependsOnWidth()) {
+                    const float marginX = c->margin().left + c->margin().right;
+                    measuredH_[c] = c->hintHeightFor(fillW - marginX);
+                }
+                effW_[i] = effectiveWidth(c);
+                effH_[i] = effectiveHeight(c);
+            }
+        } else {
+            for (size_t i = 0; i < items.size(); ++i) {
+                effW_[i] = effectiveWidth(items[i]);
+                effH_[i] = effectiveHeight(items[i]);
+            }
+        }
 
         const float availW = contentAvailableW();
         const float availH = contentAvailableH();
@@ -513,20 +538,10 @@ namespace Kit {
         const float crossLen = vertical ? availW : availH;
         const float mainGap  = vertical ? style_.rowGap : style_.columnGap;
 
-        auto mainSize  = [&](Widget* c) -> float {
-            const Margin& m = c->margin();
-            return vertical ? (effectiveHeight(c) + m.top + m.bottom)
-                            : (effectiveWidth(c)  + m.left + m.right);
-        };
-        auto crossSize = [&](Widget* c) -> float {
-            return vertical ? effectiveWidth(c) : effectiveHeight(c);
-        };
-        auto actualCrossSize = [&](Widget* c) -> float {
-            return vertical ? c->width() : c->height();
-        };
-        auto setCrossSize = [&](Widget* c, float v) {
-            if (vertical) LayoutAccess::SetActual(*c, v, c->height());
-            else          LayoutAccess::SetActual(*c, c->width(), v);
+        auto mainSize  = [&](size_t i) -> float {
+            const Margin& m = items[i]->margin();
+            return vertical ? (effH_[i] + m.top + m.bottom)
+                            : (effW_[i] + m.left + m.right);
         };
         auto crossStartMargin = [&](Widget* c) -> float {
             return vertical ? c->margin().left : c->margin().top;
@@ -544,14 +559,13 @@ namespace Kit {
             return (vertical ? c->prefHeight() : c->prefWidth()) <= 0.0f;
         };
         std::vector<size_t> expanders;
-        for (size_t i = 0; i < items.size(); ++i)
-            if (isViewport(items[i])) expanders.push_back(i);
-
         float totalMain = 0.0f;
         float growTotal = 0.0f;
         for (size_t i = 0; i < items.size(); ++i) {
-            growTotal += items[i]->flexGrow();
-            if (!isViewport(items[i])) totalMain += mainSize(items[i]);
+            Widget* c = items[i];
+            growTotal += c->flexGrow();
+            if (isViewport(c)) expanders.push_back(i);
+            else               totalMain += mainSize(i);
         }
         if (!items.empty()) totalMain += mainGap * static_cast<float>(items.size() - 1);
 
@@ -600,7 +614,9 @@ namespace Kit {
 
             freeLen = remaining;
         }
-        else if (freeLen < 0.0f) {
+        else if (freeLen < 0.0f && (growTotal > 0.0f || !vertical)) {
+            // Vertical layouts only shrink flexGrow children here; skip the scan when
+            // none exist.
             std::vector<size_t> victims;
             for (size_t i = 0; i < items.size(); ++i) {
                 const bool elastic = items[i]->flexGrow() > 0.0f;
@@ -616,7 +632,7 @@ namespace Kit {
                 std::vector<float> want(n, 0.0f), floorV(n, 0.0f);
                 for (size_t k = 0; k < n; ++k) {
                     const size_t idx = victims[k];
-                    want[k] = vertical ? effectiveHeight(items[idx]) : effectiveWidth(items[idx]);
+                    want[k] = vertical ? effH_[idx] : effW_[idx];
                     const float mn = vertical ? items[idx]->minHeight() : items[idx]->minWidth();
                     floorV[k] = (mn > 0.0f) ? mn : 0.0f;
                 }
@@ -673,8 +689,7 @@ namespace Kit {
                 if (mn > 0.0f) target = std::max(target, mn);
                 if (mx > 0.0f) target = std::min(target, mx);
 
-                const float natural = vertical ? effectiveHeight(items[idx])
-                                               : effectiveWidth(items[idx]);
+                const float natural = vertical ? effH_[idx] : effW_[idx];
                 growExtra[idx] = target - natural;
                 left -= give;
             }
@@ -688,12 +703,18 @@ namespace Kit {
 
         if (!vertical) {
             measuredH_.clear();
+            bool anyMeasured = false;
             for (size_t i = 0; i < items.size(); ++i) {
                 Widget* c = items[i];
                 if (!c->heightDependsOnWidth() || c->prefWidth() > 0.0f) continue;
-                const float w = effectiveWidth(c) + growExtra[i];
+                const float w = effW_[i] + growExtra[i];
                 if (w <= 0.0f) continue;
                 measuredH_[c] = c->hintHeightFor(w);
+                anyMeasured = true;
+            }
+            if (anyMeasured) {
+                for (size_t i = 0; i < items.size(); ++i)
+                    effH_[i] = effectiveHeight(items[i]);
             }
         }
 
@@ -720,36 +741,36 @@ namespace Kit {
             }
             const float spanStart = cursor;
 
-            const float mainSpan = mainSize(c);
+            const float wantMain = vertical ? effH_[i] : effW_[i];
+            const float wantCross = vertical ? effW_[i] : effH_[i];
+            const float mainSpan = wantMain + (vertical ? (m.top + m.bottom)
+                                                        : (m.left + m.right));
             const float mainGrow = growExtra[i];
 
-            const float wantMain = vertical ? effectiveHeight(c) : effectiveWidth(c);
-            float applied = 0.0f;
+            // Final size on both axes, written back once instead of the previous two
+            // separate SetActual calls (main axis first, cross axis after Stretch).
+            const float curW = c->width(), curH = c->height();
+            float newW = curW, newH = curH;
+            bool writeMain = false;
             if (mainGrow != 0.0f) {
                 const float target = std::max(wantMain + mainGrow, 0.0f);
-                if (vertical) LayoutAccess::SetActual(*c, c->width(), target);
-                else          LayoutAccess::SetActual(*c, target, c->height());
-                applied = (vertical ? c->height() : c->width()) - wantMain;
+                if (vertical) newH = target; else newW = target;
+                writeMain = true;
             }
             else if (wantMain > 0.0f) {
-                if (vertical) LayoutAccess::SetActual(*c, c->width(), wantMain);
-                else          LayoutAccess::SetActual(*c, wantMain, c->height());
-                applied = (vertical ? c->height() : c->width()) - wantMain;
+                if (vertical) newH = wantMain; else newW = wantMain;
+                writeMain = true;
             }
 
             const float cStartM = crossStartMargin(c);
             const float cEndM   = crossEndMargin(c);
             const AlignItems align = effectiveAlign(c);
             float crossPos = 0.0f, crossSz = 0.0f;
-            alignCrossAxis(align, crossLen, crossSize(c), crossPos, crossSz);
-
-            const float mainPos = cursor + (vertical ? m.top : m.left);
-            if (vertical) LayoutAccess::SetActualPosition(*c, cx + crossPos + cStartM, mainPos);
-            else          LayoutAccess::SetActualPosition(*c, mainPos, cy + crossPos + cStartM);
+            alignCrossAxis(align, crossLen, wantCross, crossPos, crossSz);
 
             if (align == AlignItems::Stretch) {
                 const float wanted = std::max(crossLen - cStartM - cEndM, 0.0f);
-                if (wanted != crossSize(c)) {
+                if (wanted != wantCross) {
                     // 交叉轴 Stretch 会覆盖用户显式设置的交叉轴尺寸（pref）：
                     // 只提示一次，避免每轮布局刷屏；不改变布局结果（仍按 wanted 拉伸）。
                     const float prefCross = vertical ? c->prefWidth() : c->prefHeight();
@@ -778,11 +799,25 @@ namespace Kit {
                             if (demangled) std::free(demangled);
                         }
                     }
-                    setCrossSize(c, wanted);
+                    if (vertical) newW = wanted; else newH = wanted;
                 }
             }
+
+            if (newW != curW || newH != curH)
+                LayoutAccess::SetActual(*c, newW, newH);
+
+            // Read back the clamped result: applied main delta drives the cursor, and a
+            // Stretch child's clamped cross size feeds the content extent.
+            const float actualMain = vertical ? c->height() : c->width();
+            const float applied = writeMain ? (actualMain - wantMain) : 0.0f;
+
+            const float mainPos = cursor + (vertical ? m.top : m.left);
+            if (vertical) LayoutAccess::SetActualPosition(*c, cx + crossPos + cStartM, mainPos);
+            else          LayoutAccess::SetActualPosition(*c, mainPos, cy + crossPos + cStartM);
+
             const float actualCross = (align == AlignItems::Stretch)
-                ? actualCrossSize(c) : crossSz;
+                ? (vertical ? c->width() : c->height())
+                : crossSz;
 
             maxCross = std::max(maxCross, crossPos + cStartM + actualCross + cEndM);
             cursor += mainSpan + applied + step;

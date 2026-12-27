@@ -1,6 +1,8 @@
 #pragma once
+#include <array>
 #include <atomic>
 #include <condition_variable>
+#include <climits>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -165,11 +167,22 @@ namespace Kit {
 
         /// @brief Glyph cache for one font size (codepoint -> uploaded glyph texture)
         struct SizeCache {
+            /// @brief Sentinel for "ASCII advance not computed yet".
+            static constexpr int kAsciiUnknown = INT_MIN;
+
             std::unordered_map<char32_t, GlyphTex> glyphs;
 
             /// @brief Codepoint -> advance (metrics cache, independent of bitmaps)
             /// MeasureText reads this cache and never triggers rasterization; keep it populated before layout queries.
             std::unordered_map<char32_t, int> advances;
+
+            /// @brief Direct-mapped cache for ASCII advances (the hot path of text measuring);
+            /// avoids two hash lookups per character.
+            std::array<int, 128> asciiAdv = [] {
+                std::array<int, 128> a;
+                a.fill(kAsciiUnknown);
+                return a;
+            }();
         };
 
         /// @brief Glyph cache bucketed by font size, so multiple font sizes coexist library-wide.

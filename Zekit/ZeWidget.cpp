@@ -38,6 +38,7 @@ namespace Kit {
         // 全量重绘代次：独立于脏标记代次，只增不减。RequestRedraw/invalidateAllPaint 推进它，
         // 不再遍历整树标脏；下一帧 PaintEnv 携带新代次，fragment 对比不一致即重新录制。
         std::atomic<std::uint64_t> g_paintAllEpoch{ 1 };
+        std::atomic<std::uint64_t> g_measureEpoch{ 1 };
 
         // Shared de-duplication for one-shot defense diagnostics (thread-safe).
         std::mutex& DefenseLogMutex() {
@@ -81,6 +82,14 @@ namespace Kit {
 
     void BumpPaintDirtyEpoch() {
         g_paintDirtyEpoch.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    uint64_t MeasureEpochNow() {
+        return g_measureEpoch.load(std::memory_order_relaxed);
+    }
+
+    void BumpMeasureEpoch() {
+        g_measureEpoch.fetch_add(1, std::memory_order_relaxed);
     }
 
     uint64_t PaintAllEpochNow() {
@@ -859,6 +868,9 @@ namespace Kit {
         if (rejectIfMovedFrom(__func__)) return;
         paintDirty_ = true;
         BumpPaintDirtyEpoch();
+        // Any visual/style setter going through here may have changed a hint input;
+        // invalidate this widget's cached measurement.
+        invalidateHintCache();
         if (Window* w = window()) w->requestFrameOnly(this);
     }
 
@@ -866,6 +878,7 @@ namespace Kit {
         if (rejectIfMovedFrom(__func__)) return;
         paintDirty_ = true;
         BumpPaintDirtyEpoch();
+        invalidateHintCache();
     }
 
     void Widget::noteHoverResync() const {
@@ -1242,6 +1255,8 @@ namespace Kit {
         // changes (see EnsureLayout / the geometry setters), not by layout-input hints.
         if (parent_ && !parent_->performingLayout()) parent_->OnLayoutInputChanged();
         --ctx.depth;
+        if (!(parent_ && parent_->performingLayout()))
+            invalidateHintCache();
         if (outermost) {
             ctx.win = nullptr;
             ctx.origin = nullptr;
@@ -1398,13 +1413,13 @@ namespace Kit {
         if (prefW_ > 0.0f) {
             w_ = prefW_;
         } else {
-            const float hw = hintWidth();
+            const float hw = cachedHintWidth();
             w_ = (hw > 0.0f) ? hw : defaultW_;
         }
         if (prefH_ > 0.0f) {
             h_ = prefH_;
         } else {
-            const float hh = hintHeight();
+            const float hh = cachedHintHeight();
             h_ = (hh > 0.0f) ? hh : defaultH_;
         }
         clampSize();
@@ -1425,10 +1440,16 @@ namespace Kit {
     }
 
     void Widget::restorePrefSize() {
-        const float pw = prefW_ > 0.0f ? prefW_
-            : (hintWidth()  > 0.0f ? hintWidth()  : defaultW_);
-        const float ph = prefH_ > 0.0f ? prefH_
-            : (hintHeight() > 0.0f ? hintHeight() : defaultH_);
+        float pw = prefW_;
+        if (pw <= 0.0f) {
+            const float hw = cachedHintWidth();
+            pw = (hw > 0.0f) ? hw : defaultW_;
+        }
+        float ph = prefH_;
+        if (ph <= 0.0f) {
+            const float hh = cachedHintHeight();
+            ph = (hh > 0.0f) ? hh : defaultH_;
+        }
         w_ = pw;
         h_ = ph;
         clampSize();

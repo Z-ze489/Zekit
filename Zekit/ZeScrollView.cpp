@@ -308,7 +308,7 @@ namespace Kit {
                 h = c->hintHeightFor(innerW - m.left - m.right);
             }
             else {
-                h = c->hintHeight();
+                h = c->cachedHintHeight();
             }
 
             sum += h + m.top + m.bottom;

@@ -133,6 +133,27 @@ namespace Kit {
     }
 
     bool Button::contentBlockSize(float& w, float& h) const {
+        // Memoized per layout round: hintWidth() and hintHeight() both query the block
+        // size, and text measuring is the dominant cost of a huge button list.
+        const uint32_t ep = static_cast<uint32_t>(MeasureEpochNow());
+        if (contentCacheEpoch_ != ep) {
+            contentCacheEpoch_ = ep;
+            contentCacheValid_ = false;
+        }
+        if (contentCacheValid_) {
+            w = contentCacheW_;
+            h = contentCacheH_;
+            return contentCacheHas_;
+        }
+        const bool has = contentBlockSizeUncached(w, h);
+        contentCacheW_ = w;
+        contentCacheH_ = h;
+        contentCacheHas_ = has;
+        contentCacheValid_ = true;
+        return has;
+    }
+
+    bool Button::contentBlockSizeUncached(float& w, float& h) const {
         const FontDesc& font = textStyle_.font;
 
         bool hasText = !text_.empty();

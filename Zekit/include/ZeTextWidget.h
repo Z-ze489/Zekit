@@ -39,6 +39,8 @@ namespace Kit {
         TextStyle& textStyle() {
             static TextStyle rejected;
             if (rejectIfMovedFrom(__func__)) return rejected;
+            // Direct mutation may change the measured size; propagate like a setter.
+            notifyLayoutInputChanged();
             return textStyle_;
         }
         const TextStyle& textStyle() const {

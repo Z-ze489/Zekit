@@ -708,21 +708,24 @@ namespace Kit {
 
         static constexpr const char* kAutoTooltipName = "__zekit_auto_tooltip";
         Widget* m_tipTarget = nullptr;
+        // Cached auto-tooltip widget (owned by the window tree). Kept in sync by
+        // DetachWidget; avoids a full-tree FindWidgetDeep search on every hover update.
+        Tooltip* m_autoTooltip = nullptr;
         int     m_tipDelay = 400;
         bool    m_tipEnabled = true;
 
         Tooltip* findAutoTooltip() {
-            if (!m_ownerWindow) return nullptr;
-            return m_ownerWindow->FindWidgetDeep<Tooltip>(kAutoTooltipName);
+            return m_autoTooltip;
         }
 
         Tooltip* ensureAutoTooltip() {
             if (!m_ownerWindow) return nullptr;
-            if (Tooltip* t = findAutoTooltip()) return t;
+            if (m_autoTooltip) return m_autoTooltip;
             Tooltip fresh;
             fresh.SetObjectName(kAutoTooltipName);
             fresh.SetShowDelay(0);
             Tooltip& placed = m_ownerWindow->AddWidget(std::move(fresh));
+            m_autoTooltip = &placed;
             return &placed;
         }
 
@@ -1664,6 +1667,7 @@ namespace Kit {
             ++m_themeEpoch;
             // L1：主题切换会重新注入字体/样式，文本测量结果可能改变 → hint 缓存失效
             BumpLayoutEpoch();
+            BumpMeasureEpoch();
 
             if (Plat::TraceTheme())
                 ZEKIT_LOGD("theme",
@@ -1839,10 +1843,9 @@ namespace Kit {
             if (m_ownerWindow && m_drag.active)
                 m_ownerWindow->tickWidgetDragAutoScroll();
 
-            // L1：新布局轮开始——推进全局版本号，使上一轮的 hint 测量缓存统一失效。
-            // 这是保守兜底：即使个别内容变化点漏标，缓存也只会多活一帧而非永久卡旧尺寸；
-            // 帧内（布局稳定期）的多次查询则共享本轮缓存，O(n²)→O(n)。
-            BumpLayoutEpoch();
+            // Hint caches are invalidated per node (layout-input propagation, style
+            // setters, theme/DPI changes) instead of globally every frame: a frame that
+            // lays out a huge list after one row changed only re-measures that row.
 
             // L3：帧前统一处理——把上行传播去抖后延迟的布局回调一次性触发。
             // 回调里改树会重新登记，循环直到收敛（此时无树遍历在途，回调内改树安全）。
@@ -2025,6 +2028,7 @@ namespace Kit {
                 // L1：DPI/缩放变化——所有文本测量结果改变，hint 缓存失效
                 m_lastFontScale = fontScale;
                 BumpLayoutEpoch();
+                BumpMeasureEpoch();
             }
             m_fontRenderer.SetScale(fontScale);
 
@@ -4127,6 +4131,7 @@ namespace Kit {
             m_impl->m_pressValid = false;
         }
         if (m_impl->m_tipTarget == p) m_impl->m_tipTarget = nullptr;
+        if (m_impl->m_autoTooltip == p) m_impl->m_autoTooltip = nullptr;
         if (m_impl->m_touchTarget == p) m_impl->m_touchTarget = nullptr;
         if (m_impl->m_fileDropWidget == p) m_impl->m_fileDropWidget = nullptr;
         if (m_impl->m_dropCand == p) m_impl->m_dropCand = nullptr;
@@ -4169,6 +4174,7 @@ namespace Kit {
             m_impl->m_pressValid = false;
         }
         if (m_impl->m_tipTarget && inSubtree(m_impl->m_tipTarget)) m_impl->m_tipTarget = nullptr;
+        if (m_impl->m_autoTooltip && inSubtree(m_impl->m_autoTooltip)) m_impl->m_autoTooltip = nullptr;
         if (m_impl->m_touchTarget && inSubtree(m_impl->m_touchTarget)) m_impl->m_touchTarget = nullptr;
         if (m_impl->m_fileDropWidget && inSubtree(m_impl->m_fileDropWidget)) m_impl->m_fileDropWidget = nullptr;
         if (m_impl->m_dropCand && inSubtree(m_impl->m_dropCand)) m_impl->m_dropCand = nullptr;
@@ -4348,6 +4354,7 @@ namespace Kit {
         ++m_impl->m_themeEpoch;
         // L1：全局样式/主题再注入可能改变字体等测量输入 → hint 缓存失效
         BumpLayoutEpoch();
+        BumpMeasureEpoch();
 
         for (Widget* w : m_impl->m_widgets)
             if (w) applyThemeToAll(*w);
@@ -4367,6 +4374,7 @@ namespace Kit {
         ++m_impl->m_themeEpoch;
         // L1：子树样式再注入可能改变字体等测量输入 → hint 缓存失效
         BumpLayoutEpoch();
+        BumpMeasureEpoch();
         applyThemeToAll(root);
 
         m_impl->frameAfterInput();
@@ -5975,6 +5983,7 @@ namespace Kit {
         m_impl->m_pressed = nullptr;
         m_impl->m_focused = nullptr;
         m_impl->m_tipTarget = nullptr;
+        m_impl->m_autoTooltip = nullptr;
         m_impl->m_touchTarget = nullptr;
         m_impl->m_fileDropWidget = nullptr;
         m_impl->m_dropCand = nullptr;

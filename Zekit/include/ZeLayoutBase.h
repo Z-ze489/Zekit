@@ -243,6 +243,9 @@ namespace Kit {
         /// @brief List of visible child widgets (arrangement skips hidden items)
         std::vector<Widget*> visibleChildren() const;
 
+        /// @brief Measures the container along both axes in one pass (fills both hint caches).
+        void computeHintPair(float& outW, float& outH) const;
+
         /// @brief visibleChildren() 的免分配版本：把可见子项写入内部复用缓冲并返回视图。
         /// @return 指向内部缓冲的 span；下一次调用（含任何内部测量）会覆盖内容，请勿跨调用持有。
         /// @note 库内所有布局算法已改走此入口（每轮布局省去多次堆分配）；
@@ -256,7 +259,7 @@ namespace Kit {
         /// @note Virtual; ScrollView overrides it to inject height re-measured once width is known.
         virtual float effectiveWidth(const Widget* c) const {
             const float p = c->prefWidth();
-            return p > 0.0f ? p : std::max(c->hintWidth(), 0.0f);
+            return p > 0.0f ? p : std::max(c->cachedHintWidth(), 0.0f);
         }
 
         /// @brief The child's effective height: use pref if the user set it, otherwise ask hint.
@@ -270,7 +273,7 @@ namespace Kit {
             auto it = measuredH_.find(c);
             if (it != measuredH_.end()) return std::max(it->second, 0.0f);
 
-            return std::max(c->hintHeight(), 0.0f);
+            return std::max(c->cachedHintHeight(), 0.0f);
         }
 
         /// @brief Gets the child's desired main-axis length by main-axis direction, including both margins.
@@ -337,6 +340,11 @@ namespace Kit {
         // whether the pass actually moved/resized anything (no hit-index rebuild when not).
         struct ChildGeom { float x, y, w, h; };
         std::vector<ChildGeom> prevChildGeom_;
+
+        // Per-item effective sizes captured once per linear layout (avoids re-measuring
+        // children in the place loop).
+        std::vector<float> effW_;
+        std::vector<float> effH_;
 
         // Cached linear-layout child extents (see linearSpans / visibleLinearRange).
         std::vector<LinearSpan> linearSpans_;
