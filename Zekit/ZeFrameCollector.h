@@ -271,6 +271,8 @@ namespace Kit {
         // (the normal case) every append path takes the original zero-overhead route.
         void PushTransform(float originX, float originY,
                            float scaleX, float scaleY, float rotationRadians);
+        /// @brief Pushes a pure translation (used by scroll views); cheap per-vertex path.
+        void PushTranslate(float dx, float dy);
         void PopTransform();
         bool HasTransform() const { return xfDepth_ > 0; }
         bool HasRotation() const {
@@ -330,6 +332,7 @@ namespace Kit {
             float a = 1.f, b = 0.f, c = 0.f, d = 1.f;
             float tx = 0.f, ty = 0.f;
             bool rotated = false;
+            bool translationOnly = false;
         };
         static constexpr int kMaxTransformDepth = 16;
         Xf2D xfStack_[kMaxTransformDepth] = {};

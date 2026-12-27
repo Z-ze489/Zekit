@@ -120,6 +120,15 @@ namespace Kit {
         // Clip region: clips to the visible area, not the content area; out-of-bounds children are clipped.
         bool clipChildrenRect(float& x, float& y, float& w, float& h) const override;
 
+        // Scroll offset is applied to children as a paint/hit translation; child layout
+        // coordinates stay stable, so scrolling never relayouts the content tree.
+        bool childContentOffset(float& dx, float& dy) const override {
+            if (rejectIfMovedFrom(__func__)) { dx = 0.0f; dy = 0.0f; return true; }
+            dx = effScrollX_;
+            dy = effScrollY_;
+            return true;
+        }
+
         void DoLayout() override;
 
         /// @brief Describes the scroll bar (track + thumb); position is computed from `scroll*_ / maxScroll*_`

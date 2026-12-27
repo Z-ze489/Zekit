@@ -141,6 +141,7 @@ namespace Kit {
         it.bornMs = detail::NowMs();
         it.durationMs = durationMs;
         items_.push_back(std::move(it));
+        BumpHitIndexEpoch();
 
         playSound(level);
 
@@ -169,6 +170,7 @@ namespace Kit {
         if (rejectIfMovedFrom(__func__)) return;
         if (items_.empty()) return;
         items_.clear();
+        BumpHitIndexEpoch();
         syncOverlay();
         requestRepaint();
     }
@@ -370,6 +372,7 @@ namespace Kit {
         const std::size_t itemIdx = visualToItemIndex(idx);
         if (itemIdx >= items_.size()) return;
         items_.erase(items_.begin() + static_cast<std::ptrdiff_t>(itemIdx));
+        BumpHitIndexEpoch();
         hoverRow_ = -1;
         hoverClose_ = false;
         pressedCloseRow_ = -1;

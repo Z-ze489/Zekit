@@ -222,6 +222,7 @@ namespace Kit {
         dragging_ = false;
         dragZone_ = Zone::None;
         open_ = true;
+        BumpHitIndexEpoch();
         showPopupOverlay();
         requestRepaint();
     }
@@ -229,6 +230,7 @@ namespace Kit {
     void ColorPicker::closePopup() {
         if (!open_) return;
         open_ = false;
+        BumpHitIndexEpoch();
         popupPressedInFace_ = false;
         dragging_ = false;
         dragZone_ = Zone::None;

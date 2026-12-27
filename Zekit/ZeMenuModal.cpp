@@ -170,6 +170,7 @@ namespace Kit {
         }
 
         open_ = true;
+        BumpHitIndexEpoch();
         anchorX_ = x;
         anchorY_ = y;
         highlight_ = -1;
@@ -204,6 +205,7 @@ namespace Kit {
         if (!open_) return;
 
         open_ = false;
+        BumpHitIndexEpoch();
         highlight_ = -1;
         hoverRow_ = -1;
         pressedItem_ = -1;

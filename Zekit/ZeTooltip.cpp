@@ -214,6 +214,7 @@ namespace Kit {
         sizeBubble(cw, ch);
 
         visible_ = true;
+        BumpHitIndexEpoch();
         shownTarget_ = nullptr;
         shownAtMs_ = detail::NowMs();
         fade_ = (fadeMs_ > 0) ? 0.0f : 1.0f;
@@ -244,6 +245,7 @@ namespace Kit {
         }
 
         visible_ = false;
+        BumpHitIndexEpoch();
         shownTarget_ = nullptr;
         fade_ = 1.0f;
         hideNativePopup();
@@ -260,6 +262,7 @@ namespace Kit {
 
         if (visible_) {
             visible_ = false;
+            BumpHitIndexEpoch();
             shownTarget_ = nullptr;
             hideNativePopup();
         }
@@ -282,6 +285,7 @@ namespace Kit {
 
         if (visible_) {
             visible_ = false;
+            BumpHitIndexEpoch();
             shownTarget_ = nullptr;
             hideNativePopup();
         }
@@ -568,6 +572,7 @@ namespace Kit {
         anchorY_ = ay;
         arrowDir_ = arrow;
         visible_ = true;
+        BumpHitIndexEpoch();
         shownTarget_ = &target;
         shownAtMs_ = detail::NowMs();
         fade_ = (fadeMs_ > 0) ? 0.0f : 1.0f;

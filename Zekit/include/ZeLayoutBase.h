@@ -150,6 +150,26 @@ namespace Kit {
         /// @note See `Widget::arrangesChildren` and `Widget::reportMisplacedChild`.
         bool arrangesChildren() const override { return true; }
 
+        /// @brief True only when children are laid out by this container and the last layout pass
+        ///        verified that none of the children has children of its own.
+        bool childrenLeafOnly() const override { return childLeavesKnown_ && childrenAreLeaves_; }
+
+        /// @brief True while this container is executing its DoLayout pass.
+        bool performingLayout() const override { return laying_; }
+
+        /// @brief Child extents along the main axis from the last linear layout, aligned with
+        ///        children() in layout (unscrolled) coordinates. Used by paint to skip the
+        ///        offscreen part of huge linear lists.
+        struct LinearSpan { float start = 0.0f; float end = 0.0f; };
+        /// @return 0 = not available, 1 = vertical (Y), 2 = horizontal (X)
+        int linearSpanAxis() const { return linearSpanAxis_; }
+        const std::vector<LinearSpan>& linearSpans() const { return linearSpans_; }
+
+        /// @brief Restricts [begin, end) over children() to children intersecting the main-axis
+        ///        interval [lo, hi] using the cached linear spans; falls back to the full range
+        ///        when the spans do not match the current child list.
+        void visibleLinearRange(float lo, float hi, std::size_t& begin, std::size_t& end) const;
+
         /// @brief Arrangement result: content-area width (the maximum width occupied by children)
         float contentWidth() const {
             if (rejectIfMovedFrom(__func__)) return 0.0f;
@@ -312,6 +332,16 @@ namespace Kit {
         // Scroll offset added to child start positions when placing; always 0 for ordinary layouts, used by ScrollView.
         float scrollOffsetX_ = 0.0f;
         float scrollOffsetY_ = 0.0f;
+
+        // Cached linear-layout child extents (see linearSpans / visibleLinearRange).
+        std::vector<LinearSpan> linearSpans_;
+        int   linearSpanAxis_ = 0;      // 0 = none, 1 = vertical, 2 = horizontal
+
+        // "Every direct child has no children" snapshot from the last layout round.
+        // Lets Window skip recursive setup walks into huge leaf lists; reset whenever
+        // layout input changes so a newly attached grandchild can never be skipped.
+        bool  childLeavesKnown_ = false;
+        bool  childrenAreLeaves_ = true;
 
         // Dirty flag
         bool  dirty_ = true;

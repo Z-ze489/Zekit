@@ -152,6 +152,7 @@ namespace Kit {
     void Drawer::Open() {
         if (open_) return;
         open_ = true;
+        BumpHitIndexEpoch();
         SetVisible(true);
         // An open drawer is a floating-layer focus target (isFocusTarget() == open_):
         // take keyboard focus so Esc / key events reach OnKeyPress instead of staying
@@ -165,6 +166,7 @@ namespace Kit {
     void Drawer::Close() {
         if (!open_) return;
         open_ = false;
+        BumpHitIndexEpoch();
         SetVisible(false);
         hoverClose_ = false;
         pressedClose_ = false;

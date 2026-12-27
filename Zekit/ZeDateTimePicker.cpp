@@ -206,6 +206,7 @@ namespace Kit {
         shownMonth_ = value_.month;
         hover_ = Hit{};
         open_ = true;
+        BumpHitIndexEpoch();
         showPopupOverlay();
         requestRepaint();
     }
@@ -213,6 +214,7 @@ namespace Kit {
     void DateTimePicker::closePopup() {
         if (!open_) return;
         open_ = false;
+        BumpHitIndexEpoch();
         popupPressedInFace_ = false;
         pressedInPopup_ = false;
         hover_ = Hit{};

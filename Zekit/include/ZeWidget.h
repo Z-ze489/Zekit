@@ -61,6 +61,14 @@ namespace Kit {
     ///       漏调不会永久卡旧尺寸——每帧布局轮开始会自动推进一次兜底。
     void BumpLayoutEpoch();
 
+    // =========================================================================
+    // Hit-index epoch (internal): advanced whenever widget geometry, visibility,
+    // tree structure or layout results change. Scroll offsets do NOT advance it
+    // (the hit index partitions entries by scroll context instead).
+    // =========================================================================
+    uint64_t HitIndexEpochNow();
+    void BumpHitIndexEpoch();
+
     // Widget base class.
 
     struct TooltipContent;   // Tooltip content (ZeTooltip.h) - forward declaration only,
@@ -160,6 +168,11 @@ namespace Kit {
         // Used by addWidgetValue to report misplaced children at runtime.
         virtual bool arrangesChildren() const { return false; }
 
+        // True only when this widget arranges its children and the last layout pass verified that
+        // none of the children has children of its own. Window uses it to skip recursive setup
+        // walks into huge leaf lists; default false (never skip).
+        virtual bool childrenLeafOnly() const { return false; }
+
         // Whether this widget needs the next frame; Window queries the whole tree each frame in OnDemand mode.
         // Only answer for yourself, the host recurses over children. Must be const (queried in the render phase).
         // Default false means permanently static at zero cost.
@@ -170,6 +183,31 @@ namespace Kit {
         // Must be paired with overlay-first hit testing (Kit::HitTest), or the panel draws but clicks hit the widget underneath.
         // Must be const (queried in the render phase, same phase as Paint).
         virtual bool paintsOnTop() const { return false; }
+
+        // Translation applied to this widget's children at paint and hit-test time:
+        // the children keep their layout coordinates and the offset is applied on top
+        // (ScrollView returns its effective scroll offset). Returning true means "this
+        // widget is a scroll context" even when the offset is currently zero; the hit
+        // index uses that to partition entries so scrolling does not invalidate it.
+        // Default false = children use their layout coordinates directly.
+        virtual bool childContentOffset(float& dx, float& dy) const {
+            (void)dx; (void)dy;
+            return false;
+        }
+
+        // Sum of childContentOffset over this widget's strict ancestors: the translation
+        // between client (window) coordinates and this widget's layout coordinates.
+        void contentShift(float& sx, float& sy) const {
+            sx = 0.0f;
+            sy = 0.0f;
+            for (const Widget* p = parent_; p; p = p->parent_) {
+                float dx = 0.0f, dy = 0.0f;
+                if (p->childContentOffset(dx, dy)) {
+                    sx += dx;
+                    sy += dy;
+                }
+            }
+        }
 
         // Whether this widget owns a native surface (real HWND outside the Kit pipeline). True means the widget manages that window's lifetime and geometry itself. Default false.
         // Native windows bypass PushClip/PaintCache/culling, so Paint() may be skipped;
@@ -700,6 +738,7 @@ namespace Kit {
             // Window-side RemoveWidget only handles removal from the tree, not "still in the tree, just hidden".
             if (!visible_) clearFocus();
             notifyLayoutInputChanged();
+            BumpHitIndexEpoch();
             RequestWindowRedraw();
         }
 
@@ -1278,6 +1317,7 @@ namespace Kit {
             // 子树结构变化会改变所有祖先容器的 hint 测量结果：
             // 推进布局轮使 hint 缓存失效（子项数键之外的兜底，覆盖祖代聚合值）
             BumpLayoutEpoch();
+            BumpHitIndexEpoch();
 
             // 子项增删必须显式请求一次重绘并向上传播布局失效：
             // 静止帧早退路径不遍历控件树，不能依赖 paintTree 发现新控件；
@@ -1302,6 +1342,11 @@ namespace Kit {
         // parent;
         // parents that want to relayout override this. Position (SetPosition) is NOT a trigger. Sizes written back DURING layout do not trigger relayout.
         virtual void OnLayoutInputChanged() {}
+
+        // Whether this widget is inside its own DoLayout pass right now. During a layout
+        // pass, child geometry writes are part of the pass's output and need no per-child
+        // upward notification; the layout bumps the hit-index epoch once when it finishes.
+        virtual bool performingLayout() const { return false; }
 
         // Declares that this widget holds a native surface; derived classes call it once in their constructor.
         // Once set, the host calls syncNativeSurface every frame regardless of painting (cache hits, culling, zero size).

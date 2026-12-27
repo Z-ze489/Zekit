@@ -12,6 +12,7 @@
 #include "ZeExternalBackend.h"
 #include "include/ZeCanvasRenderer.h"
 #include "ZeHitTest.h"
+#include "ZeHitIndex.h"
 #include "ZeFrameCollector.h"
 #include "ZePaintCache.h"
 #include "ZeFontRenderer.h"
@@ -508,6 +509,11 @@ namespace Kit {
         Theme m_baseTheme = Themes::Light();
 
         std::vector<Widget*> m_widgets;
+
+        // Spatial hit-test index over m_widgets. Rebuilt lazily when HitIndexEpochNow()
+        // advances (geometry/visibility/tree/layout changes); scroll offsets do not
+        // advance the epoch, so scrolling keeps the index valid.
+        detail::HitIndex m_hitIndex;
 
         // Built-in canvas surface: optional paint source owned by this window's caller.
         // When set, RenderFrame collects this subtree instead of m_widgets, translated into surface-local coordinates.
@@ -1053,9 +1059,7 @@ namespace Kit {
             Window* win = m_ownerWindow;
             if (!win) return true;
 
-            return Kit::HitTest::Topmost(
-                std::span<Widget* const>(m_widgets.data(), m_widgets.size()),
-                x, y) != nullptr;
+            return win->hitTestTopmost(x, y) != nullptr;
         }
 
         bool OnPlatformEvent(const Plat::Event& e) override {
@@ -1069,9 +1073,7 @@ namespace Kit {
                 case Plat::EventKind::MouseDown:
                 case Plat::EventKind::MouseUp:
                 case Plat::EventKind::MouseWheel: {
-                    Widget* hit = Kit::HitTest::Topmost(
-                        std::span<Widget* const>(m_widgets.data(), m_widgets.size()),
-                        e.x, e.y);
+                    Widget* hit = m_ownerWindow->hitTestTopmost(e.x, e.y);
                     for (Widget* w = hit; w; w = w->parent()) {
                         if (w->paintsOnTop()) { overlayClaims = true; break; }
                     }
@@ -1950,6 +1952,9 @@ namespace Kit {
                     }
 
                     const bool arranges = w->arrangesChildren();
+                    // A linear layout whose children are leaves cannot contain any widget that
+                    // still needs AutoSize: skip the recursive walk over huge leaf lists.
+                    if (arranges && w->childrenLeafOnly()) return;
                     for (Widget* c : w->children())
                         self(self, c, arranges);
                 };
@@ -1986,6 +1991,7 @@ namespace Kit {
                     if (!w || !w->isVisible()) return;
                     if (!w->children().empty())
                         if (auto* lb = dynamic_cast<LayoutBase*>(w)) lb->EnsureLayout();
+                    if (w->childrenLeafOnly()) return;
                     for (Widget* c : w->children()) self(self, c);
                 };
                 for (Widget* w : m_widgets) ensureTree(ensureTree, w);
@@ -2033,6 +2039,8 @@ namespace Kit {
             struct OverlayRoot {
                 Widget* w;
                 bool ancestorFade;
+                float offX;
+                float offY;
             };
             std::vector<OverlayRoot> overlayRoots;
 
@@ -2072,7 +2080,8 @@ namespace Kit {
                     ? InspectorDetail::SelectedForWindow(*m_ownerWindow)
                     : nullptr;
 
-            auto paintTree = [&](auto&& self, Widget* w, bool overlayPass, bool ancestorFade) -> void {
+            auto paintTree = [&](auto&& self, Widget* w, bool overlayPass, bool ancestorFade,
+                                 float offX, float offY) -> void {
                 if (!w) return;
 
                 if (w->hasNativeSurface()) {
@@ -2105,11 +2114,15 @@ namespace Kit {
 
                 const bool onTop = w->paintsOnTop();
                 if (!overlayPass && onTop) {
-                    overlayRoots.push_back({ w, fadeActive });
+                    overlayRoots.push_back({ w, fadeActive, offX, offY });
                     return;
                 }
 
-                const float wx = w->x(), wy = w->y(), ww = w->width(), wh = w->height();
+                // Raw layout coordinates vs client coordinates: scroll containers shift their
+                // descendants by a translation recorded in offX/offY (see childContentOffset).
+                const float rawX = w->x(), rawY = w->y();
+                const float wx = rawX - offX, wy = rawY - offY;
+                const float ww = w->width(), wh = w->height();
                 float clx = 0.0f, cly = 0.0f, clw = 0.0f, clh = 0.0f;
                 const bool hasClip = fc.CurrentClip(clx, cly, clw, clh);
 
@@ -2121,7 +2134,7 @@ namespace Kit {
                 const bool pushWidgetTransform = (animScale != 1.0f || animRot != 0.0f);
                 if (pushWidgetOpacity) fc.PushOpacity(animOpacity);
                 if (pushWidgetTransform)
-                    fc.PushTransform(wx + ww * 0.5f, wy + wh * 0.5f,
+                    fc.PushTransform(rawX + ww * 0.5f, rawY + wh * 0.5f,
                                      animScale, animScale, animRot * 3.14159265358979f / 180.0f);
 
                 bool outsideView = false;
@@ -2195,7 +2208,7 @@ namespace Kit {
                         PaintFragment& out = PaintCacheAccess::Ensure(*w);
                         m_recorder.BeginCapture(out.frag);
                         if (hasClip && clw > 0.0f && clh > 0.0f)
-                            m_recorder.PushClip(clx, cly, clw, clh);
+                            m_recorder.PushClip(clx + offX, cly + offY, clw, clh);
 
                         const uint64_t miss0 = m_fontRenderer.MissCount();
                         PaintCacheAccess::SetTimed(*w, false);
@@ -2236,13 +2249,48 @@ namespace Kit {
 
                 float cx = 0, cy = 0, cw = 0, ch = 0;
                 const bool clip = w->clipChildrenRect(cx, cy, cw, ch);
-                if (clip) fc.PushClip(cx, cy, cw, ch);
-                const std::size_t kidCount = w->children().size();
-                for (std::size_t i = 0; i < kidCount; ++i) {
-                    const std::vector<Widget*>& kids = w->children();
-                    if (i >= kids.size()) break;
-                    self(self, kids[i], overlayPass, fadeActive);
+                if (clip) fc.PushClip(cx - offX, cy - offY, cw, ch);
+
+                // Children may be translated by this widget's scroll offset.
+                float sdx = 0.0f, sdy = 0.0f;
+                const bool scrolls = w->childContentOffset(sdx, sdy);
+                const float childOffX = offX + sdx;
+                const float childOffY = offY + sdy;
+                const bool pushChildTranslate = scrolls && (sdx != 0.0f || sdy != 0.0f);
+                if (pushChildTranslate) fc.PushTranslate(-sdx, -sdy);
+
+                const std::vector<Widget*>& kids = w->children();
+                std::size_t i0 = 0, i1 = kids.size();
+                if (auto* lb = dynamic_cast<LayoutBase*>(w)) {
+                    if (lb->linearSpanAxis() != 0) {
+                        // Restrict the child walk to the visible main-axis range of linear
+                        // layouts: a million-row list only visits the rows on screen.
+                        float vcx = 0.0f, vcy = 0.0f, vcw = 0.0f, vch = 0.0f;
+                        bool hasVis = fc.CurrentClip(vcx, vcy, vcw, vch);
+                        float x0 = hasVis ? vcx : 0.0f;
+                        float y0 = hasVis ? vcy : 0.0f;
+                        float x1 = hasVis ? vcx + vcw : static_cast<float>(W);
+                        float y1 = hasVis ? vcy + vch : static_cast<float>(H);
+                        if (x1 > static_cast<float>(W)) x1 = static_cast<float>(W);
+                        if (y1 > static_cast<float>(H)) y1 = static_cast<float>(H);
+                        if (x1 < 0.0f) x1 = 0.0f;
+                        if (y1 < 0.0f) y1 = 0.0f;
+                        if (x0 < 0.0f) x0 = 0.0f;
+                        if (y0 < 0.0f) y0 = 0.0f;
+                        if (lb->linearSpanAxis() == 1) {
+                            lb->visibleLinearRange(y0 + childOffY, y1 + childOffY, i0, i1);
+                        } else {
+                            lb->visibleLinearRange(x0 + childOffX, x1 + childOffX, i0, i1);
+                        }
+                        if (i1 > kids.size()) i1 = kids.size();
+                        if (i0 > i1) i0 = i1;
+                    }
                 }
+                for (std::size_t i = i0; i < i1; ++i) {
+                    self(self, kids[i], overlayPass, fadeActive, childOffX, childOffY);
+                }
+
+                if (pushChildTranslate) fc.PopTransform();
                 if (clip) fc.PopClip();
                 if (pushWidgetTransform) fc.PopTransform();
                 if (pushWidgetOpacity) fc.PopOpacity();
@@ -2260,7 +2308,7 @@ namespace Kit {
 
                 std::vector<OverlayRoot> canvasOverlays;
                 auto paintCanvasTree = [&](auto&& self, Widget* w, bool overlayPass,
-                                           bool ancestorFade) -> void {
+                                           bool ancestorFade, float offX, float offY) -> void {
                     if (!w) return;
                     if (!w->isVisible()) return;
                     ++paintedNodes;
@@ -2279,11 +2327,12 @@ namespace Kit {
 
                     const bool onTop = w->paintsOnTop();
                     if (!overlayPass && onTop) {
-                        canvasOverlays.push_back({ w, fadeActive });
+                        canvasOverlays.push_back({ w, fadeActive, offX, offY });
                         return;
                     }
 
-                    const float cwx = w->x(), cwy = w->y(), cww = w->width(), cwh = w->height();
+                    const float rawX = w->x(), rawY = w->y();
+                    const float cww = w->width(), cwh = w->height();
                     const float cAnimOpacity = w->animationOpacity();
                     const bool pushWidgetOpacity = cAnimOpacity < 1.0f;
                     const float cAnimScale = w->scale();
@@ -2293,7 +2342,7 @@ namespace Kit {
                     if (fadeMul < 1.0f) sfc.PushOpacity(fadeMul);
                     if (pushWidgetOpacity) sfc.PushOpacity(cAnimOpacity);
                     if (pushWidgetTransform)
-                        sfc.PushTransform(cwx + cww * 0.5f, cwy + cwh * 0.5f,
+                        sfc.PushTransform(rawX + cww * 0.5f, rawY + cwh * 0.5f,
                                           cAnimScale, cAnimScale,
                                           cAnimRot * 3.14159265358979f / 180.0f);
                     if (w == srcRoot) {
@@ -2307,23 +2356,53 @@ namespace Kit {
 
                     float cx = 0.0f, cy = 0.0f, cw = 0.0f, ch = 0.0f;
                     const bool clip = w->clipChildrenRect(cx, cy, cw, ch);
-                    if (clip) sfc.PushClip(cx, cy, cw, ch);
-                    const std::size_t kidCount = w->children().size();
-                    for (std::size_t i = 0; i < kidCount; ++i) {
-                        const std::vector<Widget*>& kids = w->children();
-                        if (i >= kids.size()) break;
-                        self(self, kids[i], overlayPass, fadeActive);
+                    if (clip) sfc.PushClip(cx - offX, cy - offY, cw, ch);
+
+                    float sdx = 0.0f, sdy = 0.0f;
+                    const bool scrolls = w->childContentOffset(sdx, sdy);
+                    const float childOffX = offX + sdx;
+                    const float childOffY = offY + sdy;
+                    const bool pushChildTranslate = scrolls && (sdx != 0.0f || sdy != 0.0f);
+                    if (pushChildTranslate) sfc.PushTranslate(-sdx, -sdy);
+
+                    const std::vector<Widget*>& kids = w->children();
+                    std::size_t i0 = 0, i1 = kids.size();
+                    if (auto* lb = dynamic_cast<LayoutBase*>(w)) {
+                        if (lb->linearSpanAxis() != 0) {
+                            float vcx = 0.0f, vcy = 0.0f, vcw = 0.0f, vch = 0.0f;
+                            bool hasVis = sfc.CurrentClip(vcx, vcy, vcw, vch);
+                            float x0 = hasVis ? vcx : 0.0f;
+                            float y0 = hasVis ? vcy : 0.0f;
+                            float x1 = hasVis ? vcx + vcw : static_cast<float>(W);
+                            float y1 = hasVis ? vcy + vch : static_cast<float>(H);
+                            if (lb->linearSpanAxis() == 1) {
+                                lb->visibleLinearRange(y0 + childOffY, y1 + childOffY, i0, i1);
+                            } else {
+                                lb->visibleLinearRange(x0 + childOffX, x1 + childOffX, i0, i1);
+                            }
+                            if (i1 > kids.size()) i1 = kids.size();
+                            if (i0 > i1) i0 = i1;
+                        }
                     }
+                    for (std::size_t i = i0; i < i1; ++i) {
+                        self(self, kids[i], overlayPass, fadeActive, childOffX, childOffY);
+                    }
+
+                    if (pushChildTranslate) sfc.PopTransform();
                     if (clip) sfc.PopClip();
                     if (pushWidgetTransform) sfc.PopTransform();
                     if (pushWidgetOpacity) sfc.PopOpacity();
                     if (fadeMul < 1.0f) sfc.PopOpacity();
                 };
 
-                paintCanvasTree(paintCanvasTree, srcRoot, false, false);
+                paintCanvasTree(paintCanvasTree, srcRoot, false, false, 0.0f, 0.0f);
                 const std::vector<OverlayRoot> canvasOverlaysCopy = canvasOverlays;
-                for (const OverlayRoot& r : canvasOverlaysCopy)
-                    paintCanvasTree(paintCanvasTree, r.w, true, r.ancestorFade);
+                for (const OverlayRoot& r : canvasOverlaysCopy) {
+                    const bool tr = (r.offX != 0.0f || r.offY != 0.0f);
+                    if (tr) sfc.PushTranslate(-r.offX, -r.offY);
+                    paintCanvasTree(paintCanvasTree, r.w, true, r.ancestorFade, r.offX, r.offY);
+                    if (tr) sfc.PopTransform();
+                }
 
                 sfc.PopClip();
                 fc.AppendTranslated(sfc, -m_canvasOriginX, -m_canvasOriginY);
@@ -2332,10 +2411,17 @@ namespace Kit {
             // The built-in canvas window may also carry its own widget tree (the same tree an
             // external renderer receives); paint it after the host widget subtree into the same surface.
             for (Widget* w : m_widgets)
-                paintTree(paintTree, w, false, false);
+                paintTree(paintTree, w, false, false, 0.0f, 0.0f);
             const std::vector<OverlayRoot> overlayRootsCopy = overlayRoots;
-            for (const OverlayRoot& r : overlayRootsCopy)
-                paintTree(paintTree, r.w, true, r.ancestorFade);
+            for (const OverlayRoot& r : overlayRootsCopy) {
+                // The normal pass has already popped the scroll translation stack; restore
+                // the overlay root's ancestor shift so it paints at the same place as it did
+                // in the normal pass (overlay roots skip ancestor clips, not ancestor offsets).
+                const bool tr = (r.offX != 0.0f || r.offY != 0.0f);
+                if (tr) fc.PushTranslate(-r.offX, -r.offY);
+                paintTree(paintTree, r.w, true, r.ancestorFade, r.offX, r.offY);
+                if (tr) fc.PopTransform();
+            }
 
             // Dragged preview and drop indicator are painted above every widget.
             if (m_ownerWindow && m_drag.active)
@@ -2894,8 +2980,10 @@ namespace Kit {
 
         {
             Widget* target = m_impl->m_pressed ? m_impl->m_pressed : hit;
+            float sx = 0.0f, sy = 0.0f;
+            if (target) target->contentShift(sx, sy);
             const Kit::Cursor want = (target && target->isEnabled())
-                ? target->cursorAt(m_impl->m_pointerX, m_impl->m_pointerY)
+                ? target->cursorAt(m_impl->m_pointerX + sx, m_impl->m_pointerY + sy)
                 : Kit::Cursor::Arrow;
             if (want != m_impl->m_cursor) {
                 m_impl->m_cursor = want;
@@ -2924,6 +3012,21 @@ namespace Kit {
         Widget* target = m_impl->m_touchTarget;
         if (!target) target = hitTestTopmost(e.x, e.y);
 
+        // Child layout coordinates are shifted from client coordinates by scroll offsets;
+        // deliver the point in the target's layout space (same space as its x()/y()).
+        if (target) {
+            float sx = 0.0f, sy = 0.0f;
+            target->contentShift(sx, sy);
+            if (sx != 0.0f || sy != 0.0f) {
+                e.x += sx;
+                e.y += sy;
+                for (uint32_t i = 0; i < e.pointerCount; ++i) {
+                    e.pointers[i].x += sx;
+                    e.pointers[i].y += sy;
+                }
+            }
+        }
+
         for (Widget* w = target; w; w = w->parent()) {
             bool handled = false;
             switch (e.phase) {
@@ -2949,8 +3052,13 @@ namespace Kit {
     }
 
     Widget* Window::hitTestTopmost(float x, float y) const {
+        if (!m_impl) return nullptr;
         const std::vector<Widget*>& roots = m_impl->m_widgets;
-        return HitTest::Topmost(std::span<Widget* const>(roots.data(), roots.size()), x, y);
+        if (roots.empty()) return nullptr;
+        const uint64_t epoch = HitIndexEpochNow();
+        if (!m_impl->m_hitIndex.ValidFor(epoch))
+            m_impl->m_hitIndex.Build(roots, epoch);
+        return m_impl->m_hitIndex.Topmost(x, y);
     }
 
     // ===================================================================
@@ -3075,6 +3183,17 @@ namespace Kit {
         Widget* cur = d.target;
         if (cur && !m_impl->isAliveInWindow(cur)) cur = nullptr;
 
+        // Drag callbacks receive the pointer in the receiving widget's layout space.
+        auto toTargetSpace = [](DragContext c, Widget* t) {
+            if (t) {
+                float sx = 0.0f, sy = 0.0f;
+                t->contentShift(sx, sy);
+                c.x += sx;
+                c.y += sy;
+            }
+            return c;
+        };
+
         auto applyVerdict = [&](Widget* t, const DragContext& c, bool ret) {
             bool accepted = (ret || c.accepted) && c.effect != DropEffect::None && !c.cancelled;
             if (!accepted) {
@@ -3090,7 +3209,7 @@ namespace Kit {
 
         if (cur && !candidates.empty() && cur == candidates.front()) {
             // Same target: deliver OnDragOver.
-            DragContext ec = d.ctx;
+            DragContext ec = toTargetSpace(d.ctx, cur);
             ec.target = cur;
             ec.accepted = false;
             ec.effect = cur->dropEffect();
@@ -3111,7 +3230,7 @@ namespace Kit {
 
         // Leave the old target if any.
         if (cur) {
-            DragContext lc = d.ctx;
+            DragContext lc = toTargetSpace(d.ctx, cur);
             lc.target = cur;
             lc.accepted = false;
             lc.cancelled = false;
@@ -3135,7 +3254,7 @@ namespace Kit {
         DragContext chosenCtx;
         for (Widget* c : candidates) {
             if (!c || !m_impl->isAliveInWindow(c)) continue;
-            DragContext ec = d.ctx;
+            DragContext ec = toTargetSpace(d.ctx, c);
             ec.target = c;
             ec.accepted = false;
             ec.effect = c->dropEffect();
@@ -3235,6 +3354,12 @@ namespace Kit {
         m_impl->m_drag.target = target;
 
         bool didDrop = false;
+        {
+            float sx = 0.0f, sy = 0.0f;
+            if (target) target->contentShift(sx, sy);
+            ctx.x += sx;
+            ctx.y += sy;
+        }
         if (!cancelled && target && ctx.accepted && ctx.effect != DropEffect::None) {
             m_impl->m_dragCallbackWidget = target;
             if (m_impl->m_drag.target == target && target) {
@@ -3466,7 +3591,9 @@ namespace Kit {
             } else {
                 const float th = std::max(0.5f, src->dragThreshold());
                 if (dx * dx + dy * dy >= th * th) {
-                    const bool allow = src->allowDragStartAt(m_impl->m_pressX, m_impl->m_pressY);
+                    float psx = 0.0f, psy = 0.0f;
+                    src->contentShift(psx, psy);
+                    const bool allow = src->allowDragStartAt(m_impl->m_pressX + psx, m_impl->m_pressY + psy);
                     const bool started = allow && beginWidgetDrag(src, x, y, mods);
                     m_impl->m_pressValid = false;
                     if (started) {
@@ -3499,9 +3626,15 @@ namespace Kit {
 
         Widget* target = m_impl->m_pressed ? m_impl->m_pressed : hit;
 
+        // Convert the client point to the target's layout coordinate space (scroll offsets).
+        float coordSX = 0.0f, coordSY = 0.0f;
+        if (target) target->contentShift(coordSX, coordSY);
+        e.x = x + coordSX;
+        e.y = y + coordSY;
+
         {
             const Kit::Cursor want = (target && target->isEnabled())
-                ? target->cursorAt(x, y) : Kit::Cursor::Arrow;
+                ? target->cursorAt(e.x, e.y) : Kit::Cursor::Arrow;
             if (want != m_impl->m_cursor) {
                 m_impl->m_cursor = want;
                 if (m_impl->m_native) m_impl->m_native->SetMouseCursor(want);
@@ -3546,6 +3679,13 @@ namespace Kit {
         if (runMouseFilters(e)) return;
 
         Widget* hit = hitTestTopmost(x, y);
+
+        {
+            float sx = 0.0f, sy = 0.0f;
+            if (hit) hit->contentShift(sx, sy);
+            e.x = x + sx;
+            e.y = y + sy;
+        }
 
         {
             Widget* focusTarget = nullptr;
@@ -3606,6 +3746,13 @@ namespace Kit {
         if (!target || m_impl->m_pressedButton != button)
             target = hitTestTopmost(x, y);
 
+        {
+            float sx = 0.0f, sy = 0.0f;
+            if (target) target->contentShift(sx, sy);
+            e.x = x + sx;
+            e.y = y + sy;
+        }
+
         m_impl->m_pressed = nullptr;
         m_impl->m_pressedButton = MouseButton::None;
 
@@ -3631,6 +3778,13 @@ namespace Kit {
         if (runMouseFilters(e)) return;
 
         Widget* hit = hitTestTopmost(x, y);
+
+        {
+            float sx = 0.0f, sy = 0.0f;
+            if (hit) hit->contentShift(sx, sy);
+            e.x = x + sx;
+            e.y = y + sy;
+        }
 
         bool consumed = false;
         for (Widget* w = hit; w; w = w->parent()) {
@@ -3902,6 +4056,7 @@ namespace Kit {
         m_impl->m_widgets.push_back(&ref);
         m_impl->m_owned.push_back(std::move(p));
         ref.refreshTreeCaches();
+        BumpHitIndexEpoch();
 
         applyThemeToPristine(ref);
 
@@ -3956,6 +4111,7 @@ namespace Kit {
         v.erase(std::remove(v.begin(), v.end(), &widget), v.end());
         if (widget.owner_ == this) widget.setOwner(nullptr);
         widget.refreshTreeCaches();
+        BumpHitIndexEpoch();
         // 顶层控件移除必须请求一帧，避免静止帧早退漏掉控件树结构变化。
         requestFrameOnly(&widget);
     }
@@ -5804,6 +5960,8 @@ namespace Kit {
             if (owned) clearOwners(clearOwners, owned.get());
         for (Widget* w : m_impl->m_widgets) clearOwners(clearOwners, w);
         m_impl->m_widgets.clear();
+        m_impl->m_hitIndex.Clear();
+        BumpHitIndexEpoch();
 
         OverlayHost::Forget(*this);
 

@@ -122,6 +122,7 @@ namespace Kit {
         if (open_ == open) return false;
 
         open_ = open;
+        BumpHitIndexEpoch();
         if (open_) {
             hoverCol_ = hoverRow_ = -1;
             hoverFooter_ = false;

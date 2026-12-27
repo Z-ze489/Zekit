@@ -973,6 +973,7 @@ namespace Kit {
 
         // 子树结构变化：祖先容器的 hint 聚合值改变，推进布局轮使缓存失效
         BumpLayoutEpoch();
+        BumpHitIndexEpoch();
 
         // 子项移除必须显式请求一次重绘并传播布局失效（静止帧早退不会遍历树发现变化）。
         notifyLayoutInputChanged();
@@ -1061,6 +1062,7 @@ namespace Kit {
 
         // 子树结构变化：hint 缓存失效；并显式请求重绘/传播布局失效
         BumpLayoutEpoch();
+        BumpHitIndexEpoch();
         notifyLayoutInputChanged();
         RequestWindowRedraw();
         return p;
@@ -1115,6 +1117,7 @@ namespace Kit {
 
         // 子树结构变化：hint 缓存失效；并显式请求重绘/传播布局失效
         BumpLayoutEpoch();
+        BumpHitIndexEpoch();
         notifyLayoutInputChanged();
         RequestWindowRedraw();
         return ref;
@@ -1234,8 +1237,12 @@ namespace Kit {
             ctx.windowTouched = false;
         }
         ++ctx.depth;
-        if (parent_) parent_->OnLayoutInputChanged();
+        // A parent inside its own DoLayout recomputes all child geometry anyway and bumps
+        // the hit-index epoch once when the pass finishes; skip the per-child work.
+        const bool insideParentLayout = parent_ && parent_->performingLayout();
+        if (parent_ && !insideParentLayout) parent_->OnLayoutInputChanged();
         --ctx.depth;
+        if (!insideParentLayout) BumpHitIndexEpoch();
         if (outermost) {
             ctx.win = nullptr;
             ctx.origin = nullptr;

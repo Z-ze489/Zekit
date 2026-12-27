@@ -637,6 +637,7 @@ namespace Kit {
             stack_.push_back(std::move(layer));
 
             active_ = true;
+            BumpHitIndexEpoch();
             SetVisible(true);
 
             host.SetOnCloseRequest(sessionAsk_);
@@ -658,6 +659,8 @@ namespace Kit {
             if (idx >= stack_.size()) {
                 if (stack_.empty()) {
                     active_ = false;
+                BumpHitIndexEpoch();
+                    BumpHitIndexEpoch();
                     SetVisible(false);
                 }
                 return false;

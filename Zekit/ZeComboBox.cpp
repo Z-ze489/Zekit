@@ -131,6 +131,7 @@ namespace Kit {
         if (open_ == open) return false;
 
         open_ = open;
+        BumpHitIndexEpoch();   // paintsOnTop() state changed -> hit index classification changed
 
         if (open_) {
             highlight_ = hasSelection() ? selected_ : 0;

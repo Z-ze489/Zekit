@@ -96,6 +96,11 @@ namespace Kit {
         // hint 聚合值——推进布局轮使所有 hint 测量缓存失效。
         BumpLayoutEpoch();
 
+        // Cached child-extent / leaf snapshot no longer describes the pending layout.
+        childLeavesKnown_ = false;
+        linearSpanAxis_ = 0;
+        BumpHitIndexEpoch();
+
         if (!laying_) {
             noteHoverResync();
         }
@@ -114,6 +119,8 @@ namespace Kit {
         // 回调挪到窗口下一帧开始时统一触发（去重：同一节点一帧只发一次）。
         const bool ancestorsNotified = dirtyPropagated_;
         dirty_ = true;
+        childLeavesKnown_ = false;
+        linearSpanAxis_ = 0;
         PaintCacheAccess::MarkDirty(*this);
 
         if (Window* win = detail::ResolvePropagationWindow()) {
@@ -161,8 +168,14 @@ namespace Kit {
 
         for (Widget* c : children()) LayoutAccess::RestorePref(*c);
 
+        linearSpanAxis_ = 0;
+        childLeavesKnown_ = false;
+
         LayoutScope scope(laying_);
         DoLayout();
+
+        // Layout wrote child geometry: the hit index must be rebuilt on the next query.
+        BumpHitIndexEpoch();
     }
 
     float LayoutBase::contentAvailableW() const {
@@ -663,13 +676,28 @@ namespace Kit {
             }
         }
 
-        const float scrollOffset = vertical ? scrollOffsetY_ : scrollOffsetX_;
-        const float startCursor = (vertical ? cy : cx) + lead - scrollOffset;
+        // Children are placed in layout (unscrolled) coordinates. ScrollView applies its
+        // offset as a paint/hit translation, so scrolling never rewrites child geometry.
+        const float startCursor = (vertical ? cy : cx) + lead;
         float cursor = startCursor;
         float maxCross = 0.0f;
+
+        // Main-axis spans aligned with children(), for paint/hit range culling.
+        const std::vector<Widget*>& allKids = children();
+        linearSpans_.assign(allKids.size(), LinearSpan{});
+        std::size_t kidSlot = 0;
+        bool allKidsAreLeaves = true;
         for (size_t i = 0; i < items.size(); ++i) {
             Widget* c = items[i];
             const Margin& m = c->margin();
+
+            // Record zero-length spans for invisible children that precede this one so
+            // linearSpans_ stays aligned with children() and monotonic along the axis.
+            while (kidSlot < allKids.size() && allKids[kidSlot] != c) {
+                linearSpans_[kidSlot] = LinearSpan{ cursor, cursor };
+                ++kidSlot;
+            }
+            const float spanStart = cursor;
 
             const float mainSpan = mainSize(c);
             const float mainGrow = growExtra[i];
@@ -737,11 +765,50 @@ namespace Kit {
 
             maxCross = std::max(maxCross, crossPos + cStartM + actualCross + cEndM);
             cursor += mainSpan + applied + step;
+
+            if (kidSlot < linearSpans_.size()) {
+                linearSpans_[kidSlot] = LinearSpan{ spanStart, cursor };
+                if (!c->children().empty()) allKidsAreLeaves = false;
+            }
+            ++kidSlot;
         }
+        while (kidSlot < linearSpans_.size()) {
+            linearSpans_[kidSlot] = LinearSpan{ cursor, cursor };
+            ++kidSlot;
+        }
+
+        linearSpanAxis_ = vertical ? 1 : 2;
+        childrenAreLeaves_ = allKidsAreLeaves;
+        childLeavesKnown_ = true;
 
         const float usedMain = items.empty() ? 0.0f : (cursor - step - startCursor);
         contentW_ = vertical ? maxCross : usedMain;
         contentH_ = vertical ? usedMain : maxCross;
+    }
+
+    void LayoutBase::visibleLinearRange(float lo, float hi, std::size_t& begin, std::size_t& end) const {
+        const std::size_t n = linearSpans_.size();
+        if (linearSpanAxis_ == 0 || n == 0 || n != children().size()) {
+            begin = 0;
+            end = children().size();
+            return;
+        }
+        // First child whose span ends after lo.
+        std::size_t b = 0, e = n;
+        while (b < e) {
+            const std::size_t mid = b + (e - b) / 2;
+            if (linearSpans_[mid].end <= lo) b = mid + 1;
+            else e = mid;
+        }
+        begin = b;
+        // First child whose span starts at or after hi.
+        b = begin; e = n;
+        while (b < e) {
+            const std::size_t mid = b + (e - b) / 2;
+            if (linearSpans_[mid].start < hi) b = mid + 1;
+            else e = mid;
+        }
+        end = b;
     }
 
     void LayoutBase::layoutFlow() {
@@ -780,12 +847,19 @@ namespace Kit {
         }
         if (!cur.items.empty()) rows.push_back(cur);
 
-        float cursorY = cy - scrollOffsetY_;
+        linearSpanAxis_ = 0;
+        bool allKidsAreLeaves = true;
+        for (Widget* it : items)
+            if (!it->children().empty()) { allKidsAreLeaves = false; break; }
+        childrenAreLeaves_ = allKidsAreLeaves;
+        childLeavesKnown_ = true;
+
+        float cursorY = cy;
         float maxRowW = 0.0f;
         float rowsH = 0.0f;
         for (const Row& row : rows) {
             maxRowW = std::max(maxRowW, row.width);
-            float cursorX = cx - scrollOffsetX_;
+            float cursorX = cx;
             for (Widget* it : row.items) {
                 const Margin& m = it->margin();
                 const float iw = effectiveWidth(it);

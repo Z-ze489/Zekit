@@ -4,6 +4,7 @@
 #include "include/ZeTheme.h"
 
 #include "ZeFrameCollector.h"
+#include "ZePaintCache.h"
 
 #include <algorithm>
 #include <cmath>
@@ -73,8 +74,16 @@ namespace Kit {
         if (scrollX_ == v) return;
         scrollX_ = v;
         anchorValid_ = false;
-        Invalidate();
-        notifyScrolled(scrollX_, scrollY_);
+        // Scrolling is a translation, not a layout change: update the effective offset
+        // immediately (clamped by the last layout's upper bound) and repaint.
+        const float eff = ClampScroll(v, maxScrollX_);
+        if (eff != effScrollX_) {
+            effScrollX_ = eff;
+            setScrollOffset(effScrollX_, effScrollY_);
+            PaintCacheAccess::MarkDirty(*this);
+            notifyScrolled(effScrollX_, effScrollY_);
+            noteHoverResync();
+        }
         RequestWindowRedraw();
     }
 
@@ -84,8 +93,14 @@ namespace Kit {
         if (scrollY_ == v) return;
         scrollY_ = v;
         anchorValid_ = false;
-        Invalidate();
-        notifyScrolled(scrollX_, scrollY_);
+        const float eff = ClampScroll(v, maxScrollY_);
+        if (eff != effScrollY_) {
+            effScrollY_ = eff;
+            setScrollOffset(effScrollX_, effScrollY_);
+            PaintCacheAccess::MarkDirty(*this);
+            notifyScrolled(effScrollX_, effScrollY_);
+            noteHoverResync();
+        }
         RequestWindowRedraw();
     }
 
@@ -153,8 +168,9 @@ namespace Kit {
         const float prevContentH = contentH_;
         const bool  hadLayout    = (prevContentW > 0.0f || prevContentH > 0.0f);
 
-        setScrollOffset(0.0f, 0.0f);
-
+        // Children are laid out in unscrolled content coordinates; the scroll offset is
+        // applied as a translation at paint/hit time (childContentOffset), so a single
+        // layout pass is enough and scrolling never needs to relayout.
         switch (scrollDir_) {
         case ScrollDirection::Vertical:   layoutLinear(true);   break;
         case ScrollDirection::Horizontal: layoutLinear(false);  break;
@@ -198,13 +214,7 @@ namespace Kit {
         const float prevEffY = effScrollY_;
         effScrollX_ = ClampScroll(scrollX_, maxScrollX_);
         effScrollY_ = ClampScroll(scrollY_, maxScrollY_);
-
         setScrollOffset(effScrollX_, effScrollY_);
-        switch (scrollDir_) {
-        case ScrollDirection::Vertical:   layoutLinear(true);   break;
-        case ScrollDirection::Horizontal: layoutLinear(false);  break;
-        case ScrollDirection::Both:       layoutFlow();         break;
-        }
 
         if (effScrollX_ != prevEffX || effScrollY_ != prevEffY)
             notifyScrolled(effScrollX_, effScrollY_);
@@ -216,8 +226,10 @@ namespace Kit {
         anchorValid_ = false;
         anchorChild_ = nullptr;
 
-        const float vTop   = contentTop();
-        const float vLeft  = contentLeft();
+        // Children are positioned in unscrolled content coordinates: shift the viewport
+        // rect by the effective scroll offset so visibility/ratio describe the content.
+        const float vTop   = contentTop() + effScrollY_;
+        const float vLeft  = contentLeft() + effScrollX_;
         const float availW = contentAvailableW();
         const float availH = contentAvailableH();
         const float vBot   = vTop  + availH;
@@ -228,8 +240,19 @@ namespace Kit {
 
         Widget* best = nullptr;
         float bestY = 1e30f, bestX = 1e30f;
-        // L2：复用缓冲视图，免去本次收集的堆分配
-        for (Widget* c : visibleChildrenBuf()) {
+
+        // Restrict the scan to the children spanning the viewport along the layout's main
+        // axis when linear spans are available (huge lists: O(visible) instead of O(N)).
+        const std::vector<Widget*>& kids = children();
+        std::size_t scanBegin = 0, scanEnd = kids.size();
+        if (linearSpanAxis() == 1) {
+            visibleLinearRange(vTop, vBot, scanBegin, scanEnd);
+        } else if (linearSpanAxis() == 2) {
+            visibleLinearRange(vLeft, vRight, scanBegin, scanEnd);
+        }
+        for (std::size_t i = scanBegin; i < scanEnd && i < kids.size(); ++i) {
+            Widget* c = kids[i];
+            if (!c || !c->isVisible()) continue;
             if (testY) {
                 if (c->y() + c->height() <= vTop + 0.5f) continue;
                 if (c->y() >= vBot - 0.5f) continue;

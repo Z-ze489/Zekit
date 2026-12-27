@@ -167,6 +167,7 @@ namespace Kit {
         local.tx = originX - (a * originX + b * originY);
         local.ty = originY - (c * originX + d * originY);
         local.rotated = std::fabs(rotationRadians) > 1e-6f;
+        local.translationOnly = !local.rotated && scaleX == 1.f && scaleY == 1.f;
 
         Xf2D out = local;
         if (xfDepth_ > 0) {
@@ -178,6 +179,29 @@ namespace Kit {
             out.tx = p.a * local.tx + p.b * local.ty + p.tx;
             out.ty = p.c * local.tx + p.d * local.ty + p.ty;
             out.rotated = p.rotated || local.rotated;
+            out.translationOnly = p.translationOnly && local.translationOnly;
+        }
+        if (xfDepth_ < kMaxTransformDepth)
+            xfStack_[xfDepth_++] = out;
+    }
+
+    void FrameCollector::PushTranslate(float dx, float dy) {
+        Xf2D local;
+        local.tx = dx;
+        local.ty = dy;
+        local.translationOnly = true;
+
+        Xf2D out = local;
+        if (xfDepth_ > 0) {
+            const Xf2D& p = xfStack_[xfDepth_ - 1];
+            out.a = p.a;
+            out.b = p.b;
+            out.c = p.c;
+            out.d = p.d;
+            out.tx = p.a * dx + p.b * dy + p.tx;
+            out.ty = p.c * dx + p.d * dy + p.ty;
+            out.rotated = p.rotated;
+            out.translationOnly = p.translationOnly;
         }
         if (xfDepth_ < kMaxTransformDepth)
             xfStack_[xfDepth_++] = out;
@@ -190,6 +214,16 @@ namespace Kit {
     void FrameCollector::ApplyCurrentTransform(UIVertex& v) const {
         if (xfDepth_ <= 0) return;
         const Xf2D& m = xfStack_[xfDepth_ - 1];
+        if (m.translationOnly) {
+            // Scroll offsets: no rotation/scale, so skip the sqrt and matrix multiply.
+            v.x += m.tx;
+            v.y += m.ty;
+            if (v.cx != 0.f || v.cy != 0.f) {
+                v.cx += m.tx;
+                v.cy += m.ty;
+            }
+            return;
+        }
         const float x = m.a * v.x + m.b * v.y + m.tx;
         const float y = m.c * v.x + m.d * v.y + m.ty;
         const float s = std::sqrt(std::fabs(m.a * m.d - m.b * m.c));

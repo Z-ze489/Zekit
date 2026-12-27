@@ -875,7 +875,9 @@ namespace Kit {
         const float rh = r->height();
         if (rh <= 0.0f) return;
 
-        const float viewTop = body_->y();
+        // Rows are laid out in unscrolled content coordinates: the visible band is the
+        // viewport top shifted by the current scroll offset.
+        const float viewTop = body_->y() + body_->effectiveScrollY();
         const float viewH = body_->height();
         if (viewH <= 0.0f) return;
 

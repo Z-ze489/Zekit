@@ -129,6 +129,7 @@ namespace Kit {
 
         const bool wasOpen = open_;
         open_ = true;
+        BumpHitIndexEpoch();
         if (!wasOpen) {
             openAtMs_ = detail::NowMs();
             requestFocus();
@@ -141,6 +142,7 @@ namespace Kit {
         if (rejectIfMovedFrom(__func__)) return;
         if (!open_) return;
         open_ = false;
+        BumpHitIndexEpoch();
         dragging_ = false;
         pressedPart_ = 0;
         hoverClose_ = hoverPrev_ = hoverNext_ = false;
