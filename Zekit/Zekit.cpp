@@ -3684,6 +3684,22 @@ namespace Kit {
 
         Widget* hit = hitTestTopmost(x, y);
 
+        // Capture pass runs top-down with client coordinates before the point is converted
+        // to the hit widget's local space, so ancestors can observe presses consumed by a
+        // descendant (e.g. a row host that is a Button).
+        {
+            auto capture = [&](auto&& self, Widget* w) -> bool {
+                if (!w) return false;
+                if (self(self, w->parent())) return true;
+                if (w->OnMousePressCapture(e) || e.accepted) {
+                    PaintCacheAccess::MarkDirty(*w);
+                    return true;
+                }
+                return false;
+            };
+            if (capture(capture, hit)) return;
+        }
+
         {
             float sx = 0.0f, sy = 0.0f;
             if (hit) hit->contentShift(sx, sy);
@@ -3701,19 +3717,6 @@ namespace Kit {
 
         for (Widget* w = hit; w; w = w->parent()) {
             if (w->runMouseFilters(*this, e)) return;
-        }
-
-        {
-            auto capture = [&](auto&& self, Widget* w) -> bool {
-                if (!w) return false;
-                if (self(self, w->parent())) return true;
-                if (w->OnMousePressCapture(e) || e.accepted) {
-                    PaintCacheAccess::MarkDirty(*w);
-                    return true;
-                }
-                return false;
-            };
-            if (capture(capture, hit)) return;
         }
 
         m_impl->m_pressed = hit;
@@ -3764,6 +3767,23 @@ namespace Kit {
             target = hitTestTopmost(x, y);
 
         {
+            auto capture = [&](auto&& self, Widget* w) -> bool {
+                if (!w) return false;
+                if (self(self, w->parent())) return true;
+                if (w->OnMouseReleaseCapture(e) || e.accepted) {
+                    PaintCacheAccess::MarkDirty(*w);
+                    return true;
+                }
+                return false;
+            };
+            if (capture(capture, target)) {
+                m_impl->m_pressed = nullptr;
+                m_impl->m_pressedButton = MouseButton::None;
+                return;
+            }
+        }
+
+        {
             float sx = 0.0f, sy = 0.0f;
             if (target) target->contentShift(sx, sy);
             e.x = x + sx;
@@ -3775,19 +3795,6 @@ namespace Kit {
 
         for (Widget* w = target; w; w = w->parent()) {
             if (w->runMouseFilters(*this, e)) return;
-        }
-
-        {
-            auto capture = [&](auto&& self, Widget* w) -> bool {
-                if (!w) return false;
-                if (self(self, w->parent())) return true;
-                if (w->OnMouseReleaseCapture(e) || e.accepted) {
-                    PaintCacheAccess::MarkDirty(*w);
-                    return true;
-                }
-                return false;
-            };
-            if (capture(capture, target)) return;
         }
 
         for (Widget* w = target; w; w = w->parent()) {

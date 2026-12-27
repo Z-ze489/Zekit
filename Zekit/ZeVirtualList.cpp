@@ -222,6 +222,9 @@ namespace Kit {
         ++selectionRevision_;
         pressedRow_ = kNoRow;
         lastClickRow_ = kNoRow;
+        capturedPressButton_ = MouseButton::None;
+        capturedPressRow_ = kNoRow;
+        pressBubbleSeen_ = false;
 
         Invalidate();
         RequestWindowRedraw();
@@ -716,25 +719,6 @@ namespace Kit {
         pruneSelection();
     }
 
-    bool VirtualList::rowAtLocalY(float localY, std::size_t& row) const {
-        const std::size_t n = rowCount();
-        if (n == 0) return false;
-        // Events bubbling up from a pooled row arrive in the pool's local coordinate
-        // space (contentTop + rowTop(row) - rowTop(baseRow)); the visible band is that
-        // space translated by translateY_.
-        const double viewTop = static_cast<double>(contentTop()) + static_cast<double>(translateY_);
-        const double viewBottom = viewTop + static_cast<double>(contentAvailableH());
-        const double y = static_cast<double>(localY);
-        if (y < viewTop || y >= viewBottom) return false;
-
-        const double baseTop = rowTopExact(baseRow_);
-        const double contentY = (y - static_cast<double>(contentTop())) + baseTop;
-        const std::size_t r = rowAtContentY(contentY);
-        if (r == kNoRow || r >= n) return false;
-        row = r;
-        return true;
-    }
-
     // -------------------------------------------------------------------
     // Paint
     // -------------------------------------------------------------------
@@ -953,18 +937,53 @@ namespace Kit {
         if (onActSelf_) onActSelf_(*this);
     }
 
-    void VirtualList::notifyClicked(std::size_t row) {
+    void VirtualList::notifyClicked(std::size_t row, const RowClickInfo& info) {
         if (row == kNoRow) return;
         if (onClicked_) onClicked_(*this, row);
+        if (onClickedInfo_) onClickedInfo_(*this, info);
     }
 
     // -------------------------------------------------------------------
     // Input
     // -------------------------------------------------------------------
 
-    void VirtualList::finishRowClick(std::size_t row, float x, float y, KeyboardModifiers mods) {
+    bool VirtualList::rowAtClientPoint(float clientX, float clientY, std::size_t& row,
+                                       float& viewportX, float& viewportY) const {
+        const std::size_t n = rowCount();
+        if (n == 0) return false;
+        float sx = 0.0f, sy = 0.0f;
+        contentShift(sx, sy);
+        const float localX = clientX + sx;
+        const float localY = clientY + sy;
+        const float x0 = contentLeft();
+        const float y0 = contentTop();
+        const float cw = contentAvailableW();
+        const float ch = contentAvailableH();
+        if (cw <= 0.0f || ch <= 0.0f) return false;
+        if (localX < x0 || localX >= x0 + cw) return false;
+        if (localY < y0 || localY >= y0 + ch) return false;
+
+        viewportX = localX - x0;
+        viewportY = localY - y0;
+        const double contentY = effectiveScrollYExact() + static_cast<double>(viewportY);
+        const double totalH = contentHeightExact();
+        if (!(contentY >= 0.0) || contentY >= totalH) return false;
+
+        const std::size_t r = rowAtContentY(contentY);
+        if (r == kNoRow || r >= n) return false;
+        row = r;
+        return true;
+    }
+
+    void VirtualList::finishRowClick(std::size_t row, float x, float y, float vx, float vy,
+                                     bool onChild, KeyboardModifiers mods) {
         applyUserSelection(row, mods);
-        notifyClicked(row);
+        RowClickInfo info;
+        info.row = row;
+        info.x = vx;
+        info.y = vy;
+        info.onChild = onChild;
+        notifyClicked(row, info);
 
         const long long now = NowMs();
         const bool dbl = lastClickRow_ == row
@@ -983,18 +1002,23 @@ namespace Kit {
     }
 
     bool VirtualList::OnMousePressCapture(MouseEvent& e) {
-        if (!isEnabled() || e.button != MouseButton::Left) return false;
-        if (hitsScrollBar(e.x, e.y)) return false;
-
-        const float x0 = contentLeft();
-        if (e.x < x0 || e.x >= x0 + contentAvailableW()) return false;
+        capturedPressButton_ = MouseButton::None;
+        capturedPressRow_ = kNoRow;
+        if (!isEnabled()) return false;
+        if (e.button != MouseButton::Left && e.button != MouseButton::Right) return false;
 
         std::size_t row = kNoRow;
-        if (!rowAtLocalY(e.y, row)) return false;
+        float vx = 0.0f, vy = 0.0f;
+        if (!rowAtClientPoint(e.x, e.y, row, vx, vy)) return false;
 
         // Record before the hit child gets a chance to consume the press; release uses geometry
         // again so row clicks/selection still work when a row contains a Button/Checkbox.
-        pressedRow_ = row;
+        capturedPressButton_ = e.button;
+        capturedPressRow_ = row;
+        capturedPressVX_ = vx;
+        capturedPressVY_ = vy;
+        pressBubbleSeen_ = false;
+        if (e.button == MouseButton::Left) pressedRow_ = row;
         return false;
     }
 
@@ -1002,6 +1026,8 @@ namespace Kit {
         if (!isEnabled()) {
             pressedRow_ = kNoRow;
             lastClickRow_ = kNoRow;
+            capturedPressButton_ = MouseButton::None;
+            capturedPressRow_ = kNoRow;
             return false;
         }
         if (e.button != MouseButton::Left || pressedRow_ == kNoRow) return false;
@@ -1009,15 +1035,18 @@ namespace Kit {
         const std::size_t was = pressedRow_;
         pressedRow_ = kNoRow;
 
-        const float x0 = contentLeft();
         std::size_t row = kNoRow;
-        if (e.x < x0 || e.x >= x0 + contentAvailableW()
-            || !rowAtLocalY(e.y, row) || row != was) {
+        float vx = 0.0f, vy = 0.0f;
+        if (!rowAtClientPoint(e.x, e.y, row, vx, vy) || row != was) {
             lastClickRow_ = kNoRow;
+            capturedPressButton_ = MouseButton::None;
+            capturedPressRow_ = kNoRow;
             return false;
         }
 
-        finishRowClick(was, e.x, e.y, e.modifiers);
+        finishRowClick(was, e.x, e.y, vx, vy, !pressBubbleSeen_, e.modifiers);
+        capturedPressButton_ = MouseButton::None;
+        capturedPressRow_ = kNoRow;
         return false;
     }
 
@@ -1025,27 +1054,28 @@ namespace Kit {
         if (!isEnabled()) return false;
         if (ScrollView::OnMousePress(e)) return true;
 
-        const float x0 = contentLeft();
-        if (e.x < x0 || e.x >= x0 + contentAvailableW()) return false;
-
-        std::size_t row = kNoRow;
-        if (!rowAtLocalY(e.y, row)) return false;
-
         if (e.button == MouseButton::Left) {
-            pressedRow_ = row;
-            e.accept();
-            return true;
+            // Reaching the bubble phase means no row child consumed the press.
+            pressBubbleSeen_ = true;
+            if (capturedPressButton_ == MouseButton::Left && pressedRow_ != kNoRow) {
+                e.accept();
+                return true;
+            }
+            return false;
         }
         if (e.button == MouseButton::Right) {
-            if (onContext_) {
-                RowContextMenuInfo info;
-                info.row = row;
-                info.x = e.x - contentLeft();
-                info.y = (e.y - contentTop()) - translateY_;
-                onContext_(*this, info);
+            if (capturedPressButton_ == MouseButton::Right && capturedPressRow_ != kNoRow) {
+                if (onContext_) {
+                    RowContextMenuInfo info;
+                    info.row = capturedPressRow_;
+                    info.x = capturedPressVX_;
+                    info.y = capturedPressVY_;
+                    onContext_(*this, info);
+                }
+                e.accept();
+                return true;
             }
-            e.accept();
-            return true;
+            return false;
         }
         return false;
     }
@@ -1056,6 +1086,8 @@ namespace Kit {
             lastClickRow_ = kNoRow;
             return ScrollView::OnMouseRelease(e);
         }
+        // Normally the capture pass already finished the click (so row clicks also work when
+        // a child consumed the release); this is the fallback when capture did not run.
         if (pressedRow_ == kNoRow)
             return ScrollView::OnMouseRelease(e);
 
@@ -1066,17 +1098,8 @@ namespace Kit {
 
         const std::size_t was = pressedRow_;
         pressedRow_ = kNoRow;
-
-        const float x0 = contentLeft();
-        std::size_t row = kNoRow;
-        if (e.x < x0 || e.x >= x0 + contentAvailableW()
-            || !rowAtLocalY(e.y, row) || row != was) {
-            lastClickRow_ = kNoRow;
-            e.accept();
-            return true;
-        }
-
-        finishRowClick(was, e.x, e.y, e.modifiers);
+        finishRowClick(was, e.x, e.y, capturedPressVX_, capturedPressVY_,
+                       !pressBubbleSeen_, e.modifiers);
         e.accept();
         return true;
     }

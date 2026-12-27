@@ -895,6 +895,7 @@ namespace Kit {
         // normal press/release dispatch, even when a descendant consumes the event. Containers
         // that need to observe clicks on interactive children override these; return true (or
         // set e.accepted) to consume the event and skip the normal dispatch pass.
+        // Unlike the normal handlers, capture handlers receive window (client) coordinates.
         virtual bool OnMousePressCapture(MouseEvent& e) { (void)e; return false; }
         virtual bool OnMouseReleaseCapture(MouseEvent& e) { (void)e; return false; }
 

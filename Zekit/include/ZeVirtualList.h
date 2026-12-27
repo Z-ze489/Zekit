@@ -223,10 +223,26 @@ public:
         onSelSelf_ = std::move(cb);
     }
 
+    /// @brief Detailed row-click payload.
+    /// @note `x` / `y` are in viewport-local content coordinates (0,0 = content area top-left).
+    ///       `onChild` is true when a row widget consumed the press (e.g. a row host that is a
+    ///       Button/Checkbox, or a button inside the row); its own callback fires too.
+    struct RowClickInfo {
+        std::size_t row = kNoRow;
+        float       x = 0.0f;
+        float       y = 0.0f;
+        bool        onChild = false;
+    };
+
     /// @brief Row clicked (left button released on the same row); payload = row
     void SetOnRowClicked(SelfAction1<std::size_t> cb) {
         if (rejectIfMovedFrom(__func__)) return;
         onClicked_ = std::move(cb);
+    }
+    /// @brief Row clicked with position and whether a row child consumed the press
+    void SetOnRowClicked(std::function<void(Widget&, const RowClickInfo&)> cb) {
+        if (rejectIfMovedFrom(__func__)) return;
+        onClickedInfo_ = std::move(cb);
     }
 
     /// @brief Row activated (double-click or Enter); payload = row
@@ -311,9 +327,11 @@ private:
     void selectSingle(std::size_t row, bool notify);
     void notifySelection();
     void notifyActivated(std::size_t row);
-    void notifyClicked(std::size_t row);
-    bool rowAtLocalY(float localY, std::size_t& row) const;
-    void finishRowClick(std::size_t row, float x, float y, KeyboardModifiers mods);
+    void notifyClicked(std::size_t row, const RowClickInfo& info);
+    bool rowAtClientPoint(float clientX, float clientY, std::size_t& row,
+                          float& viewportX, float& viewportY) const;
+    void finishRowClick(std::size_t row, float x, float y, float vx, float vy,
+                        bool onChild, KeyboardModifiers mods);
     void preserveVisibleAnchor();
 
     // ---- Data ----
@@ -368,6 +386,11 @@ private:
 
     // ---- Mouse interaction ----
     std::size_t pressedRow_ = kNoRow;
+    bool        pressBubbleSeen_ = false;   /// < virtual list itself received the press (no child consumed it)
+    MouseButton capturedPressButton_ = MouseButton::None;
+    std::size_t capturedPressRow_ = kNoRow;
+    float       capturedPressVX_ = 0.0f;
+    float       capturedPressVY_ = 0.0f;
     long long   lastClickMs_ = 0;
     std::size_t lastClickRow_ = kNoRow;
     float       lastClickX_ = 0.0f;
@@ -381,6 +404,7 @@ private:
     SelfAction1<std::size_t>  onSel_;
     SelfAction                onSelSelf_;
     SelfAction1<std::size_t>  onClicked_;
+    std::function<void(Widget&, const RowClickInfo&)> onClickedInfo_;
     SelfAction1<std::size_t>  onAct_;
     SelfAction                onActSelf_;
     std::function<void(Widget&, const RowContextMenuInfo&)> onContext_;
