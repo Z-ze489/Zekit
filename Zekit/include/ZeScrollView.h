@@ -32,6 +32,10 @@ namespace Kit {
         /// @brief Sets the vertical scroll offset; negative values are clamped to zero.
         /// The upper bound is clamped by the next layout and does not rewrite the set value.
         void SetScrollY(float y);
+        /// @brief Sets the horizontal scroll offset with double precision (for extents beyond float's exact integer range)
+        void SetScrollXExact(double x);
+        /// @brief Sets the vertical scroll offset with double precision (for extents beyond float's exact integer range)
+        void SetScrollYExact(double y);
 
         /// @brief Current horizontal scroll offset (intent value, not necessarily the one used on screen)
         /// @note Right after Set and before relayout, this may read a value not yet clamped by the upper bound;
@@ -40,27 +44,53 @@ namespace Kit {
         float scrollX() const;
         /// @brief Current vertical scroll offset; may be unclamped before layout.
         float scrollY() const;
+        /// @brief Double-precision variants of `scrollX()` / `scrollY()`;
+        /// virtualized views with huge content extents use these to avoid float rounding.
+        double scrollXExact() const {
+            if (rejectIfMovedFrom(__func__)) return 0.0;
+            return scrollX_;
+        }
+        double scrollYExact() const {
+            if (rejectIfMovedFrom(__func__)) return 0.0;
+            return scrollY_;
+        }
 
         /// @brief Horizontal offset used by the last layout for actual placement = clamp(`scrollX()`, `maxScrollX()`)
         /// @details Painting (scroll bar thumb), scroll notifications, and hit testing should all use this value.
         /// Valid only after layout; before layout it may differ from the clamped intent.
         float effectiveScrollX() const {
             if (rejectIfMovedFrom(__func__)) return 0.0f;
-            return effScrollX_;
+            return static_cast<float>(effScrollX_);
         }
         /// @brief Vertical offset used by the last layout for actual placement (same as `effectiveScrollX()`)
         float effectiveScrollY() const {
             if (rejectIfMovedFrom(__func__)) return 0.0f;
+            return static_cast<float>(effScrollY_);
+        }
+        double effectiveScrollXExact() const {
+            if (rejectIfMovedFrom(__func__)) return 0.0;
+            return effScrollX_;
+        }
+        double effectiveScrollYExact() const {
+            if (rejectIfMovedFrom(__func__)) return 0.0;
             return effScrollY_;
         }
 
         /// @brief Current scroll upper bound (the amount by which content exceeds the viewport; written by the last layout)
         float maxScrollX() const {
             if (rejectIfMovedFrom(__func__)) return 0.0f;
-            return maxScrollX_;
+            return static_cast<float>(maxScrollX_);
         }
         float maxScrollY() const {
             if (rejectIfMovedFrom(__func__)) return 0.0f;
+            return static_cast<float>(maxScrollY_);
+        }
+        double maxScrollXExact() const {
+            if (rejectIfMovedFrom(__func__)) return 0.0;
+            return maxScrollX_;
+        }
+        double maxScrollYExact() const {
+            if (rejectIfMovedFrom(__func__)) return 0.0;
             return maxScrollY_;
         }
 
@@ -157,6 +187,15 @@ namespace Kit {
         /// @brief Whether client point (x, y) falls on either scroll bar (used to ignore drag starts)
         bool hitsScrollBar(float x, float y) const { return scrollBarAxisAt(x, y) != 0; }
 
+        /// @brief Applies content-derived scroll bounds after a custom layout pass (virtualized subclasses use this
+        /// instead of ScrollView's linear layout). Updates maxScroll*, recomputes effective offsets, and fires the
+        /// scroll notification when the effective offset changes.
+        void applyScrollBounds(double maxX, double maxY);
+
+        /// @brief Internal hook fired before user scroll callbacks whenever the effective offset changes.
+        /// Subclasses with custom content layout use it to stay in sync without replacing the public callbacks.
+        virtual void onScrollOffsetChanged(double x, double y) { (void)x; (void)y; }
+
     private:
         /// @brief Synchronizes the size policy with the current scroll direction (scroll axis = Expanding, see .cpp notes)
         /// @note Called once in the constructor and once in `SetScrollDirection`; both must share the same source.
@@ -165,7 +204,12 @@ namespace Kit {
         /// @brief Fires the scroll notification after the offset actually changes (no-arg version first, self version after)
         /// @note Single funnel: both SetScrollX/Y and DoLayout's clamping must notify, avoiding writing it twice.
         /// @param x,y The actually visible offset (SetScroll* passes the intent value, DoLayout passes the effective value)
-        void notifyScrolled(float x, float y);
+        void notifyScrolled(double x, double y);
+
+        /// @brief Shared implementation of SetScrollX / SetScrollXExact (negative/non-finite clamps to 0)
+        void setScrollXValue(double x);
+        /// @brief Shared implementation of SetScrollY / SetScrollYExact
+        void setScrollYValue(double y);
 
         // Scroll bar geometry: single source of truth for paint and mouse hit testing (drag/page).
         // Track/thumb rects, upper bound and current offset are packed into one value read by both sides.
@@ -174,8 +218,8 @@ namespace Kit {
             bool  visible   = false;
             float trackX = 0.0f, trackY = 0.0f, trackW = 0.0f, trackH = 0.0f;  /// < Track (hugs the widget edge, spans the full length)
             float thumbX = 0.0f, thumbY = 0.0f, thumbW = 0.0f, thumbH = 0.0f;  /// < Thumb
-            float maxScroll = 0.0f;   /// < Scroll upper bound for that axis (a bar exists only if > 0)
-            float scroll    = 0.0f;   /// < Current offset for that axis (already clamped within the upper bound)
+            double maxScroll = 0.0;   /// < Scroll upper bound for that axis (a bar exists only if > 0)
+            double scroll    = 0.0;   /// < Current offset for that axis (already clamped within the upper bound)
         };
 
         /// @brief Geometry of the right vertical scroll bar (`visible=false` when the direction excludes Y / no overflow)
@@ -207,12 +251,14 @@ namespace Kit {
         // effScroll*_ = clamp(intent, upper bound) used for placement this layout.
         // Keep them separate: merging lets a transient bound of 0 (viewport taller than content, collapse frame, loose measure) overwrite intent,
         // permanently losing the user's reading position. Clamping only affects display, never the stored intent.
-        float scrollX_ = 0.0f;
-        float scrollY_ = 0.0f;
-        float effScrollX_ = 0.0f;
-        float effScrollY_ = 0.0f;
-        float maxScrollX_ = 0.0f;
-        float maxScrollY_ = 0.0f;
+        // Kept in double: virtualized views have content extents beyond float's exact integer
+        // range (10^7 rows x 26 px), and wheel / bar dragging must stay pixel-exact out there.
+        double scrollX_ = 0.0;
+        double scrollY_ = 0.0;
+        double effScrollX_ = 0.0;
+        double effScrollY_ = 0.0;
+        double maxScrollX_ = 0.0;
+        double maxScrollY_ = 0.0;
 
         // ---- Touch drag scrolling state ----
         // @brief Drag threshold (logical pixels): the finger must move beyond it to count as "dragging" rather than "clicking".
@@ -228,8 +274,8 @@ namespace Kit {
         int   touchAxis_ = 0;          /// < 1 = horizontal, 2 = vertical, 0 = undetermined
         float touchStartX_ = 0.0f;
         float touchStartY_ = 0.0f;
-        float touchStartScrollX_ = 0.0f;
-        float touchStartScrollY_ = 0.0f;
+        double touchStartScrollX_ = 0.0;
+        double touchStartScrollY_ = 0.0;
 
         /// @brief Which scroll bar is being dragged: 0 = none, 1 = horizontal bar, 2 = vertical bar
         int   dragAxis_ = 0;

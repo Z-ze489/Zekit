@@ -3477,15 +3477,15 @@ namespace Kit {
         d.lastAutoTick = now;
 
         bool changed = false;
-        if (velY != 0.0f && sv->maxScrollY() > 0.0f) {
-            const float before = sv->scrollY();
-            const float target = std::clamp(before + velY * dt, 0.0f, sv->maxScrollY());
-            if (target != before) { sv->SetScrollY(target); changed = true; }
+        if (velY != 0.0f && sv->maxScrollYExact() > 0.0) {
+            const double before = sv->scrollYExact();
+            const double target = std::clamp(before + static_cast<double>(velY) * dt, 0.0, sv->maxScrollYExact());
+            if (target != before) { sv->SetScrollYExact(target); changed = true; }
         }
-        if (velX != 0.0f && sv->maxScrollX() > 0.0f) {
-            const float before = sv->scrollX();
-            const float target = std::clamp(before + velX * dt, 0.0f, sv->maxScrollX());
-            if (target != before) { sv->SetScrollX(target); changed = true; }
+        if (velX != 0.0f && sv->maxScrollXExact() > 0.0) {
+            const double before = sv->scrollXExact();
+            const double target = std::clamp(before + static_cast<double>(velX) * dt, 0.0, sv->maxScrollXExact());
+            if (target != before) { sv->SetScrollXExact(target); changed = true; }
         }
         if (changed) RequestFrameWake(16);
         else RequestFrameWake(16);   // keep frames flowing while still in the edge zone

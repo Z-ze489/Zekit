@@ -12,8 +12,8 @@
 namespace Kit {
 
     namespace {
-        float ClampScroll(float value, float upper) {
-            return std::min(std::max(value, 0.0f), std::max(upper, 0.0f));
+        double ClampScroll(double value, double upper) {
+            return std::min(std::max(value, 0.0), std::max(upper, 0.0));
         }
 
         constexpr float kWheelStep = 40.0f;
@@ -60,26 +60,45 @@ namespace Kit {
 
     float ScrollView::scrollX() const {
         if (rejectIfMovedFrom(__func__)) return 0.0f;
-        return scrollX_;
+        return static_cast<float>(scrollX_);
     }
 
     float ScrollView::scrollY() const {
         if (rejectIfMovedFrom(__func__)) return 0.0f;
-        return scrollY_;
+        return static_cast<float>(scrollY_);
     }
 
     void ScrollView::SetScrollX(float x) {
         if (rejectIfMovedFrom(__func__)) return;
-        const float v = (std::isfinite(x) && x > 0.0f) ? x : 0.0f;
+        setScrollXValue(static_cast<double>(x));
+    }
+
+    void ScrollView::SetScrollY(float y) {
+        if (rejectIfMovedFrom(__func__)) return;
+        setScrollYValue(static_cast<double>(y));
+    }
+
+    void ScrollView::SetScrollXExact(double x) {
+        if (rejectIfMovedFrom(__func__)) return;
+        setScrollXValue(x);
+    }
+
+    void ScrollView::SetScrollYExact(double y) {
+        if (rejectIfMovedFrom(__func__)) return;
+        setScrollYValue(y);
+    }
+
+    void ScrollView::setScrollXValue(double x) {
+        const double v = (std::isfinite(x) && x > 0.0) ? x : 0.0;
         if (scrollX_ == v) return;
         scrollX_ = v;
         anchorValid_ = false;
         // Scrolling is a translation, not a layout change: update the effective offset
         // immediately (clamped by the last layout's upper bound) and repaint.
-        const float eff = ClampScroll(v, maxScrollX_);
+        const double eff = ClampScroll(v, maxScrollX_);
         if (eff != effScrollX_) {
             effScrollX_ = eff;
-            setScrollOffset(effScrollX_, effScrollY_);
+            setScrollOffset(static_cast<float>(effScrollX_), static_cast<float>(effScrollY_));
             PaintCacheAccess::MarkDirty(*this);
             notifyScrolled(effScrollX_, effScrollY_);
             noteHoverResync();
@@ -87,16 +106,15 @@ namespace Kit {
         RequestWindowRedraw();
     }
 
-    void ScrollView::SetScrollY(float y) {
-        if (rejectIfMovedFrom(__func__)) return;
-        const float v = (std::isfinite(y) && y > 0.0f) ? y : 0.0f;
+    void ScrollView::setScrollYValue(double y) {
+        const double v = (std::isfinite(y) && y > 0.0) ? y : 0.0;
         if (scrollY_ == v) return;
         scrollY_ = v;
         anchorValid_ = false;
-        const float eff = ClampScroll(v, maxScrollY_);
+        const double eff = ClampScroll(v, maxScrollY_);
         if (eff != effScrollY_) {
             effScrollY_ = eff;
-            setScrollOffset(effScrollX_, effScrollY_);
+            setScrollOffset(static_cast<float>(effScrollX_), static_cast<float>(effScrollY_));
             PaintCacheAccess::MarkDirty(*this);
             notifyScrolled(effScrollX_, effScrollY_);
             noteHoverResync();
@@ -104,13 +122,29 @@ namespace Kit {
         RequestWindowRedraw();
     }
 
-    void ScrollView::notifyScrolled(float x, float y) {
-        if (onScroll_)     onScroll_(x, y);
-        if (selfOnScroll_) selfOnScroll_(*this, x, y);
+    void ScrollView::notifyScrolled(double x, double y) {
+        onScrollOffsetChanged(x, y);
+        const float fx = static_cast<float>(x);
+        const float fy = static_cast<float>(y);
+        if (onScroll_)     onScroll_(fx, fy);
+        if (selfOnScroll_) selfOnScroll_(*this, fx, fy);
+    }
+
+    void ScrollView::applyScrollBounds(double maxX, double maxY) {
+        if (rejectIfMovedFrom(__func__)) return;
+        maxScrollX_ = std::max(maxX, 0.0);
+        maxScrollY_ = std::max(maxY, 0.0);
+        const double prevEffX = effScrollX_;
+        const double prevEffY = effScrollY_;
+        effScrollX_ = ClampScroll(scrollX_, maxScrollX_);
+        effScrollY_ = ClampScroll(scrollY_, maxScrollY_);
+        setScrollOffset(static_cast<float>(effScrollX_), static_cast<float>(effScrollY_));
+        if (effScrollX_ != prevEffX || effScrollY_ != prevEffY)
+            notifyScrolled(effScrollX_, effScrollY_);
     }
 
     bool ScrollView::OnMouseWheel(MouseEvent& e) {
-        const float delta = static_cast<float>(e.wheelDelta) / 120.0f * kWheelStep;
+        const double delta = static_cast<double>(e.wheelDelta) / 120.0 * kWheelStep;
 
         bool horizontal = false;
         switch (scrollDir_) {
@@ -120,20 +154,20 @@ namespace Kit {
             if (hasModifier(e.modifiers, KeyboardModifiers::Shift))
                 horizontal = true;
             else
-                horizontal = (maxScrollY_ <= 0.0f && maxScrollX_ > 0.0f);
+                horizontal = (maxScrollY_ <= 0.0 && maxScrollX_ > 0.0);
             break;
         }
 
         if (horizontal) {
-            const float before = scrollX_;
-            const float target = std::min(std::max(scrollX_ - delta, 0.0f), maxScrollX_);
-            SetScrollX(target);
+            const double before = scrollX_;
+            const double target = std::min(std::max(scrollX_ - delta, 0.0), maxScrollX_);
+            setScrollXValue(target);
             if (scrollX_ == before) return false;
         }
         else {
-            const float before = scrollY_;
-            const float target = std::min(std::max(scrollY_ - delta, 0.0f), maxScrollY_);
-            SetScrollY(target);
+            const double before = scrollY_;
+            const double target = std::min(std::max(scrollY_ - delta, 0.0), maxScrollY_);
+            setScrollYValue(target);
             if (scrollY_ == before) return false;
         }
 
@@ -181,16 +215,16 @@ namespace Kit {
         const float availH = contentAvailableH();
         switch (scrollDir_) {
         case ScrollDirection::Vertical:
-            maxScrollY_ = std::max(contentH_ - availH, 0.0f);
-            maxScrollX_ = 0.0f;
+            maxScrollY_ = std::max(static_cast<double>(contentH_) - availH, 0.0);
+            maxScrollX_ = 0.0;
             break;
         case ScrollDirection::Horizontal:
-            maxScrollX_ = std::max(contentW_ - availW, 0.0f);
-            maxScrollY_ = 0.0f;
+            maxScrollX_ = std::max(static_cast<double>(contentW_) - availW, 0.0);
+            maxScrollY_ = 0.0;
             break;
         case ScrollDirection::Both:
-            maxScrollX_ = std::max(contentW_ - availW, 0.0f);
-            maxScrollY_ = std::max(contentH_ - availH, 0.0f);
+            maxScrollX_ = std::max(static_cast<double>(contentW_) - availW, 0.0);
+            maxScrollY_ = std::max(static_cast<double>(contentH_) - availH, 0.0);
             break;
         }
 
@@ -200,21 +234,21 @@ namespace Kit {
             const auto& kids = children();
             if (std::find(kids.begin(), kids.end(), anchorChild) != kids.end()) {
                 if (scrollDir_ != ScrollDirection::Horizontal) {
-                    const float base = anchorChild->y() - contentTop();
+                    const double base = static_cast<double>(anchorChild->y() - contentTop());
                     scrollY_ = ClampScroll(base + anchorTY * anchorChild->height(), maxScrollY_);
                 }
                 if (scrollDir_ != ScrollDirection::Vertical) {
-                    const float base = anchorChild->x() - contentLeft();
+                    const double base = static_cast<double>(anchorChild->x() - contentLeft());
                     scrollX_ = ClampScroll(base + anchorTX * anchorChild->width(), maxScrollX_);
                 }
             }
         }
 
-        const float prevEffX = effScrollX_;
-        const float prevEffY = effScrollY_;
+        const double prevEffX = effScrollX_;
+        const double prevEffY = effScrollY_;
         effScrollX_ = ClampScroll(scrollX_, maxScrollX_);
         effScrollY_ = ClampScroll(scrollY_, maxScrollY_);
-        setScrollOffset(effScrollX_, effScrollY_);
+        setScrollOffset(static_cast<float>(effScrollX_), static_cast<float>(effScrollY_));
 
         if (effScrollX_ != prevEffX || effScrollY_ != prevEffY)
             notifyScrolled(effScrollX_, effScrollY_);
@@ -228,8 +262,8 @@ namespace Kit {
 
         // Children are positioned in unscrolled content coordinates: shift the viewport
         // rect by the effective scroll offset so visibility/ratio describe the content.
-        const float vTop   = contentTop() + effScrollY_;
-        const float vLeft  = contentLeft() + effScrollX_;
+        const float vTop   = static_cast<float>(contentTop() + effScrollY_);
+        const float vLeft  = static_cast<float>(contentLeft() + effScrollX_);
         const float availW = contentAvailableW();
         const float availH = contentAvailableH();
         const float vBot   = vTop  + availH;
@@ -321,7 +355,7 @@ namespace Kit {
     ScrollView::BarGeometry ScrollView::verticalBarGeometry() const {
         BarGeometry b;
         if (scrollDir_ != ScrollDirection::Vertical && scrollDir_ != ScrollDirection::Both) return b;
-        if (maxScrollY_ <= 0.0f) return b;
+        if (maxScrollY_ <= 0.0) return b;
 
         b.visible = true;
         b.trackX = x() + width() - kBarThickness;
@@ -329,24 +363,26 @@ namespace Kit {
         b.trackW = kBarThickness;
         b.trackH = height();
 
-        const float viewH = contentAvailableH();
-        const float totalH = viewH + maxScrollY_;
+        const double viewH = contentAvailableH();
+        const double totalH = viewH + maxScrollY_;
         b.thumbW = kBarThickness;
-        b.thumbH = std::min(b.trackH, std::max(b.trackH * (viewH / totalH), kMinThumb));
+        b.thumbH = static_cast<float>(std::min(
+            static_cast<double>(b.trackH),
+            std::max(static_cast<double>(b.trackH) * (viewH / totalH), static_cast<double>(kMinThumb))));
 
         b.maxScroll = maxScrollY_;
-        b.scroll = std::min(std::max(scrollY_, 0.0f), maxScrollY_);
-        const float t = b.scroll / maxScrollY_;
+        b.scroll = std::min(std::max(scrollY_, 0.0), maxScrollY_);
+        const double t = b.scroll / maxScrollY_;
 
         b.thumbX = b.trackX;
-        b.thumbY = b.trackY + (b.trackH - b.thumbH) * t;
+        b.thumbY = static_cast<float>(b.trackY + (b.trackH - b.thumbH) * t);
         return b;
     }
 
     ScrollView::BarGeometry ScrollView::horizontalBarGeometry() const {
         BarGeometry b;
         if (scrollDir_ != ScrollDirection::Horizontal && scrollDir_ != ScrollDirection::Both) return b;
-        if (maxScrollX_ <= 0.0f) return b;
+        if (maxScrollX_ <= 0.0) return b;
 
         b.visible = true;
         b.trackX = x();
@@ -354,16 +390,18 @@ namespace Kit {
         b.trackW = width();
         b.trackH = kBarThickness;
 
-        const float viewW = contentAvailableW();
-        const float totalW = viewW + maxScrollX_;
+        const double viewW = contentAvailableW();
+        const double totalW = viewW + maxScrollX_;
         b.thumbH = kBarThickness;
-        b.thumbW = std::min(b.trackW, std::max(b.trackW * (viewW / totalW), kMinThumb));
+        b.thumbW = static_cast<float>(std::min(
+            static_cast<double>(b.trackW),
+            std::max(static_cast<double>(b.trackW) * (viewW / totalW), static_cast<double>(kMinThumb))));
 
         b.maxScroll = maxScrollX_;
-        b.scroll = std::min(std::max(scrollX_, 0.0f), maxScrollX_);
-        const float t = b.scroll / maxScrollX_;
+        b.scroll = std::min(std::max(scrollX_, 0.0), maxScrollX_);
+        const double t = b.scroll / maxScrollX_;
 
-        b.thumbX = b.trackX + (b.trackW - b.thumbW) * t;
+        b.thumbX = static_cast<float>(b.trackX + (b.trackW - b.thumbW) * t);
         b.thumbY = b.trackY;
         return b;
     }
@@ -410,23 +448,24 @@ namespace Kit {
         if (onThumb) {
             dragGrab_ = (axis == 1) ? (e.x - bar.thumbX) : (e.y - bar.thumbY);
         } else {
-            const float cur        = bar.scroll;
+            const double cur        = bar.scroll;
             const float thumbStart = (axis == 1) ? bar.thumbX : bar.thumbY;
             const float thumbLen   = (axis == 1) ? bar.thumbW : bar.thumbH;
-            const float click      = (axis == 1) ? e.x : e.y;
+            const double click     = static_cast<double>((axis == 1) ? e.x : e.y);
             const float viewLen    = (axis == 1) ? contentAvailableW() : contentAvailableH();
-            const float page       = std::max(viewLen * kPageOverlap, kMinThumb);
+            const double page      = static_cast<double>(std::max(viewLen * kPageOverlap, kMinThumb));
 
-            float target = (click < thumbStart) ? (cur - page) : (cur + page);
-            target = std::min(std::max(target, 0.0f), bar.maxScroll);
-            if (axis == 1) SetScrollX(target);
-            else           SetScrollY(target);
+            double target = (click < thumbStart) ? (cur - page) : (cur + page);
+            target = std::min(std::max(target, 0.0), bar.maxScroll);
+            if (axis == 1) setScrollXValue(target);
+            else           setScrollYValue(target);
 
             const float travel = (axis == 1) ? (bar.trackW - thumbLen) : (bar.trackH - thumbLen);
-            if (travel > 0.0f && bar.maxScroll > 0.0f) {
+            if (travel > 0.0f && bar.maxScroll > 0.0) {
                 const float trackStart2 = (axis == 1) ? bar.trackX : bar.trackY;
-                const float newThumbStart = trackStart2 + (target / bar.maxScroll) * travel;
-                dragGrab_ = std::min(std::max(click - newThumbStart, 0.0f), thumbLen);
+                const double newThumbStart = trackStart2 + (target / bar.maxScroll) * travel;
+                dragGrab_ = static_cast<float>(std::min(
+                    std::max(click - newThumbStart, 0.0), static_cast<double>(thumbLen)));
             }
             else {
                 dragGrab_ = thumbLen * 0.5f;
@@ -444,7 +483,7 @@ namespace Kit {
 
         const BarGeometry bar = (dragAxis_ == 1) ? horizontalBarGeometry()
                                                 : verticalBarGeometry();
-        if (!bar.visible || bar.maxScroll <= 0.0f) {
+        if (!bar.visible || bar.maxScroll <= 0.0) {
             dragAxis_ = 0;
             return false;
         }
@@ -457,12 +496,12 @@ namespace Kit {
         const float travel = trackLen - thumbLen;
         if (travel <= 0.0f) return false;
 
-        float t = (cur - trackStart - dragGrab_) / travel;
-        t = std::min(std::max(t, 0.0f), 1.0f);
-        const float target = t * bar.maxScroll;
+        double t = (static_cast<double>(cur) - trackStart - dragGrab_) / travel;
+        t = std::min(std::max(t, 0.0), 1.0);
+        const double target = t * bar.maxScroll;
 
-        if (dragAxis_ == 1) SetScrollX(target);
-        else                SetScrollY(target);
+        if (dragAxis_ == 1) setScrollXValue(target);
+        else                setScrollYValue(target);
 
         e.accept();
         return true;
@@ -523,14 +562,14 @@ namespace Kit {
         }
 
         const float delta = (touchAxis_ == 1) ? dx : dy;
-        const float start = (touchAxis_ == 1) ? touchStartScrollX_ : touchStartScrollY_;
-        const float maxS  = (touchAxis_ == 1) ? maxScrollX() : maxScrollY();
+        const double start = (touchAxis_ == 1) ? touchStartScrollX_ : touchStartScrollY_;
+        const double maxS  = (touchAxis_ == 1) ? maxScrollXExact() : maxScrollYExact();
 
-        float target = start - delta;
-        target = std::min(std::max(target, 0.0f), maxS);
+        double target = start - static_cast<double>(delta);
+        target = std::min(std::max(target, 0.0), maxS);
 
-        if (touchAxis_ == 1) SetScrollX(target);
-        else                 SetScrollY(target);
+        if (touchAxis_ == 1) setScrollXValue(target);
+        else                 setScrollYValue(target);
 
         e.accept();
         return true;
