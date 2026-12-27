@@ -1327,23 +1327,30 @@ namespace Kit {
 
     bool TextEditBase::OnMouseWheel(MouseEvent& e) {
         if (!isEnabled()) return false;
+        // Single-line inputs never scroll themselves vertically; compact rows (e.g. a list row
+        // holding an InputBox) must let the wheel reach the enclosing ScrollView instead of
+        // silently consuming half of every notch on a few pixels of padding overflow.
+        // Multi-line editors only consume the wheel while focused, so an unfocused editor
+        // inside a scrolling container does not steal the scroll gesture.
+        if (!hasFocus()) return false;
+
         const float maxY = std::max(0.0f, layout_.totalH - layout_.areaH);
         const float maxX = std::max(0.0f, layout_.maxWidth - layout_.areaW);
-        if (maxY <= 0.0f && maxX <= 0.0f) return false;
+        const bool canScrollY = acceptsNewline() && maxY > 0.0f;
+        const bool canScrollX = maxX > 0.0f && hasModifier(e.modifiers, KeyboardModifiers::Shift);
+        if (!canScrollY && !canScrollX) return false;
 
         const float steps = static_cast<float>(e.wheelDelta) / 120.0f;
 
-        if (maxY > 0.0f) {
+        if (canScrollY) {
             const float before = scrollY_;
             const float dy = steps * layout_.lineHeight * 2.0f;
             scrollY_ = std::min(std::max(scrollY_ - dy, 0.0f), maxY);
             if (scrollY_ == before) return false;
-        } else if (hasModifier(e.modifiers, KeyboardModifiers::Shift)) {
+        } else {
             const float before = scrollX_;
             scrollX_ = std::min(std::max(scrollX_ - steps * 40.0f, 0.0f), maxX);
             if (scrollX_ == before) return false;
-        } else {
-            return false;
         }
 
         ensureCaretVisible_ = false;
