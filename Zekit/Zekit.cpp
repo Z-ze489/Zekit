@@ -4975,8 +4975,15 @@ namespace Kit {
 
     void Window::SetSize(int w, int h) {
         if (IsClosed()) return;
+        const int requestedW = w;
+        const int requestedH = h;
         w = ClampWindowDimension(w);
         h = ClampWindowDimension(h);
+        if (w != requestedW || h != requestedH) {
+            ZEKIT_LOGW("window",
+                "requested client size %dx%d was clamped to %dx%d by the window dimension limit",
+                requestedW, requestedH, w, h);
+        }
         if (m_impl->m_minW > 0) w = std::max(w, m_impl->m_minW);
         if (m_impl->m_minH > 0) h = std::max(h, m_impl->m_minH);
         if (m_impl->m_maxW > 0) w = std::min(w, m_impl->m_maxW);
