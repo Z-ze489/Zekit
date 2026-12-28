@@ -1456,6 +1456,7 @@ namespace Kit {
     }
 
     void Widget::setActualSize(float w, float h) {
+        if (w == w_ && h == h_) return;
         w_ = w;
         h_ = h;
         clampSize();
