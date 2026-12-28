@@ -84,7 +84,7 @@ namespace Kit {
                 if (prefWidth() > 0.0f) return prefWidth();
                 float w = 0.0f;
                 if (Window* win = window())
-                    w = win->MeasureText(Text(), textStyle_.font).width;
+                    w = win->MeasureText(Text(), textStyle_.font, textStyle_.letterSpacing).width;
                 if (icon_ != IconGlyph::None) w += kIconSize + kIconGap;
                 return w + kRowPadX * 2.0f;
             }
@@ -131,21 +131,22 @@ namespace Kit {
                 if (cw <= 0.0f) return;
 
                 const FontDesc& font = textStyle_.font;
+                const float spacing = textStyle_.letterSpacing;
                 std::string shown = Text();
-                TextMetrics tm = fc.MeasureText(shown, font);
+                TextMetrics tm = fc.MeasureText(shown, font, spacing);
                 if (tm.width <= 0.0f) return;
 
                 bool clipPushed = false;
                 if (tm.width > cw) {
                     if (overflow_ == TextOverflow::Ellipsis) {
-                        shown = drawutil::Ellipsize(fc, shown, font, cw);
+                        shown = drawutil::Ellipsize(fc, shown, font, cw, spacing);
                     }
                     else {
                         // Hard clip to the row's text rect so padding stays ink-free.
                         fc.PushClip(x() + padLeft_ + lead, y(), cw, h);
                         clipPushed = true;
                     }
-                    tm = fc.MeasureText(shown, font);
+                    tm = fc.MeasureText(shown, font, spacing);
                 }
                 if (tm.width > 0.0f) {
                     const float tx = x() + padLeft_ + lead

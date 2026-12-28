@@ -156,8 +156,8 @@ namespace Kit {
         if (rejectIfMovedFrom(__func__)) return;
         const TextHintSnapshot snap = CaptureTextHintSnapshot(
             *this, text_.size() <= kQuickTextMetricMaxBytes);
-        fontCustom_ = true;
-        savedFont_.file = file;
+        FontDesc& f = editableFont();
+        f.file = file;
         textStyle_.font.file = std::move(file);
         if (TextHintUnchanged(*this, snap)) {
             RequestWindowRedraw();
@@ -172,9 +172,9 @@ namespace Kit {
         if (rejectIfMovedFrom(__func__)) return;
         const TextHintSnapshot snap = CaptureTextHintSnapshot(
             *this, text_.size() <= kQuickTextMetricMaxBytes);
-        fontCustom_ = true;
-        savedFont_.pixelSize = (pixelSize > 0u) ? pixelSize : 1u;
-        textStyle_.font.pixelSize = savedFont_.pixelSize;
+        const unsigned int px = (pixelSize > 0u) ? pixelSize : 1u;
+        editableFont().pixelSize = px;
+        textStyle_.font.pixelSize = px;
         if (TextHintUnchanged(*this, snap)) {
             RequestWindowRedraw();
             return;
@@ -188,8 +188,7 @@ namespace Kit {
         if (rejectIfMovedFrom(__func__)) return;
         const TextHintSnapshot snap = CaptureTextHintSnapshot(
             *this, text_.size() <= kQuickTextMetricMaxBytes);
-        fontCustom_ = true;
-        savedFont_.weight = weight;
+        editableFont().weight = weight;
         textStyle_.font.weight = weight;
         if (TextHintUnchanged(*this, snap)) {
             RequestWindowRedraw();
@@ -204,8 +203,7 @@ namespace Kit {
         if (rejectIfMovedFrom(__func__)) return;
         const TextHintSnapshot snap = CaptureTextHintSnapshot(
             *this, text_.size() <= kQuickTextMetricMaxBytes);
-        fontCustom_ = true;
-        savedFont_.italic = italic;
+        editableFont().italic = italic;
         textStyle_.font.italic = italic;
         if (TextHintUnchanged(*this, snap)) {
             RequestWindowRedraw();
@@ -220,8 +218,7 @@ namespace Kit {
         if (rejectIfMovedFrom(__func__)) return;
         const TextHintSnapshot snap = CaptureTextHintSnapshot(
             *this, text_.size() <= kQuickTextMetricMaxBytes);
-        fontCustom_ = true;
-        savedFont_.SetBold(bold);
+        editableFont().SetBold(bold);
         textStyle_.font.SetBold(bold);
         if (TextHintUnchanged(*this, snap)) {
             RequestWindowRedraw();
@@ -397,7 +394,8 @@ namespace Kit {
         const FontDesc& font = textStyle_.font;
 
         const float baseline = textTop + tm.ascent;
-        fc.AddText(line, font, x, baseline, cs.text);
+        const float spacing = textStyle_.letterSpacing;
+        fc.AddText(line, font, x, baseline, cs.text, spacing);
 
         const TextDecoration dec = textStyle_.decoration;
         if (dec != TextDecoration::None) {
@@ -425,13 +423,13 @@ namespace Kit {
     std::string TextWidget::ellipsizeLine(FrameCollector& fc, std::string_view line,
         const FontDesc& font, float avail) const {
         // 统一复用 ZeDrawUtil 的唯一截断实现（保留头部 + 实际字体度量省略号 + UTF-8 整字形边界）。
-        return drawutil::Ellipsize(fc, line, font, avail);
+        return drawutil::Ellipsize(fc, line, font, avail, textStyle_.letterSpacing);
     }
 
     void TextWidget::paintContent(FrameCollector& fc) const {
         if (text_.empty()) return;
 
-        const TextMetrics tm = fc.MeasureText(text_, textStyle_.font);
+        const TextMetrics tm = fc.MeasureText(text_, textStyle_.font, textStyle_.letterSpacing);
         if (tm.width <= 0.0f) return;
 
         float cx = 0.f, cy = 0.f, cw = 0.f, ch = 0.f;

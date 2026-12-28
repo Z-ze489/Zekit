@@ -316,7 +316,8 @@ namespace Kit {
 		// Measures text visual size at layout time using the same glyph metrics as drawing, so sizes match drawn text exactly.
 		// utf8: UTF-8 text; font: font description. Returns width/line height/ascent/descent; all zeros before Show().
 		// Call only after Show().
-		TextMetrics MeasureText(std::string_view utf8, const FontDesc& font) const;
+		TextMetrics MeasureText(std::string_view utf8, const FontDesc& font,
+			float letterSpacing = 0.0f) const;
 
 		// Centers the window in its monitor's work area (outside the taskbar); no effect while minimized/maximized.
 		// Child windows are redirected to CenterInHost (host client area) instead of screen-centering.

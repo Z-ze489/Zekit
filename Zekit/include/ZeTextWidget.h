@@ -173,6 +173,17 @@ namespace Kit {
         std::string text_;        /// < Text content
         TextStyle   textStyle_;   /// < Text style
 
+        // Returns the override font, seeded from the current style on first edit so
+        // changing one FontDesc field (bold/italic/size/...) never reverts the others
+        // to a default-constructed FontDesc when ApplyTheme later restores the snapshot.
+        FontDesc& editableFont() {
+            if (!fontCustom_) {
+                savedFont_ = textStyle_.font;
+                fontCustom_ = true;
+            }
+            return savedFont_;
+        }
+
         // ---- Manual override snapshots ----
         // Theme injection (ApplyTheme) copies the theme section wholesale;
         // fields explicitly set by the caller are snapshotted here and restored

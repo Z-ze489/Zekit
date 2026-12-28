@@ -45,6 +45,10 @@ namespace Kit {
         /// @brief Whether font faces are loaded (text measurement can produce non-zero metrics)
         bool HasFaces() const { return !faces_.empty(); }
 
+        /// @brief Generation of the current face set (+1 on Init / rebuild / shutdown)
+        /// Layout uses it to notice that measurements just became available or changed font.
+        uint64_t FacesEpoch() const { return facesEpoch_; }
+
         /// @brief Specifies the creation backend for glyph textures
         /// @param sink nullptr = built-in GL path (default);
         /// non-null = textures are created by this sink (used by the Vulkan backend)
@@ -73,12 +77,14 @@ namespace Kit {
         /// unrasterized glyphs emit no quad but still advance the pen
         std::vector<GlyphQuad> LayoutText(std::string_view utf8,
             const FontDesc& font,
-            float baseX, float baseY);
+            float baseX, float baseY,
+            float letterSpacing = 0.0f);
 
         /// @brief Measures a run of text (no vertices, only the bounding box), for alignment/centering layout
         /// @return width (sum of advances) and height (ascent+descent); returns 0 when faces_ is empty or text is empty
         /// @note Uses the same glyph metrics as LayoutText, so results match the painted text; no rasterization is triggered.
-        TextMetrics MeasureText(std::string_view utf8, const FontDesc& font);
+        TextMetrics MeasureText(std::string_view utf8, const FontDesc& font,
+            float letterSpacing = 0.0f);
 
         // Glyph pipeline (used by backend / window side)
 
@@ -167,6 +173,9 @@ namespace Kit {
 
         /// @brief ftw::DefaultFontEpoch() the current faces_ were built with
         uint32_t facesFontEpoch_ = 0;
+
+        /// @brief Generation of faces_ (see FacesEpoch())
+        uint64_t facesEpoch_ = 0;
 
         /// @brief Glyph cache for one font size (codepoint -> uploaded glyph texture)
         struct SizeCache {

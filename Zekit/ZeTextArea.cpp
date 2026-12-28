@@ -62,6 +62,7 @@ namespace Kit {
         std::size_t begin, std::size_t end, bool hard,
         float avail, EditLayout& out) const {
         const FontDesc& font = textStyle_.font;
+        const float spacing = textStyle_.letterSpacing;
         const std::string_view body = all.substr(begin, end - begin);
 
         std::size_t lineStart = 0;
@@ -72,7 +73,7 @@ namespace Kit {
             ln.begin = begin;
             ln.end = end;
             ln.hard = hard;
-            ln.width = body.empty() ? 0.0f : fc.MeasureText(body, font).width;
+            ln.width = body.empty() ? 0.0f : fc.MeasureText(body, font, spacing).width;
             out.lines.push_back(ln);
             return;
         }
@@ -81,7 +82,7 @@ namespace Kit {
         const std::size_t count = b.size() - 1;
         std::vector<float> cw(count, 0.0f);
         for (std::size_t i = 0; i < count; ++i)
-            cw[i] = fc.MeasureText(body.substr(b[i], b[i + 1] - b[i]), font).width;
+            cw[i] = fc.MeasureText(body.substr(b[i], b[i + 1] - b[i]), font, spacing).width;
 
         auto isSpace = [&](std::size_t i) {
             return (b[i + 1] - b[i] == 1) && body[b[i]] == ' ';
@@ -92,7 +93,7 @@ namespace Kit {
             ln.begin = begin + b[lineStart];
             ln.end   = begin + b[charEnd];
             ln.hard  = isLast ? hard : false;
-            ln.width = fc.MeasureText(all.substr(ln.begin, ln.end - ln.begin), font).width;
+            ln.width = fc.MeasureText(all.substr(ln.begin, ln.end - ln.begin), font, spacing).width;
             out.lines.push_back(ln);
             pushed = true;
         };

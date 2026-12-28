@@ -155,12 +155,13 @@ namespace Kit {
 
     bool Button::contentBlockSizeUncached(float& w, float& h) const {
         const FontDesc& font = textStyle_.font;
+        const float spacing = textStyle_.letterSpacing;
 
         bool hasText = !text_.empty();
         TextMetrics tm{};
         if (hasText) {
             if (Window* win = window()) {
-                tm = win->MeasureText(text_, font);
+                tm = win->MeasureText(text_, font, spacing);
                 if (tm.width <= 0.0f && tm.height <= 0.0f) hasText = false;
             }
             else {
@@ -243,10 +244,11 @@ namespace Kit {
             }
         }
 
+        const float spacing = textStyle_.letterSpacing;
         bool hasText = !text_.empty();
         TextMetrics tm{};
         if (hasText) {
-            tm = fc.MeasureText(text_, font);
+            tm = fc.MeasureText(text_, font, spacing);
             if (tm.width <= 0.0f && tm.height <= 0.0f) hasText = false;
         }
 
@@ -271,7 +273,7 @@ namespace Kit {
                     tm = TextMetrics{};
                 }
                 else {
-                    tm = fc.MeasureText(shown, font);
+                    tm = fc.MeasureText(shown, font, spacing);
                 }
             }
         }

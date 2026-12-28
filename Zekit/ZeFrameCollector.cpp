@@ -589,10 +589,10 @@ namespace Kit {
     }
 
     void FrameCollector::AddText(std::string_view utf8, const FontDesc& font,
-        float x, float y, const Color4f& color) {
+        float x, float y, const Color4f& color, float letterSpacing) {
         if (!font_ || utf8.empty()) return;
 
-        auto quads = font_->LayoutText(utf8, font, x, y);
+        auto quads = font_->LayoutText(utf8, font, x, y, letterSpacing);
         const float alpha = OpacityScaled(color).a;
         for (const GlyphQuad& q : quads) {
             const float cr = q.isColor ? 1.0f : color.r;
@@ -621,7 +621,7 @@ namespace Kit {
 
         for (const DeferredText& run : runs) {
             if (run.text.empty()) continue;
-            auto quads = font_->LayoutText(run.text, run.font, run.x, run.y);
+            auto quads = font_->LayoutText(run.text, run.font, run.x, run.y, run.letterSpacing);
             for (const GlyphQuad& q : quads) all.push_back(Entry{ q, run.color });
         }
         if (all.empty()) return;
@@ -645,9 +645,10 @@ namespace Kit {
         }
     }
 
-    TextMetrics FrameCollector::MeasureText(std::string_view utf8, const FontDesc& font) {
+    TextMetrics FrameCollector::MeasureText(std::string_view utf8, const FontDesc& font,
+        float letterSpacing) {
         if (!font_) return TextMetrics{};
-        return font_->MeasureText(utf8, font);
+        return font_->MeasureText(utf8, font, letterSpacing);
     }
 
     FrameCollector::ImageDrawRect FrameCollector::ComputeImageRect(const BackgroundImage& img,

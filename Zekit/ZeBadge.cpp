@@ -156,7 +156,7 @@ namespace Kit {
 
         float textW = 0.0f;
         if (const Window* w = window()) {
-            textW = const_cast<Window*>(w)->MeasureText(text_, textStyle_.font).width;
+            textW = const_cast<Window*>(w)->MeasureText(text_, textStyle_.font, textStyle_.letterSpacing).width;
         }
         return std::max(minWidth_, textW + paddingX_ * 2.0f);
     }

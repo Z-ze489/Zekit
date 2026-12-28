@@ -434,7 +434,7 @@ namespace Kit {
 
         const Window* win = window();
         if (!content_.title.empty()) {
-            titleW = win ? win->MeasureText(content_.title, tFont).width
+            titleW = win ? win->MeasureText(content_.title, tFont, textStyle_.letterSpacing).width
                          : static_cast<float>(Utf8Count(content_.title))
                                * static_cast<float>(tFont.pixelSize) * 0.6f;
         }
@@ -443,7 +443,7 @@ namespace Kit {
             textLines = static_cast<int>(lines.size());
             for (const std::string& line : lines) {
                 if (line.empty()) continue;
-                const float lw = win ? win->MeasureText(line, bodyFont).width
+                const float lw = win ? win->MeasureText(line, bodyFont, textStyle_.letterSpacing).width
                                      : static_cast<float>(Utf8Count(line))
                                            * static_cast<float>(bodyFont.pixelSize) * 0.6f;
                 textW = std::max(textW, lw);
@@ -1222,9 +1222,9 @@ namespace Kit {
             float ry = areaY + (areaH - blockH) * 0.5f + contentDY_;
 
             for (const Row& r : rows) {
-                const TextMetrics tm = fc.MeasureText(r.text, r.font);
+                const TextMetrics tm = fc.MeasureText(r.text, r.font, textStyle_.letterSpacing);
                 const float rx = areaX + (areaW - tm.width) * 0.5f + contentDX_;
-                fc.AddText(r.text, r.font, rx, ry + tm.ascent, r.color);
+                fc.AddText(r.text, r.font, rx, ry + tm.ascent, r.color, textStyle_.letterSpacing);
                 ry += lineHeightFor(r.font);
             }
         }
@@ -1244,8 +1244,8 @@ namespace Kit {
             float ty = contentT;
 
             if (!content_.title.empty()) {
-                const TextMetrics tm = fc.MeasureText(content_.title, tFont);
-                fc.AddText(content_.title, tFont, textL, ty + tm.ascent, titleColor);
+                const TextMetrics tm = fc.MeasureText(content_.title, tFont, textStyle_.letterSpacing);
+                fc.AddText(content_.title, tFont, textL, ty + tm.ascent, titleColor, textStyle_.letterSpacing);
                 ty += lineHeightFor(tFont);
             }
 
@@ -1253,8 +1253,8 @@ namespace Kit {
             if (!content_.text.empty()) {
                 for (const std::string& line : drawutil::SplitLines(content_.text)) {
                     if (!line.empty()) {
-                        const TextMetrics tm = fc.MeasureText(line, bodyFont);
-                        fc.AddText(line, bodyFont, textL, ty + tm.ascent, textColor);
+                        const TextMetrics tm = fc.MeasureText(line, bodyFont, textStyle_.letterSpacing);
+                        fc.AddText(line, bodyFont, textL, ty + tm.ascent, textColor, textStyle_.letterSpacing);
                     }
                     ty += bodyLH;
                 }

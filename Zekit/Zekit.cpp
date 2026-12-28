@@ -555,9 +555,9 @@ namespace Kit {
 
         // —— L1：上次帧的字体渲染缩放（DPI 变化检测 → hint 缓存失效）——
         float m_lastFontScale = -1.0f;
-        // 字体面是否已加载：首帧前（或预 Show 渲染过的帧）布局会以 0 度量跑过一次，
-        // 字体就绪后需要整树重新标脏布局，否则旧尺寸会一直留着。
-        bool  m_lastFontReady = false;
+        // 上次布局用到的字体面代次（FontRenderer::FacesEpoch）：首帧前布局会以 0 度量
+        // 跑过一次，字体就绪/重建后需要整树重新标脏布局，否则旧尺寸会一直留着。
+        uint64_t m_lastFontFacesEpoch = 0;
 
         std::atomic<uint32_t> m_frameRequests{ 0 };
         uint32_t              m_frameRequestLogs = 0;
@@ -1885,13 +1885,15 @@ namespace Kit {
             m_fontRenderer.PumpReadyGlyphs(kGlyphUploadsPerFrame);
 
             // First frame (or a frame after pre-Show rendering) can lay out text before the
-            // font faces exist; MeasureText() returns 0 then, so Label falls back to its
-            // default size. Once faces are ready, mark every container dirty once so text
-            // dependent geometry is recomputed instead of staying stale forever.
+            // font faces exist; MeasureText() returns 0 then, so Label reports no natural size.
+            // When the face set first appears or is rebuilt (theme font change, font reload),
+            // mark every container dirty once so text dependent geometry is recomputed instead
+            // of staying stale forever.
+            const uint64_t facesEpoch = m_fontRenderer.FacesEpoch();
             const bool fontReadyNow = m_fontRenderer.HasFaces();
-            const bool fontBecameReady = fontReadyNow && !m_lastFontReady;
-            m_lastFontReady = fontReadyNow;
-            if (fontBecameReady) {
+            const bool fontChanged = fontReadyNow && facesEpoch != m_lastFontFacesEpoch;
+            if (fontReadyNow) m_lastFontFacesEpoch = facesEpoch;
+            if (fontChanged) {
                 BumpLayoutEpoch();
                 BumpMeasureEpoch();
                 auto markLayoutDirty = [](auto&& self, Widget* w) -> void {
@@ -1940,7 +1942,7 @@ namespace Kit {
                 && !m_drag.active
                 && !m_hoverStale
                 && !inspectorOn
-                && !fontBecameReady;
+                && !fontChanged;
 
             if (canEarlySkip) {
                 // 与后置跳过分支保持一致：维护状态与收尾，不遍历树、不调用 DrawFrame。
@@ -5046,9 +5048,10 @@ namespace Kit {
         SetSize(static_cast<int>(std::ceil(needW)), static_cast<int>(std::ceil(needH)));
     }
 
-    TextMetrics Window::MeasureText(std::string_view utf8, const FontDesc& font) const {
+    TextMetrics Window::MeasureText(std::string_view utf8, const FontDesc& font,
+        float letterSpacing) const {
         if (!m_impl) return TextMetrics{};
-        return m_impl->m_fontRenderer.MeasureText(utf8, font);
+        return m_impl->m_fontRenderer.MeasureText(utf8, font, letterSpacing);
     }
 
     void Window::CenterOnScreen() {

@@ -21,7 +21,7 @@ namespace Kit {
         const std::string_view shown = text_.empty()
             ? std::string_view(Placeholder())
             : std::string_view(text_);
-        ln.width = fc.MeasureText(shown, textStyle_.font).width;
+        ln.width = fc.MeasureText(shown, textStyle_.font, textStyle_.letterSpacing).width;
         out.lines.push_back(ln);
     }
 
@@ -36,7 +36,7 @@ namespace Kit {
                            + box_.border.width[1] + box_.border.width[3];
         const std::string_view shown = text_.empty() ? std::string_view(Placeholder())
                                                      : std::string_view(text_);
-        const float textW = win->MeasureText(shown, textStyle_.font).width;
+        const float textW = win->MeasureText(shown, textStyle_.font, textStyle_.letterSpacing).width;
         if (textW <= 0.0f) {
             const float fb = defaultWidth();
             return (fb > 0.0f) ? fb : (kCaretW + insets);

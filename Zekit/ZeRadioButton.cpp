@@ -132,7 +132,7 @@ namespace Kit {
         if (prefWidth() > 0.0f) return prefWidth();
         TextMetrics tm{};
         if (const Window* w = window())
-            tm = const_cast<Window*>(w)->MeasureText(text_, textStyle_.font);
+            tm = const_cast<Window*>(w)->MeasureText(text_, textStyle_.font, textStyle_.letterSpacing);
         return detail::IndicatorHints(box_, resolvedIndicatorSize(), spacing_, tm).width;
     }
 
@@ -140,7 +140,7 @@ namespace Kit {
         if (prefHeight() > 0.0f) return prefHeight();
         TextMetrics tm{};
         if (const Window* w = window())
-            tm = const_cast<Window*>(w)->MeasureText(text_, textStyle_.font);
+            tm = const_cast<Window*>(w)->MeasureText(text_, textStyle_.font, textStyle_.letterSpacing);
         return detail::IndicatorHints(box_, resolvedIndicatorSize(), spacing_, tm).height;
     }
 
@@ -245,11 +245,12 @@ namespace Kit {
         // 宽度不足时复用共享的"保留头部 + 尾部省略号"截断，并按内容区裁剪绘制。
         const float textAvail = std::max(0.0f, (cx + cw) - textX);
         std::string shown = text_;
-        TextMetrics tm = fc.MeasureText(shown, textStyle_.font);
+        const float spacing = textStyle_.letterSpacing;
+        TextMetrics tm = fc.MeasureText(shown, textStyle_.font, spacing);
         if (tm.width > textAvail) {
             shown = ellipsizeLine(fc, text_, textStyle_.font, textAvail);
             if (shown.empty()) return;
-            tm = fc.MeasureText(shown, textStyle_.font);
+            tm = fc.MeasureText(shown, textStyle_.font, spacing);
         }
         if (tm.width <= 0.0f && tm.height <= 0.0f) return;
 
@@ -257,7 +258,7 @@ namespace Kit {
 
         const ColorSet cs = resolvedTextColors(st);
         fc.PushClip(cx, cy, cw, ch);
-        fc.AddText(shown, textStyle_.font, textX, textTop + tm.ascent, cs.text);
+        fc.AddText(shown, textStyle_.font, textX, textTop + tm.ascent, cs.text, spacing);
         fc.PopClip();
     }
 }

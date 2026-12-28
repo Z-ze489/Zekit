@@ -378,7 +378,7 @@ namespace Kit {
         // - Returns the truncated string (ellipsis included), or empty when even the ellipsis does not fit.
         // Call only when it does NOT fit (EllipsizeToWidth below does the fit check).
         inline std::string Ellipsize(FrameCollector& fc, std::string_view line,
-            const FontDesc& font, float avail) {
+            const FontDesc& font, float avail, float letterSpacing = 0.0f) {
             if (line.empty() || avail <= 0.0f) return std::string();
 
             const std::string kEllipsis = "\xE2\x80\xA6";   // U+2026
@@ -394,7 +394,7 @@ namespace Kit {
             std::size_t hi = (b.size() >= 2) ? (b.size() - 2) : 0;
             while (lo < hi) {
                 const std::size_t mid = lo + (hi - lo + 1) / 2;
-                const float w = fc.MeasureText(line.substr(0, b[mid]), font).width + ellipsisW;
+                const float w = fc.MeasureText(line.substr(0, b[mid]), font, letterSpacing).width + ellipsisW;
                 if (w <= avail) lo = mid;
                 else            hi = mid - 1;
             }
@@ -560,11 +560,11 @@ namespace Kit {
         // fc: frame collector (measuring and drawing share one source); avail <= 0 returns an empty string.
         // Returns the truncated text; an empty string when even the ellipsis does not fit.
         inline std::string EllipsizeToWidth(FrameCollector& fc, std::string_view text,
-            const FontDesc& font, float avail) {
+            const FontDesc& font, float avail, float letterSpacing = 0.0f) {
             if (avail <= 0.0f) return std::string();
             if (text.empty()) return std::string();
-            if (fc.MeasureText(text, font).width <= avail) return std::string(text);
-            return Ellipsize(fc, text, font, avail);
+            if (fc.MeasureText(text, font, letterSpacing).width <= avail) return std::string(text);
+            return Ellipsize(fc, text, font, avail, letterSpacing);
         }
 
     } // namespace drawutil

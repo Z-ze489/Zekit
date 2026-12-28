@@ -477,7 +477,7 @@ namespace Kit {
 
         float textW = 0.0f;
         if (const Window* w = window()) {
-            textW = const_cast<Window*>(w)->MeasureText(text_, textStyle_.font).width;
+            textW = const_cast<Window*>(w)->MeasureText(text_, textStyle_.font, textStyle_.letterSpacing).width;
         }
         if (textW <= 0.0f) return (defaultWidth() > 0.0f) ? defaultWidth() : (arrow + 8.0f + dx);
         return textW + 8.0f + arrow + dx;
@@ -507,10 +507,10 @@ namespace Kit {
 
             if (!text_.empty() && textAvail > 0.0f) {
                 std::string line = text_;
-                TextMetrics tm = fc.MeasureText(line, textStyle_.font);
+                TextMetrics tm = fc.MeasureText(line, textStyle_.font, textStyle_.letterSpacing);
                 if (tm.width > textAvail) {
                     line = ellipsizeLine(fc, text_, textStyle_.font, textAvail);
-                    tm = fc.MeasureText(line, textStyle_.font);
+                    tm = fc.MeasureText(line, textStyle_.font, textStyle_.letterSpacing);
                 }
                 if (tm.width > 0.0f) {
                     const ColorSet cs = resolvedTextColors(currentState());

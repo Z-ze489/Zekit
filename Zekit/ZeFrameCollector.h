@@ -101,7 +101,7 @@ namespace Kit {
             float dx = 0.f, float dy = 0.f);
 
         void AddText(std::string_view utf8, const FontDesc& font,
-            float x, float y, const Color4f& color);
+            float x, float y, const Color4f& color, float letterSpacing = 0.0f);
 
         // Deferred text run for batch-coalesced overlay text (built-in inspector).
         // Layout is deferred until AddTextBatch so glyphs can be grouped by texture into
@@ -112,6 +112,7 @@ namespace Kit {
             float       x = 0.0f;
             float       y = 0.0f;   // baseline
             Color4f     color;
+            float       letterSpacing = 0.0f;
         };
 
         // Lays out and appends a batch of text runs, sorted by glyph texture so identical
@@ -121,7 +122,8 @@ namespace Kit {
 
         // Measure a text run (forwarded to the internal FontRenderer) for alignment.
         // Returns the text bounding box (width = advance sum, height = ascent + descent), or 0 when there is no font or the text is empty.
-        TextMetrics MeasureText(std::string_view utf8, const FontDesc& font);
+        TextMetrics MeasureText(std::string_view utf8, const FontDesc& font,
+            float letterSpacing = 0.0f);
 
         // Images (texture primitives)
         // Widgets store only the image path and pass it at Paint time;

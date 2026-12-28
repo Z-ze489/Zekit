@@ -97,7 +97,7 @@ namespace Kit {
             if (lines.empty()) return 0.0f;
             float lineH = style.lineHeight;
             for (std::string_view l : lines) {
-                const Kit::TextMetrics tm = fc.MeasureText(l, style.font);
+                const Kit::TextMetrics tm = fc.MeasureText(l, style.font, style.letterSpacing);
                 out.push_back(tm);
                 lineH = std::max(lineH, tm.height);
             }
@@ -168,9 +168,9 @@ namespace Kit {
                     std::string_view draw = lines[i];
                     TextMetrics tm = ms[i];
                     if (tm.width > cw) {
-                        cut = drawutil::Ellipsize(fc, draw, style.font, cw);
+                        cut = drawutil::Ellipsize(fc, draw, style.font, cw, style.letterSpacing);
                         draw = cut;
-                        tm = fc.MeasureText(draw, style.font);
+                        tm = fc.MeasureText(draw, style.font, style.letterSpacing);
                     }
                     const float tx = cx + alignOffsetX(style.hAlign, cw - tm.width);
                     const float ty = top + lineH * static_cast<float>(i);

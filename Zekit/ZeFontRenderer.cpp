@@ -97,6 +97,7 @@ namespace Kit {
         pixelSize_ = kDefaultPixelSize;
         faceSize_ = defPx;
         faceSizes_.assign(faces_.size(), defPx);
+        ++facesEpoch_;
 
         StartWorker();
 
@@ -123,6 +124,7 @@ namespace Kit {
         faceSize_ = 0;
         faceSizes_.assign(faces_.size(), 0u);
         EnsureFaceSize(px);
+        ++facesEpoch_;
         ++contentEpoch_;
         return true;
     }
@@ -141,6 +143,7 @@ namespace Kit {
     void FontRenderer::Shutdown() {
         StopWorker();
         DropAllGlyphTextures();
+        if (!faces_.empty()) ++facesEpoch_;
         faces_.clear();
         faceSizes_.clear();
         faceSize_ = 0;
@@ -432,7 +435,8 @@ namespace Kit {
 
     std::vector<GlyphQuad> FontRenderer::LayoutText(std::string_view utf8,
         const FontDesc& font,
-        float baseX, float baseY) {
+        float baseX, float baseY,
+        float letterSpacing) {
         std::vector<GlyphQuad> out;
         if (faces_.empty()) {
             if (!utf8.empty()) ++missCount_;
@@ -459,9 +463,11 @@ namespace Kit {
         ftw::CodePointCursor cursor(utf8);
 
         float pen = 0.0f;
+        bool anyGlyph = false;
         char32_t cp = 0;
         while (cursor.next(cp)) {
             if (IsLayoutControl(cp)) continue;
+            if (anyGlyph) pen += letterSpacing;
 
             const GlyphTex* g = Resolve(cp, pxPhys);
             if (g && g->drawable()) {
@@ -480,6 +486,7 @@ namespace Kit {
             }
 
             pen += static_cast<float>(AdvanceOf(cp, pxPhys)) / s;
+            anyGlyph = true;
         }
         return out;
     }
@@ -506,7 +513,8 @@ namespace Kit {
         return adv;
     }
 
-    TextMetrics FontRenderer::MeasureText(std::string_view utf8, const FontDesc& font) {
+    TextMetrics FontRenderer::MeasureText(std::string_view utf8, const FontDesc& font,
+        float letterSpacing) {
         TextMetrics m;
         if (faces_.empty() || utf8.empty()) return m;
 
@@ -517,10 +525,12 @@ namespace Kit {
 
         SizeCache& bucket = caches_[pxPhys];
         float penX = 0.0f;
+        bool anyGlyph = false;
         ftw::CodePointCursor cursor(utf8);
         char32_t cp = 0;
         while (cursor.next(cp)) {
             if (IsLayoutControl(cp)) continue;
+            if (anyGlyph) penX += letterSpacing;
             if (cp < 128) {
                 int adv = bucket.asciiAdv[cp];
                 if (adv == SizeCache::kAsciiUnknown) adv = AdvanceOf(cp, pxPhys);
@@ -528,6 +538,7 @@ namespace Kit {
             } else {
                 penX += static_cast<float>(AdvanceOf(cp, pxPhys)) / s;
             }
+            anyGlyph = true;
         }
         m.width = penX;
 

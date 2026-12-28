@@ -825,7 +825,8 @@ namespace Kit {
         const std::size_t hi = std::min(byteIdx, line.end);
         if (hi <= line.begin) return 0.0f;
         return fc.MeasureText(
-            std::string_view(text_).substr(line.begin, hi - line.begin), textStyle_.font).width;
+            std::string_view(text_).substr(line.begin, hi - line.begin), textStyle_.font,
+            textStyle_.letterSpacing).width;
     }
 
     std::size_t TextEditBase::byteAtXInLine(FrameCollector& fc, const EditLine& line,
@@ -839,12 +840,15 @@ namespace Kit {
         std::size_t lo = 0, hi = b.size() - 1;
         while (lo < hi) {
             const std::size_t mid = lo + (hi - lo + 1) / 2;
-            const float w = fc.MeasureText(whole.substr(line.begin, b[mid]), textStyle_.font).width;
+            const float w = fc.MeasureText(whole.substr(line.begin, b[mid]), textStyle_.font,
+                textStyle_.letterSpacing).width;
             if (w <= x) lo = mid; else hi = mid - 1;
         }
         if (lo + 1 < b.size()) {
-            const float wLo = fc.MeasureText(whole.substr(line.begin, b[lo]), textStyle_.font).width;
-            const float wHi = fc.MeasureText(whole.substr(line.begin, b[lo + 1]), textStyle_.font).width;
+            const float wLo = fc.MeasureText(whole.substr(line.begin, b[lo]), textStyle_.font,
+                textStyle_.letterSpacing).width;
+            const float wHi = fc.MeasureText(whole.substr(line.begin, b[lo + 1]), textStyle_.font,
+                textStyle_.letterSpacing).width;
             if (std::fabs(wHi - x) < std::fabs(wLo - x)) ++lo;
         }
         return line.begin + b[lo];
@@ -1160,7 +1164,7 @@ namespace Kit {
             ColorSet pcs = resolvedTextColors(currentState());
             pcs.text = !isEnabled() ? theme.muted
                 : (placeholderColorSet_ ? placeholderColor_ : theme.muted);
-            const TextMetrics tm = fc.MeasureText(placeholder_, font);
+            const TextMetrics tm = fc.MeasureText(placeholder_, font, textStyle_.letterSpacing);
             const float px = layout_.areaX
                 + drawutil::LineAlignX(textStyle_.hAlign, layout_.areaW, tm.width) - scrollX_;
             paintTextAt(fc, placeholder_, px, baseY, tm, pcs);
@@ -1176,7 +1180,7 @@ namespace Kit {
             if (ly + layout_.lineHeight < viewTop) continue;
             if (ly > viewBottom) continue;
             const std::string_view body = std::string_view(text_).substr(ln.begin, ln.end - ln.begin);
-            const TextMetrics tm = fc.MeasureText(body, font);
+            const TextMetrics tm = fc.MeasureText(body, font, textStyle_.letterSpacing);
             const float lx = layout_.areaX
                 + drawutil::LineAlignX(textStyle_.hAlign, layout_.areaW, ln.width) - scrollX_;
             paintLineToken(fc, body, lx, ly, tm, cs);
@@ -1195,7 +1199,7 @@ namespace Kit {
 
         const std::string comp8 = Utf16ToUtf8(imeCompText_.data(), (int)imeCompText_.size());
         if (comp8.empty()) return;
-        const TextMetrics cm = fc.MeasureText(comp8, textStyle_.font);
+        const TextMetrics cm = fc.MeasureText(comp8, textStyle_.font, textStyle_.letterSpacing);
         if (cm.width <= 0.0f) return;
 
         const ColorSet cs = resolvedTextColors(currentState());

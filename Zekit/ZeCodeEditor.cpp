@@ -730,7 +730,7 @@ namespace Kit {
 
     void CodeEditor::buildLayout(FrameCollector& fc, EditLayout& out) const {
         wrapAll([&fc, this](std::string_view s) {
-            return fc.MeasureText(s, textStyle_.font).width; }, out.areaW, out);
+            return fc.MeasureText(s, textStyle_.font, textStyle_.letterSpacing).width; }, out.areaW, out);
     }
 
     void CodeEditor::wrapAll(const WidthFn& measure, float availW, EditLayout& out) const {
@@ -881,7 +881,7 @@ namespace Kit {
 
         EditLayout tmp;
         wrapAll([win, this](std::string_view s) {
-            return win->MeasureText(s, textStyle_.font).width; }, innerW, tmp);
+            return win->MeasureText(s, textStyle_.font, textStyle_.letterSpacing).width; }, innerW, tmp);
 
         const TextMetrics probe = win->MeasureText(std::string_view("Ag"), textStyle_.font);
         const float lineH = (textStyle_.lineHeight > 0.0f)
@@ -916,9 +916,10 @@ namespace Kit {
             ColorSet tcs = cs;
             tcs.text = isEnabled() ? tokenColor_[static_cast<int>(tk.kind)] : cs.text;
 
-            const TextMetrics segTm = fc.MeasureText(seg, textStyle_.font);
+            const TextMetrics segTm = fc.MeasureText(seg, textStyle_.font, textStyle_.letterSpacing);
             paintTextAt(fc, seg, x, ly, segTm, tcs);
             x += segTm.width;
+            if (tk.end < body.size()) x += textStyle_.letterSpacing;
         }
     }
 

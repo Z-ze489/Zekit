@@ -251,9 +251,9 @@ namespace Kit {
         float textW = 0.0f;
         if (const Window* w = window()) {
             auto* mw = const_cast<Window*>(w);
-            textW = mw->MeasureText(placeholder_, textStyle_.font).width;
+            textW = mw->MeasureText(placeholder_, textStyle_.font, textStyle_.letterSpacing).width;
             for (const std::string& it : items_)
-                textW = std::max(textW, mw->MeasureText(it, textStyle_.font).width);
+                textW = std::max(textW, mw->MeasureText(it, textStyle_.font, textStyle_.letterSpacing).width);
         }
 
         if (textW <= 0.0f) {
@@ -642,10 +642,10 @@ namespace Kit {
 
             if (drawsOwnFaceText() && !shown.empty() && textAvail > 0.0f) {
                 std::string line = shown;
-                TextMetrics tm = fc.MeasureText(line, textStyle_.font);
+                TextMetrics tm = fc.MeasureText(line, textStyle_.font, textStyle_.letterSpacing);
                 if (tm.width > textAvail) {
                     line = ellipsizeLine(fc, shown, textStyle_.font, textAvail);
-                    tm = fc.MeasureText(line, textStyle_.font);
+                    tm = fc.MeasureText(line, textStyle_.font, textStyle_.letterSpacing);
                 }
 
                 if (tm.width > 0.0f) {
@@ -737,15 +737,16 @@ namespace Kit {
             if (avail <= 0.0f) continue;
 
             std::string line = text;
-            TextMetrics tm = fc.MeasureText(line, itemTextStyle_.font);
+            TextMetrics tm = fc.MeasureText(line, itemTextStyle_.font, itemTextStyle_.letterSpacing);
             if (tm.width > avail) {
                 line = ellipsizeLine(fc, text, itemTextStyle_.font, avail);
-                tm = fc.MeasureText(line, itemTextStyle_.font);
+                tm = fc.MeasureText(line, itemTextStyle_.font, itemTextStyle_.letterSpacing);
             }
             if (tm.width <= 0.0f) continue;
 
             const float ty = iy + (g0.itemH - tm.height) * 0.5f;
-            fc.AddText(line, itemTextStyle_.font, ix + kItemTextPad, ty + tm.ascent, itemTextColor);
+            fc.AddText(line, itemTextStyle_.font, ix + kItemTextPad, ty + tm.ascent, itemTextColor,
+                itemTextStyle_.letterSpacing);
         }
 
         fc.PopClip();

@@ -52,15 +52,12 @@ namespace Kit {
         (void)dy;
 
         const FontDesc& font = textStyle_.font;
+        const float spacing = textStyle_.letterSpacing;
         float widest = 0.0f;
         for (std::string_view line : SplitLines(text_))
-            widest = std::max(widest, win->MeasureText(line, font).width);
+            widest = std::max(widest, win->MeasureText(line, font, spacing).width);
 
         if (widest <= 0.0f) {
-            // Non-empty text with no measurable width means the font faces are not ready
-            // yet; report 0 as the natural size so a later relayout measures it again
-            // instead of treating the default fallback as the content width.
-            if (!text_.empty()) return 0.0f;
             const float fb = defaultWidth();
             return (fb > 0.0f) ? fb : (widest + dx);
         }
@@ -88,7 +85,6 @@ namespace Kit {
             if (lineH <= 0.0f) lineH = win->MeasureText(std::string_view("Ag"), font).height;
         }
         if (lineH <= 0.0f) {
-            if (!text_.empty()) return 0.0f;
             const float fb = defaultHeight();
             return (fb > 0.0f) ? fb : Widget::hintHeight();
         }
@@ -104,6 +100,7 @@ namespace Kit {
         if (cw <= 0.0f || ch <= 0.0f) return;
 
         const FontDesc& font = textStyle_.font;
+        const float spacing = textStyle_.letterSpacing;
         const ColorSet cs = resolvedTextColors(currentState());
 
         const std::vector<std::string_view> lines = SplitLines(text_);
@@ -111,7 +108,7 @@ namespace Kit {
         m.reserve(lines.size());
         float maxLineH = 0.0f;
         for (std::string_view l : lines) {
-            const TextMetrics tm = fc.MeasureText(l, font);
+            const TextMetrics tm = fc.MeasureText(l, font, spacing);
             maxLineH = std::max(maxLineH, tm.height);
             m.push_back(tm);
         }
@@ -137,7 +134,7 @@ namespace Kit {
             if (overflow_ == TextOverflow::Ellipsis && tm.width > cw) {
                 cut = ellipsizeLine(fc, draw, font, cw);
                 draw = cut;
-                tm = fc.MeasureText(draw, font);
+                tm = fc.MeasureText(draw, font, spacing);
             }
 
             const float tx = cx + alignOffsetX(textStyle_.hAlign, cw - tm.width);
