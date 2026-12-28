@@ -239,6 +239,9 @@ namespace Kit {
         void Paint(FrameCollector& fc) const override;
         bool fadesWhenDisabled() const override { return true; }
 
+        /// @brief Ensures pending node additions have row widgets before scrolling layout
+        void DoLayout() override;
+
         /// @brief Re-injects row height / indentation / colors / text style from the theme `tree` section
         void ApplyTheme(const Theme& t) override;
 
@@ -259,6 +262,10 @@ namespace Kit {
 
         /// @brief Builds all row widgets from nodes_ in tree order (clears and rebuilds)
         void rebuildRows();
+        /// @brief Rebuilds pending row widgets after AddNode batches; no-op when rows are current
+        void ensureRows() const;
+        /// @brief Computes the tri-state check state of every node in one pass over the tree
+        void computeCheckStates(std::vector<CheckState>& out) const;
         /// @brief Recomputes depth for every node from the parent/children links
         void refreshDepths();
         /// @brief Removes node id from its old parent's child list (or roots_)
@@ -277,6 +284,8 @@ namespace Kit {
         void refreshVisibility();
         /// @brief Pushes node info (indentation / indicator state / selection) to a row widget
         void syncRow(int id);
+        /// @brief Same as syncRow but with a precomputed check state (bulk loops)
+        void syncRow(int id, CheckState checkState);
         /// @brief Which row widget a point falls on (returns the node id, -1 = not on any row)
         int  nodeAtPoint(float px, float py) const;
         /// @brief Whether a point falls on the expand indicator area of a node
@@ -294,7 +303,6 @@ namespace Kit {
 
         // ---- Checkbox helpers ----
         void setSubtreeChecked(int id, bool checked);
-        void recomputeAncestors(int id);
         /// @brief Whether a point falls on the 16x16 checkbox hot zone of a node
         bool hitCheckbox(float px, float py, int id) const;
         /// @brief User toggles a node's checkbox (cascade + callback)
@@ -318,6 +326,7 @@ namespace Kit {
         std::vector<int>     roots_;     /// < Root node ids in display order
         std::vector<int>     visible_;   /// < Visible node ids (in display order)
         std::vector<Widget*> rows_;      /// < Row widgets (one-to-one with nodes_)
+        bool                 rowsDirty_ = false;  /// < AddNode appended nodes whose row widgets are not built yet
 
         // ---- Drag reorder state ----
         bool reorderEnabled_ = false;

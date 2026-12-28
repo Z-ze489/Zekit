@@ -297,7 +297,11 @@ namespace Kit {
             roots_.push_back(id);
         }
 
-        rebuildRows();
+        // Row widgets are built lazily: rebuilding the whole tree on every AddNode is
+        // O(n^2) for large trees. DoLayout / row accessors call ensureRows().
+        rowsDirty_ = true;
+        Invalidate();
+        requestRedraw();
         return id;
     }
 
@@ -327,6 +331,7 @@ namespace Kit {
     void TreeView::SetNodeText(int id, std::string text) {
         if (rejectIfMovedFrom(__func__)) return;
         if (id < 0 || id >= static_cast<int>(nodes_.size())) return;
+        ensureRows();
         nodes_[static_cast<std::size_t>(id)].text = std::move(text);
 
         AsRow(rows_[static_cast<std::size_t>(id)])->SetRowText(nodes_[static_cast<std::size_t>(id)].text);
@@ -338,6 +343,7 @@ namespace Kit {
     void TreeView::SetNodeIcon(int id, IconGlyph g) {
         if (rejectIfMovedFrom(__func__)) return;
         if (id < 0 || id >= static_cast<int>(nodes_.size())) return;
+        ensureRows();
         Node& n = nodes_[static_cast<std::size_t>(id)];
         n.icon = g;
         AsRow(rows_[static_cast<std::size_t>(id)])->SetNodeIcon(
@@ -355,6 +361,7 @@ namespace Kit {
     void TreeView::SetNodeIconColor(int id, Color4f c) {
         if (rejectIfMovedFrom(__func__)) return;
         if (id < 0 || id >= static_cast<int>(nodes_.size())) return;
+        ensureRows();
         Node& n = nodes_[static_cast<std::size_t>(id)];
         n.iconColorSet = true;
         n.iconColor = c;
@@ -366,6 +373,7 @@ namespace Kit {
     void TreeView::ClearNodeIconColor(int id) {
         if (rejectIfMovedFrom(__func__)) return;
         if (id < 0 || id >= static_cast<int>(nodes_.size())) return;
+        ensureRows();
         Node& n = nodes_[static_cast<std::size_t>(id)];
         n.iconColorSet = false;
         AsRow(rows_[static_cast<std::size_t>(id)])->SetNodeIcon(
@@ -441,34 +449,52 @@ namespace Kit {
     }
 
     void TreeView::refreshVisibility() {
+        ensureRows();
         visible_.clear();
-        for (std::size_t i = 0; i < nodes_.size(); ++i) {
-            if (i >= rows_.size() || !rows_[i]) continue;
+        std::vector<CheckState> states;
+        computeCheckStates(states);
+        for (std::size_t i = 0; i < nodes_.size() && i < rows_.size(); ++i) {
+            if (!rows_[i]) continue;
             TreeRow* row = AsRow(rows_[i]);
             row->SetNodeState(nodes_[i].expanded, static_cast<int>(i) == selected_);
             row->SetCheckable(checkable_);
-            row->SetCheckState(static_cast<int>(nodeCheckState(static_cast<int>(i))));
+            row->SetCheckState(static_cast<int>(states[i]));
         }
-        auto walk = [&](auto&& self, int id) -> void {
-            if (id < 0 || id >= static_cast<int>(nodes_.size())) return;
-            const bool vis = nodeVisible(id);
+        // Top-down walk: a node is visible when its parent is visible and expanded.
+        struct Item { int id; bool visible; };
+        std::vector<Item> stack;
+        for (auto it = roots_.rbegin(); it != roots_.rend(); ++it)
+            stack.push_back(Item{ *it, true });
+        while (!stack.empty()) {
+            const Item item = stack.back();
+            stack.pop_back();
+            const int id = item.id;
+            if (id < 0 || id >= static_cast<int>(nodes_.size())) continue;
             if (static_cast<std::size_t>(id) < rows_.size() && rows_[static_cast<std::size_t>(id)])
-                rows_[static_cast<std::size_t>(id)]->SetVisible(vis);
-            if (vis) visible_.push_back(id);
-            for (int c : nodes_[static_cast<std::size_t>(id)].children) self(self, c);
-        };
-        for (int r : roots_) walk(walk, r);
+                rows_[static_cast<std::size_t>(id)]->SetVisible(item.visible);
+            if (item.visible) visible_.push_back(id);
+            const bool childVis = item.visible && nodes_[static_cast<std::size_t>(id)].expanded;
+            const auto& kids = nodes_[static_cast<std::size_t>(id)].children;
+            for (auto it = kids.rbegin(); it != kids.rend(); ++it)
+                stack.push_back(Item{ *it, childVis });
+        }
         Invalidate();
     }
 
     void TreeView::syncRow(int id) {
         if (id < 0 || id >= static_cast<int>(rows_.size())) return;
+        syncRow(id, nodeCheckState(id));
+    }
+
+    void TreeView::syncRow(int id, CheckState checkState) {
+        if (id < 0 || id >= static_cast<int>(rows_.size())) return;
+        if (!rows_[static_cast<std::size_t>(id)]) return;
         const Node& n = nodes_[static_cast<std::size_t>(id)];
         TreeRow* row = AsRow(rows_[static_cast<std::size_t>(id)]);
         row->SetNodeInfo(id, n.depth, n.hasChildren);
         row->SetNodeState(n.expanded, id == selected_);
         row->SetCheckable(checkable_);
-        row->SetCheckState(static_cast<int>(nodeCheckState(id)));
+        row->SetCheckState(static_cast<int>(checkState));
     }
 
     void TreeView::SetSelectedNode(int id) {
@@ -483,8 +509,14 @@ namespace Kit {
             refreshVisibility();
         }
 
+        ensureRows();
         selected_ = id;
-        for (std::size_t i = 0; i < rows_.size(); ++i) syncRow(static_cast<int>(i));
+        {
+            std::vector<CheckState> states;
+            computeCheckStates(states);
+            for (std::size_t i = 0; i < rows_.size(); ++i)
+                syncRow(static_cast<int>(i), states[i]);
+        }
         if (id >= 0) ensureVisible(id);
         requestRedraw();
         RequestWindowRedraw();
@@ -502,8 +534,14 @@ namespace Kit {
             ensureVisible(id);
             return;
         }
+        ensureRows();
         selected_ = id;
-        for (std::size_t i = 0; i < rows_.size(); ++i) syncRow(static_cast<int>(i));
+        {
+            std::vector<CheckState> states;
+            computeCheckStates(states);
+            for (std::size_t i = 0; i < rows_.size(); ++i)
+                syncRow(static_cast<int>(i), states[i]);
+        }
         ensureVisible(id);
         requestRedraw();
 
@@ -525,6 +563,7 @@ namespace Kit {
     }
 
     int TreeView::nodeAtPoint(float px, float py) const {
+        ensureRows();
         for (std::size_t i = 0; i < rows_.size(); ++i) {
             const Widget* r = rows_[i];
             if (!r->isVisible()) continue;
@@ -537,6 +576,7 @@ namespace Kit {
     }
 
     bool TreeView::hitIndicator(float px, float py, int id) const {
+        ensureRows();
         if (id < 0 || id >= static_cast<int>(rows_.size())) return false;
         const Widget* r = rows_[static_cast<std::size_t>(id)];
         if (!r->isVisible()) return false;
@@ -548,6 +588,7 @@ namespace Kit {
     }
 
     void TreeView::ensureVisible(int id) {
+        ensureRows();
         if (id < 0 || id >= static_cast<int>(rows_.size())) return;
         const Widget* r = rows_[static_cast<std::size_t>(id)];
         const float rh = r->height();
@@ -569,6 +610,7 @@ namespace Kit {
     }
 
     int TreeView::nextVisible(int id, int dir) const {
+        ensureRows();
         const int n = static_cast<int>(visible_.size());
         if (n <= 0) return -1;
 
@@ -591,10 +633,13 @@ namespace Kit {
         if (rejectIfMovedFrom(__func__)) return;
         if (checkable_ == on) return;
         checkable_ = on;
+        ensureRows();
+        std::vector<CheckState> states;
+        computeCheckStates(states);
         for (std::size_t i = 0; i < rows_.size(); ++i) {
             TreeRow* row = AsRow(rows_[i]);
             row->SetCheckable(on);
-            row->SetCheckState(static_cast<int>(nodeCheckState(static_cast<int>(i))));
+            row->SetCheckState(static_cast<int>(states[i]));
         }
         Invalidate();
         requestRedraw();
@@ -603,23 +648,15 @@ namespace Kit {
 
     void TreeView::setSubtreeChecked(int id, bool checked) {
         if (id < 0 || id >= static_cast<int>(nodes_.size())) return;
-        nodes_[static_cast<std::size_t>(id)].checked = checked;
-        for (std::size_t i = 0; i < nodes_.size(); ++i)
-            if (nodes_[i].parent == id)
-                setSubtreeChecked(static_cast<int>(i), checked);
-    }
-
-    void TreeView::recomputeAncestors(int id) {
-        for (int p = parentOf(id); p >= 0; p = parentOf(p)) {
-            bool any = false;
-            bool allChecked = true;
-            for (std::size_t i = 0; i < nodes_.size(); ++i) {
-                if (nodes_[i].parent != p) continue;
-                any = true;
-                if (nodeCheckState(static_cast<int>(i)) != CheckState::Checked)
-                    allChecked = false;
-            }
-            nodes_[static_cast<std::size_t>(p)].checked = any && allChecked;
+        std::vector<int> stack;
+        stack.push_back(id);
+        while (!stack.empty()) {
+            const int cur = stack.back();
+            stack.pop_back();
+            if (cur < 0 || cur >= static_cast<int>(nodes_.size())) continue;
+            Node& node = nodes_[static_cast<std::size_t>(cur)];
+            node.checked = checked;
+            for (int c : node.children) stack.push_back(c);
         }
     }
 
@@ -630,12 +667,20 @@ namespace Kit {
             setSubtreeChecked(id, checked);
         else
             nodes_[static_cast<std::size_t>(id)].checked = checked;
-        recomputeAncestors(id);
 
+        std::vector<CheckState> states;
+        computeCheckStates(states);
+        for (int p = parentOf(id); p >= 0; p = parentOf(p)) {
+            const std::size_t pi = static_cast<std::size_t>(p);
+            if (pi < states.size())
+                nodes_[pi].checked = (states[pi] == CheckState::Checked);
+        }
+
+        ensureRows();
         for (std::size_t i = 0; i < rows_.size(); ++i) {
             TreeRow* row = AsRow(rows_[i]);
             row->SetCheckable(checkable_);
-            row->SetCheckState(static_cast<int>(nodeCheckState(static_cast<int>(i))));
+            row->SetCheckState(static_cast<int>(states[i]));
         }
         requestRedraw();
         RequestWindowRedraw();
@@ -643,19 +688,58 @@ namespace Kit {
 
     CheckState TreeView::nodeCheckState(int id) const {
         if (id < 0 || id >= static_cast<int>(nodes_.size())) return CheckState::Unchecked;
-        bool any = false, allChecked = true, allUnchecked = true;
-        for (std::size_t i = 0; i < nodes_.size(); ++i) {
-            if (nodes_[i].parent != id) continue;
-            any = true;
-            const CheckState cs = nodeCheckState(static_cast<int>(i));
+        const Node& node = nodes_[static_cast<std::size_t>(id)];
+        if (node.children.empty())
+            return node.checked ? CheckState::Checked : CheckState::Unchecked;
+        bool allChecked = true, allUnchecked = true;
+        for (int c : node.children) {
+            const CheckState cs = nodeCheckState(c);
             if (cs != CheckState::Checked) allChecked = false;
             if (cs != CheckState::Unchecked) allUnchecked = false;
         }
-        if (!any) return nodes_[static_cast<std::size_t>(id)].checked
-            ? CheckState::Checked : CheckState::Unchecked;
         if (allChecked) return CheckState::Checked;
         if (allUnchecked) return CheckState::Unchecked;
         return CheckState::Partial;
+    }
+
+    void TreeView::computeCheckStates(std::vector<CheckState>& out) const {
+        const std::size_t n = nodes_.size();
+        out.assign(n, CheckState::Unchecked);
+        if (n == 0) return;
+        // Iterative preorder over the displayed tree; reverse preorder puts children before parents
+        // (node ids are not guaranteed to follow parent order after drag reordering).
+        std::vector<int> order;
+        order.reserve(n);
+        std::vector<int> stack;
+        for (auto it = roots_.rbegin(); it != roots_.rend(); ++it)
+            if (*it >= 0 && static_cast<std::size_t>(*it) < n) stack.push_back(*it);
+        while (!stack.empty()) {
+            const int id = stack.back();
+            stack.pop_back();
+            order.push_back(id);
+            const auto& kids = nodes_[static_cast<std::size_t>(id)].children;
+            for (auto it = kids.rbegin(); it != kids.rend(); ++it)
+                if (*it >= 0 && static_cast<std::size_t>(*it) < n) stack.push_back(*it);
+        }
+        for (auto it = order.rbegin(); it != order.rend(); ++it) {
+            const std::size_t i = static_cast<std::size_t>(*it);
+            const Node& node = nodes_[i];
+            if (node.children.empty()) {
+                out[i] = node.checked ? CheckState::Checked : CheckState::Unchecked;
+                continue;
+            }
+            bool allChecked = true, allUnchecked = true;
+            for (int c : node.children) {
+                const std::size_t ci = static_cast<std::size_t>(c);
+                if (ci >= n) continue;
+                const CheckState cs = out[ci];
+                if (cs != CheckState::Checked) allChecked = false;
+                if (cs != CheckState::Unchecked) allUnchecked = false;
+            }
+            out[i] = allChecked ? CheckState::Checked
+                : allUnchecked ? CheckState::Unchecked
+                : CheckState::Partial;
+        }
     }
 
     bool TreeView::isNodeChecked(int id) const {
@@ -664,6 +748,7 @@ namespace Kit {
 
     bool TreeView::hitCheckbox(float px, float py, int id) const {
         if (!checkable_) return false;
+        ensureRows();
         if (id < 0 || id >= static_cast<int>(rows_.size())) return false;
         const Widget* r = rows_[static_cast<std::size_t>(id)];
         if (!r->isVisible()) return false;
@@ -723,6 +808,7 @@ namespace Kit {
 
     void TreeView::positionEditor() {
         if (!editor_) return;
+        ensureRows();
         const int id = renameNode_;
         if (id < 0 || id >= static_cast<int>(rows_.size())) return;
         Widget* row = rows_[static_cast<std::size_t>(id)];
@@ -830,6 +916,7 @@ namespace Kit {
     bool TreeView::OnKeyPress(KeyEvent& e) {
         if (!isEnabled()) return false;
         if (renaming_) return false;
+        ensureRows();
         if (visible_.empty()) return false;
 
         if (e.key == Key::Enter) {
@@ -889,6 +976,7 @@ namespace Kit {
 
     bool TreeView::OnMousePress(MouseEvent& e) {
         if (!isEnabled()) return false;
+        ensureRows();
         if (ScrollView::OnMousePress(e)) return true;
 
         if (e.button != MouseButton::Left) return false;
@@ -973,7 +1061,7 @@ namespace Kit {
         if (rejectIfMovedFrom(__func__)) return;
         if (h <= 0.0f) return;
         rowHeight_ = h;
-        for (Widget* r : rows_) AsRow(r)->SetRowHeight(rowHeight_);
+        if (!rowsDirty_) for (Widget* r : rows_) AsRow(r)->SetRowHeight(rowHeight_);
         Invalidate();
         requestRedraw();
         RequestWindowRedraw();
@@ -982,7 +1070,7 @@ namespace Kit {
     void TreeView::SetIndentWidth(float w) {
         if (rejectIfMovedFrom(__func__)) return;
         indentW_ = (w > 0.0f) ? w : 0.0f;
-        for (Widget* r : rows_) AsRow(r)->SetLayout(indentW_, indicatorW_);
+        if (!rowsDirty_) for (Widget* r : rows_) AsRow(r)->SetLayout(indentW_, indicatorW_);
         Invalidate();
         requestRedraw();
         RequestWindowRedraw();
@@ -991,7 +1079,7 @@ namespace Kit {
     void TreeView::SetIndicatorWidth(float w) {
         if (rejectIfMovedFrom(__func__)) return;
         indicatorW_ = (w > 0.0f) ? w : 0.0f;
-        for (Widget* r : rows_) AsRow(r)->SetLayout(indentW_, indicatorW_);
+        if (!rowsDirty_) for (Widget* r : rows_) AsRow(r)->SetLayout(indentW_, indicatorW_);
         Invalidate();
         requestRedraw();
         RequestWindowRedraw();
@@ -1000,7 +1088,7 @@ namespace Kit {
     void TreeView::SetRowHoverColor(const Color4f& c) {
         if (rejectIfMovedFrom(__func__)) return;
         rowHoverColor_ = c;
-        for (Widget* r : rows_) AsRow(r)->SetRowColors(rowHoverColor_, rowSelectedColor_);
+        if (!rowsDirty_) for (Widget* r : rows_) AsRow(r)->SetRowColors(rowHoverColor_, rowSelectedColor_);
         markStyled();
         requestRedraw();
         RequestWindowRedraw();
@@ -1009,7 +1097,7 @@ namespace Kit {
     void TreeView::SetRowSelectedColor(const Color4f& c) {
         if (rejectIfMovedFrom(__func__)) return;
         rowSelectedColor_ = c;
-        for (Widget* r : rows_) AsRow(r)->SetRowColors(rowHoverColor_, rowSelectedColor_);
+        if (!rowsDirty_) for (Widget* r : rows_) AsRow(r)->SetRowColors(rowHoverColor_, rowSelectedColor_);
         markStyled();
         requestRedraw();
         RequestWindowRedraw();
@@ -1018,7 +1106,7 @@ namespace Kit {
     void TreeView::SetIndicatorColor(const Color4f& c) {
         if (rejectIfMovedFrom(__func__)) return;
         indicatorColor_ = c;
-        for (Widget* r : rows_) AsRow(r)->SetIndicatorColor(indicatorColor_);
+        if (!rowsDirty_) for (Widget* r : rows_) AsRow(r)->SetIndicatorColor(indicatorColor_);
         markStyled();
         requestRedraw();
         RequestWindowRedraw();
@@ -1027,7 +1115,7 @@ namespace Kit {
     void TreeView::SetBackground(const Color4f& c) {
         if (rejectIfMovedFrom(__func__)) return;
         background_ = c;
-        for (Widget* r : rows_) AsRow(r)->SetBackdropColor(background_);
+        if (!rowsDirty_) for (Widget* r : rows_) AsRow(r)->SetBackdropColor(background_);
         markStyled();
         requestRedraw();
         RequestWindowRedraw();
@@ -1071,6 +1159,9 @@ namespace Kit {
 
         SetPadding(borderWidth_, borderWidth_);
 
+        ensureRows();
+        std::vector<CheckState> states;
+        computeCheckStates(states);
         const Color4f textColor = itemTextStyle_.colors.get(WidgetState::Normal).text;
         for (std::size_t i = 0; i < rows_.size(); ++i) {
             auto* row = AsRow(rows_[i]);
@@ -1084,9 +1175,19 @@ namespace Kit {
             const Node& node = nodes_[i];
             row->SetNodeIcon(node.icon,
                 node.iconColorSet ? node.iconColor : iconColor_, iconStroke_);
-            row->SetCheckState(static_cast<int>(nodeCheckState(static_cast<int>(i))));
+            row->SetCheckState(static_cast<int>(states[i]));
         }
         Invalidate();
+    }
+
+    void TreeView::ensureRows() const {
+        if (!rowsDirty_ && rows_.size() == nodes_.size()) return;
+        const_cast<TreeView*>(this)->rebuildRows();
+    }
+
+    void TreeView::DoLayout() {
+        ensureRows();
+        ScrollView::DoLayout();
     }
 
     void TreeView::rebuildRows() {
@@ -1100,10 +1201,26 @@ namespace Kit {
         rows_.assign(nodes_.size(), nullptr);
         visible_.clear();
         pressedRow_ = -1;
+        rowsDirty_ = false;
 
+        std::vector<CheckState> states;
+        computeCheckStates(states);
         const Color4f normalText = itemTextStyle_.colors.get(WidgetState::Normal).text;
-        auto emit = [&](auto&& self, int id) -> void {
-            if (id < 0 || id >= static_cast<int>(nodes_.size())) return;
+        // Iterative preorder so deep trees do not overflow the call stack.
+        std::vector<int> order;
+        order.reserve(nodes_.size());
+        std::vector<int> stack;
+        for (auto it = roots_.rbegin(); it != roots_.rend(); ++it)
+            stack.push_back(*it);
+        while (!stack.empty()) {
+            const int id = stack.back();
+            stack.pop_back();
+            if (id < 0 || id >= static_cast<int>(nodes_.size())) continue;
+            order.push_back(id);
+            const auto& kids = nodes_[static_cast<std::size_t>(id)].children;
+            for (auto it = kids.rbegin(); it != kids.rend(); ++it) stack.push_back(*it);
+        }
+        for (int id : order) {
             const Node& node = nodes_[static_cast<std::size_t>(id)];
             TreeRow row(node.text);
             row.SetNodeInfo(id, node.depth, node.hasChildren);
@@ -1118,12 +1235,10 @@ namespace Kit {
             row.SetNodeIcon(node.icon,
                 node.iconColorSet ? node.iconColor : iconColor_, iconStroke_);
             row.SetNodeState(node.expanded, id == selected_);
-            row.SetCheckState(static_cast<int>(nodeCheckState(id)));
+            row.SetCheckState(static_cast<int>(states[static_cast<std::size_t>(id)]));
             Widget& placed = AddChild(std::move(row));
             rows_[static_cast<std::size_t>(id)] = &placed;
-            for (int c : node.children) self(self, c);
-        };
-        for (int r : roots_) emit(emit, r);
+        }
         refreshVisibility();
         Invalidate();
         RequestWindowRedraw();
@@ -1212,6 +1327,7 @@ namespace Kit {
 
     const Widget* TreeView::dragPreviewWidgetFor(const DragContext& ctx) const {
         if (reorderEnabled_ && !ctx.payload.itemIndices.empty()) {
+            ensureRows();
             const int id = ctx.payload.itemIndices.front();
             if (id >= 0 && id < static_cast<int>(rows_.size()) && rows_[static_cast<std::size_t>(id)])
                 return rows_[static_cast<std::size_t>(id)];
@@ -1226,6 +1342,7 @@ namespace Kit {
     }
 
     bool TreeView::updateReorderDrop(DragContext& ctx) {
+        ensureRows();
         if (!reorderEnabled_ || ctx.source != this) {
             clearDropState();
             ctx.reject();

@@ -121,6 +121,16 @@ namespace {
     constexpr int kAutoFallbackW = 480;
     constexpr int kAutoFallbackH = 320;
 
+    // Upper bound for window client dimensions: stays inside GPU swapchain/texture limits,
+    // X11's 16-bit geometry values, and keeps the frame buffer size bounded in memory.
+    constexpr int kMaxWindowDimension = 8192;
+
+    int ClampWindowDimension(int v) {
+        if (v < 1) return 1;
+        if (v > kMaxWindowDimension) return kMaxWindowDimension;
+        return v;
+    }
+
     int AutoLength(int hostLen, int floorLen, int fallbackLen) {
         if (hostLen <= 0) return fallbackLen;
         int v = hostLen * kAutoSizeNum / kAutoSizeDen;
@@ -4600,8 +4610,8 @@ namespace Kit {
 
         Plat::WindowDesc wd;
         wd.title = "";
-        wd.width  = std::max(1, desc.width);
-        wd.height = std::max(1, desc.height);
+        wd.width  = ClampWindowDimension(desc.width);
+        wd.height = ClampWindowDimension(desc.height);
         wd.frameless = true;
         wd.perPixelTransparent = true;
         wd.centered = false;
@@ -4663,6 +4673,8 @@ namespace Kit {
 
         const bool autoPos = (x == kAutoGeometry && y == kAutoGeometry);
         ResolveChildGeometry(parent, x, y, width, height);
+        width = ClampWindowDimension(width);
+        height = ClampWindowDimension(height);
 
         const bool forceSoft = [] {
             const char* v = std::getenv("ZEKIT_FORCE_SOFT_SUBWINDOW");
@@ -4934,12 +4946,14 @@ namespace Kit {
 
     void Window::SetSize(int w, int h) {
         if (IsClosed()) return;
-        w = std::max(w, 1);
-        h = std::max(h, 1);
+        w = ClampWindowDimension(w);
+        h = ClampWindowDimension(h);
         if (m_impl->m_minW > 0) w = std::max(w, m_impl->m_minW);
         if (m_impl->m_minH > 0) h = std::max(h, m_impl->m_minH);
         if (m_impl->m_maxW > 0) w = std::min(w, m_impl->m_maxW);
         if (m_impl->m_maxH > 0) h = std::min(h, m_impl->m_maxH);
+        w = ClampWindowDimension(w);
+        h = ClampWindowDimension(h);
 
         if (m_impl->m_emulated) {
             m_impl->m_emulated->SetWindowSize(static_cast<float>(w), static_cast<float>(h));
@@ -5386,8 +5400,8 @@ namespace Kit {
 
     void Window::SetMinimumSize(int w, int h) {
         if (IsClosed()) return;
-        m_impl->m_minW = std::max(w, 0);
-        m_impl->m_minH = std::max(h, 0);
+        m_impl->m_minW = std::min(std::max(w, 0), kMaxWindowDimension);
+        m_impl->m_minH = std::min(std::max(h, 0), kMaxWindowDimension);
         m_impl->m_native->SetSizeLimits(m_impl->m_minW, m_impl->m_minH,
                                         m_impl->m_maxW, m_impl->m_maxH);
         if (m_impl->m_minW > 0 || m_impl->m_minH > 0) {
@@ -5400,8 +5414,8 @@ namespace Kit {
 
     void Window::SetMaximumSize(int w, int h) {
         if (IsClosed()) return;
-        m_impl->m_maxW = std::max(w, 0);
-        m_impl->m_maxH = std::max(h, 0);
+        m_impl->m_maxW = std::min(std::max(w, 0), kMaxWindowDimension);
+        m_impl->m_maxH = std::min(std::max(h, 0), kMaxWindowDimension);
         m_impl->m_native->SetSizeLimits(m_impl->m_minW, m_impl->m_minH,
                                         m_impl->m_maxW, m_impl->m_maxH);
         if (m_impl->m_maxW > 0 || m_impl->m_maxH > 0) {

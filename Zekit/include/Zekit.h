@@ -295,7 +295,7 @@ namespace Kit {
 		// Client-area height (0 when closed).
 		int height() const;
 
-		// Sets the client-area size; w,h are clamped to a minimum of 1 and frame thickness is added from the current style.
+		// Sets the client-area size; w,h are clamped to [1, 8192] and frame thickness is added from the current style.
 		// Top-level windows re-center in the current monitor work area after resizing;
 		// minimized/maximized windows only resize.
 		// Child windows (incl. Embedded) only change size, never position;
