@@ -229,7 +229,7 @@ namespace Kit {
 
         /// @brief Which available scroll bar (x,y) falls on: 0 = neither, 1 = horizontal, 2 = vertical;
         /// same encoding as dragAxis_.
-        /// @note Hit priority matches Paint's draw order: in Both mode the horizontal bar is tested first.
+        /// @note Hit priority matches Paint's draw order: in Both mode the horizontal bar is checked first.
         /// @note Painting, mouse press and touch takeover must all use this one criterion, or visible and hit bars misalign.
         int scrollBarAxisAt(float x, float y) const;
 

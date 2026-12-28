@@ -3,8 +3,7 @@
 //
 // Creates and owns a backend context (OpenGL / Vulkan / D3D12) for a
 // Kit::Window or for a caller-supplied native window handle triple. Drawing is
-// left to the caller. This header is self-contained and includes no platform
-// or third-party headers.
+// left to the caller. This header includes no platform or third-party headers.
 
 #include "ZeRenderConfig.h"
 #include "ZeRenderBackend.h"   // Rhi::DeviceInfo

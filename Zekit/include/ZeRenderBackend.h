@@ -28,7 +28,7 @@ namespace Rhi {
         OpenGL,     /// < GLES (actually EGL + GLES 3.x).
         Vulkan,     /// < Supported on some devices with Android 7.0+.
 #elif defined(__OHOS__)
-        // WARNING: This test must come before `__linux__`: OHOS's clang defines both `__linux__` and `__OHOS__`,
+        // WARNING: This check must come before `__linux__`: OHOS's clang defines both `__linux__` and `__OHOS__`,
         // so `#elif defined(__linux__)` would make the HarmonyOS branch unreachable. Value order matches Android/Linux;
         // "default to Vulkan" is expressed by `DefaultApi()`, not by enum order.
         OpenGL,     /// < Fallback: EGL + GLES 3 (`libEGL.so` / `libGLESv3.so` are both in the NDK sysroot).

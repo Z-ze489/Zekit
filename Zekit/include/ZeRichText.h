@@ -278,7 +278,7 @@ namespace Kit {
         // Whether the caller explicitly set the base font (SetBaseFontDesc /
         // SetBaseFontSize). ApplyTheme falls back to the theme label font only
         // when unset, or per-tier sizes (26px heading, 14px body) would be washed
-        // to one size on mount / theme switch. Same rule as ChromeButton keeping
+        // to one size on mount / theme switch. Same convention as ChromeButton keeping
         // its flat style: tree-wide re-injection washes user styles, customized
         // parts must be layered back on after injection.
         bool       hasBaseFont_ = false;

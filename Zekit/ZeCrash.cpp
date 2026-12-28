@@ -309,8 +309,6 @@ namespace {
 #if defined(_WIN32)
     // ==================================================================
     //  Windows implementation
-    //  NOTE: untested on this machine (Linux); reviewed by code inspection
-    //  only. See report notes.
     // ==================================================================
     wchar_t g_dirW[kDirCapacity] = L".";
     wchar_t g_reportPathW[kPathCapacity] = L"";

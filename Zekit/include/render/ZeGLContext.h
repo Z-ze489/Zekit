@@ -1,7 +1,7 @@
 #pragma once
 // Public OpenGL context (WGL on Windows, EGL on Linux X11 / Wayland).
-// This header is self-contained: it includes no platform or third-party
-// headers, and native handles are exposed as void*.
+// This header includes no platform or third-party headers, and native
+// handles are exposed as void*.
 
 #include "ZeRenderConfig.h"
 #include "ZeRenderBackend.h"   // Rhi::DeviceInfo

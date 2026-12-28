@@ -22,7 +22,7 @@ namespace Kit {
     void RegisterEmbeddedResource(int id, const void* data, std::size_t size);
 
     /// @brief Looks up a resource by ID
-    /// @return `{data, size}` if found, otherwise `{nullptr, 0}` (`if (r)` tests for empty)
+    /// @return `{data, size}` if found, otherwise `{nullptr, 0}` (`if (r)` checks for empty)
     /// The returned view is valid only until the next registration;
     /// the pointer itself points to caller-provided static data.
     EmbeddedResource FindEmbeddedResource(int id);

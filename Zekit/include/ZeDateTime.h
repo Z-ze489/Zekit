@@ -4,9 +4,9 @@
  *
  * @details
  * This library does not pull in the calendar part of `<chrono>` (on MSVC `std::chrono::year_month_day` requires a
- * newer library version, and its rules for "how an invalid date falls back" differ from this library's clamping semantics),
+ * newer library version, and its handling of invalid dates differs from this library's clamping semantics),
  * nor does it depend on `struct tm` / `localtime` (that would drag the local time zone and DST into a pure UI widget,
- * which is neither testable nor necessary). So the calendar conversion is implemented here, all of it pure integer arithmetic:
+ * which is neither needed nor desirable). So the calendar conversion is implemented here, all of it pure integer arithmetic:
  *
  *  - `IsLeapYear` / `DaysInMonth` -- leap year and month length;
  *  - `DayOfWeek` -- uses Zeller's congruence (no lookup table, and valid for any Gregorian year);

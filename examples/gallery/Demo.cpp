@@ -2662,7 +2662,7 @@ void Demo::BuildMarkdownPage(Kit::Panel& page) {
 //  Tab 7 — the window itself
 // ===========================================================================
 //  The other six tabs showcase controls; this one showcases the *window*. It
-//  is the same public Kit::Window surface the zew test panel drives, rebuilt
+//  is the same public Kit::Window surface used by the standalone panel, rebuilt
 //  with this demo's own styling — no mock, no "display only": every button
 //  calls the library, then reports what happened into the card readout and the
 //  status bar.

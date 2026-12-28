@@ -49,8 +49,8 @@ namespace Kit {
         /// @return true if confirmed; false if cancelled or the dialog could not be created.
         static bool Show(Window& host, const FileDialogDesc& desc, std::vector<std::string>& out);
 
-        /// @brief Test automation hook: invoked once on the UI thread right after the first
-        /// frame has been laid out and painted. The callback drives the dialog through the
+        /// @brief Hook invoked once on the UI thread right after the first
+        /// frame has been laid out and painted. The callback may use the
         /// public methods below and/or synthesized window events. Pass empty to clear.
         using TestDriver = std::function<void(BuiltinFileDialog&)>;
         static void SetTestDriver(TestDriver driver);

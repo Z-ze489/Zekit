@@ -49,7 +49,7 @@
  * @endcode
  *
  * @note "User clicks the header bar" and "program calls `SetItemExpanded`" are two paths: only the former triggers the callback
- *       -- same rule as `TabView` / `ComboBox` / `Pagination`.
+ *       -- same convention as `TabView` / `ComboBox` / `Pagination`.
  *
  * @see ZePanel.h   base class (it is itself the branch that "can hold children")
  * @see ZeCard.h    same family of "container with a title", but a card cannot collapse

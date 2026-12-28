@@ -32,7 +32,7 @@
  *
  * @note Selection is persistent data (not a transient state like hover): changing the theme does not reset it.
  * @note "User selection" and programmatic `SetSelectedIndex` are two paths: only the former fires the callback
- *       -- same rule as `ComboBox` / `Checkbox`.
+ *       -- same convention as `ComboBox` / `Checkbox`.
  * @note Keyboard: `Up` / `Down` move the selection and scroll it into view automatically, `Home` / `End` jump to first / last;
  *       the `ListView` constructor already calls `SetFocusable(true)`, so clicking the list once enables the arrow keys.
  *

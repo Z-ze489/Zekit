@@ -1,4 +1,4 @@
-// ZeMarkdownUI.h: self-contained Markdown rich-document widget.
+// ZeMarkdownUI.h: Markdown rich-document widget.
 //
 // Blocks: headings h1-h6, paragraphs, block quotes, ordered/unordered lists
 // (nested, GFM task lists), fenced code blocks with a language label, GFM
@@ -173,7 +173,7 @@ namespace Kit {
         using BlockStyle = ::Kit::BlockStyle;
         using CopyMode = ::Kit::CopyMode;
 
-        // Statistics of the parsed document (useful for diagnostics/tests).
+        // Statistics of the parsed document (useful for diagnostics).
         struct DocumentStats {
             int headings = 0;
             int paragraphs = 0;

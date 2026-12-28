@@ -2529,7 +2529,7 @@ namespace Kit {
             // The name gets a polarity suffix, so logs / traces show "this is the flipped ocean"
             if (!t.name.empty()) t.name += (dark ? "-dark" : "-light");
 
-            Derive(t);   // All component styles re-derived from tokens (the library's single rule)
+            Derive(t);   // All component styles re-derived from tokens
             return t;
         }
 
@@ -2628,7 +2628,7 @@ namespace Kit {
         }
 
         // Warm paper light theme: small radii (2/6/10), ochre primary, off-white background.
-        // Primary hover/press darken step by step using the same derivation rule as WithAccent.
+        // Primary hover/press darken step by step using the same derivation as WithAccent.
         inline Theme Warm() {
             Theme t;
             t.name = "warm";

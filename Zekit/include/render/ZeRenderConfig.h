@@ -1,7 +1,7 @@
 #pragma once
 // Render context availability macros and shared enums.
-// This header is installed verbatim and must stay self-contained: no platform
-// or third-party headers may be included here.
+// This header is installed verbatim: no platform or third-party headers may
+// be included here.
 //
 // ZEKIT_RENDER_GL / ZEKIT_RENDER_VULKAN / ZEKIT_RENDER_D3D12 are defined by
 // CMake on the zekit target as PUBLIC compile definitions. The fallbacks

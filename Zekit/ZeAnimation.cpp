@@ -279,7 +279,7 @@ namespace Kit {
             if (s.kind == State::Kind::Group) {
                 if (s.children.empty()) return 1.0f;
                 // Final value of a group follows the last child for sequences and
-                // the first non-empty child for parallel; the tested contract only
+                // the first non-empty child for parallel; the visible result only
                 // depends on the 0..1 endpoint, so prefer the natural end state.
                 if (s.groupMode == AnimationGroup::Mode::Sequence)
                     return s.children.back() ? FinalValue(*s.children.back()) : 1.0f;

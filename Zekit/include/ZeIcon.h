@@ -37,7 +37,7 @@ namespace Kit {
         Redo,          /// < Clock-wise circular arrow (redo)
         Image,         /// < Picture frame with sun and mountains
         TriangleDown,  /// < Hollow downward triangle (expand)
-        Sparkles,      /// < Sparkles (AI / Copilot)
+        Sparkles,      /// < Sparkles
         Square,        /// < Hollow square
         Zekit          /// < Zekit mark: hexagon outline with a solid Z (transparent background)
     };

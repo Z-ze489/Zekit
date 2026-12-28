@@ -233,7 +233,7 @@ namespace Kit {
         const TextStyle& themeText(const Theme& t) const override;
 
         /// @brief Theme injection: shape / glass opacity / arrow outline / card vertical bar color follow along
-        /// @note If the user explicitly called `SetShape`, the theme no longer overrides it (same rule as titleColor).
+        /// @note If the user explicitly called `SetShape`, the theme no longer overrides it (same convention as titleColor).
         void ApplyTheme(const Theme& t) override;
 
         /// @brief Takes over the base class paint template entirely: draws nothing when retracted (same as MenuModal)

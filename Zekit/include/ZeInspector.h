@@ -1,6 +1,6 @@
 /// @file ZeInspector.h
 /// @brief Built-in debug inspector overlay: picker, widget tree, property panel and frame profiler.
-/// Public header is self-contained (only color4f.h + standard types).
+/// Includes only color4f.h and standard types.
 /// The inspector is disabled by default; when disabled every hook short-circuits on an
 /// atomic flag and builds no nodes, allocates nothing and performs no sampling.
 
@@ -57,7 +57,7 @@ namespace Kit {
         /// @brief Replaces the inspector palette / font size
         static void SetTheme(const InspectorTheme& theme);
 
-        // ---- Introspection helpers (additive; useful for tests and tooling) ----
+        // ---- Introspection helpers (additive) ----
 
         /// @brief Active inspector theme (default palette if never set)
         static const InspectorTheme& CurrentTheme();

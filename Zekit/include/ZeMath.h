@@ -2,8 +2,8 @@
 /// @brief Zekit's header-only 2D/3D game math library.
 ///
 /// Include this single header (or individual headers under ZeMath/) from any C++20 translation unit.
-/// Nothing here allocates, throws or depends on linking Zekit, so the same code is usable in game
-/// logic, tools and tests.
+/// Nothing here allocates or throws, and it does not require linking Zekit, so the same code is
+/// usable in game logic and tools.
 ///
 /// Deliberately NOT included by Zekit.h: GUI internals still use a global ::Vec2, and exposing
 /// Kit::Vec2 in the same namespace where that GUI code lives would shadow it. Include ZeMath.h
@@ -39,7 +39,7 @@
 ///  - Quat::Rotate normalizes non-unit input on its uncommon path, so drift never scales geometry.
 ///  - Segment intersection uses a tolerance derived from segment geometry rather than absolute
 ///    world coordinates, so distant parallel segments are never reported as intersecting.
-///  - Ray/box slab tests handle axes parallel to the ray and origins inside the box; Möller-Trumbore
+///  - Ray/box slab intersections handle axes parallel to the ray and origins inside the box; Möller-Trumbore
 ///    is available in two-sided and back-face-culled variants.
 ///
 /// Performance notes:

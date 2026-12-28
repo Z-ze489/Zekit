@@ -443,8 +443,8 @@ namespace Kit {
     template <class T, class Tag = void>
     inline constexpr GlobalStyleHandle<T, Tag> style{};
 
-    // Drops every global override of every type and tag. Handy in tests and in
-    // "restore the stock look" settings; not something a running UI needs.
+    // Drops every global override of every type and tag. Useful when restoring
+    // the stock look from settings; a running UI does not normally call it.
     inline void ClearGlobalStyles() {
         Detail::GlobalStyleTable::Instance().Clear();
         Detail::NotifyGlobalStyleChanged();

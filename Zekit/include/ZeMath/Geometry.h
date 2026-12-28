@@ -435,14 +435,14 @@ struct Ray {
         return true;
     }
 
-    /// Slab test. Sets t to the entry distance, or 0 when the origin is inside the box.
+    /// Slab intersection. Sets t to the entry distance, or 0 when the origin is inside the box.
     inline bool Intersects(const AABB& box, float& t) const noexcept {
         float tFar = 0.0f;
         if (!Intersects(box, t, tFar)) return false;
         return true;
     }
 
-    /// Slab test exposing the full [tNear, tFar] overlap with the ray's forward half-line.
+    /// Slab intersection exposing the full [tNear, tFar] overlap with the ray's forward half-line.
     inline bool Intersects(const AABB& box, float& tNear, float& tFar) const noexcept {
         if (!box.IsValid()) return false;
         float tMin = 0.0f;
@@ -470,7 +470,7 @@ struct Ray {
         return true;
     }
 
-    /// Two-sided Möller-Trumbore triangle test.
+    /// Two-sided Möller-Trumbore triangle intersection.
     inline bool IntersectsTriangle(const Vec3& v0, const Vec3& v1, const Vec3& v2,
                                    float& t, float& u, float& v, bool cullBackFaces = false) const noexcept {
         const Vec3 edge1 = v1 - v0;

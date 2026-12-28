@@ -33,7 +33,7 @@ namespace Kit {
     void InstallCrashHandler(const CrashOptions& options);
 
     // Path of the report written during this run, or an empty string if none
-    // was written. Intended for diagnostics/tests; empty after a clean run.
+    // was written. Intended for diagnostics; empty after a clean run.
     std::string LastCrashReportPath();
 
     // Internal hooks used by the library itself. Not part of the public API.

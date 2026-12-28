@@ -1,6 +1,6 @@
 /// @file ZeAnimation.h
 /// @brief Property animation, easing curves and animation groups.
-/// Self-contained public header: only standard library headers are included here.
+/// Includes only standard library headers.
 /// Animations are advanced on the UI thread by the owning Window's frame loop using
 /// real elapsed time; an idle window with no active animations does no extra work.
 

@@ -99,7 +99,7 @@ namespace Kit {
         bool hasText() const { return !text_.empty(); }
         TextStyle& textStyle() { return textStyle_; }
 
-        // Phase (external drive / testing)
+        // Phase (external drive)
 
         /// @brief Current phase (radians, always in `[0, 2pi)`)
         float phase() const { return phase_; }

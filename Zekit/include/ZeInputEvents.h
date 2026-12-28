@@ -133,7 +133,7 @@ namespace Kit {
     };
 
     // Keyboard modifier keys (bit flags that can be combined).
-    // Each value is an independent bit flag: combine with operator| and test with hasModifier.
+    // Each value is an independent bit flag: combine with operator| and check with hasModifier.
     enum class KeyboardModifiers : uint32_t {
         NoModifier = 0,     // No modifier held
         Shift = 1 << 0,     // Shift key

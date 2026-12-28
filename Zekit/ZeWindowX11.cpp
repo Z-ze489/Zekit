@@ -2900,7 +2900,7 @@ namespace Plat {
 		if ((ke.state & ControlMask) || (ke.state & Mod1Mask)) return;
 
 		// Decode into code points first: a multi-code-point or non-ASCII result
-		// from the XIC is an IME commit (e.g. "中文测试" in one lookup) and must
+		// from the XIC is an IME commit (e.g. "中文输入" in one lookup) and must
 		// arrive as one logical segment so the widget records a single undo step.
 		const auto* u = reinterpret_cast<const unsigned char*>(text.data());
 		const int n = static_cast<int>(text.size());

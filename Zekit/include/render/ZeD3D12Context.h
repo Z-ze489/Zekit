@@ -1,9 +1,8 @@
 #pragma once
-// Public D3D12 context. Stage 1 keeps this header self-contained and usable
-// on every platform: no platform or COM headers are included, and on
-// unsupported platforms the class still exists with kSupported == false and
-// Create() returning false with Status::Unsupported. The full implementation
-// is scheduled for stage 2/3.
+// Public D3D12 context. This header includes no platform or COM headers, so
+// it stays usable on every platform: on unsupported platforms the class still
+// exists with kSupported == false and Create() returning false with
+// Status::Unsupported. The full implementation is planned for a later stage.
 
 #include "ZeRenderConfig.h"
 #include "ZeRenderBackend.h"   // Rhi::DeviceInfo

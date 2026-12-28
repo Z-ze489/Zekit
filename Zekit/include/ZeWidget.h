@@ -878,7 +878,7 @@ namespace Kit {
         bool hasGlobalGeometryOverride() const { return geoOverridden_; }
 
         // Hit testing: returns true if client-area point (x, y) is inside this widget's hittable region.
-        // Default is a rectangle test; override for non-rectangular widgets. Ignores visible_ and hierarchy.
+        // Default is a rectangle check; override for non-rectangular widgets. Ignores visible_ and hierarchy.
         // Coordinates are absolute client coordinates.
         virtual bool HitTest(float x, float y) const;
 
@@ -1136,7 +1136,7 @@ namespace Kit {
         bool AutoSize();
 
         // Measurement protocol: hint = content-based natural size, pref = user-set size, actual = layout result.
-        // Desired size rule: pref > 0 uses pref, pref == 0 uses hint. hint is a pure query, callable at any layout stage.
+        // Desired size precedence: pref > 0 uses pref, pref == 0 uses hint. hint is a pure query, callable at any layout stage.
         // Text widgets need window() to measure; without a window they fall back to defaultSize_, then 0.
 
         // Returns the suggested natural width; default returns prefWidth() (0 if unset).

@@ -76,7 +76,7 @@ namespace Kit {
 
 	// Hosted (child) window kinds;
 	// mixing them up is the most common mistake here (style bits, coordinates, draggability and reference frames all differ).
-	// Owned is always above its owner (system rule); use Free for z-order freedom. Embedded does not join Kit layout;
+	// Owned is always above its owner (window stack order); use Free for z-order freedom. Embedded does not join Kit layout;
 	// sync host resizes yourself.
 	enum class ChildKind {
 		Embedded,   // Embedded child (WS_CHILD): no non-client area at all, clipped by the host client area
@@ -172,7 +172,7 @@ namespace Kit {
 
 		// Whether this window has already inherited the host (host closed, it is still alive);
 		// once true it stays true, even after the window closes.
-		// Authoritative test for "am I an independent top-level window now": IsChildWindow() is false again and CenterOnScreen() uses screen work-area semantics.
+		// Authoritative check for "am I an independent top-level window now": IsChildWindow() is false again and CenterOnScreen() uses screen work-area semantics.
 		// Read-only;
 		bool IsInherited() const;
 
@@ -211,7 +211,7 @@ namespace Kit {
 
 		// Destroys ALL closed managed child windows at once and returns how many were destroyed.
 		// Call once from the HOST's callback to reclaim closed panels that linger after the user closes them.
-		// The test is IsClosed(), so it never touches child windows that are still open.
+		// The check is IsClosed(), so it never touches child windows that are still open.
 		int DestroyClosedChildWindows();
 
 		// Number of currently managed child windows (including closed but not destroyed).

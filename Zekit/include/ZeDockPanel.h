@@ -395,7 +395,7 @@ namespace Kit {
 
             // Splitter rect computed this frame (written by DoLayout, read by Paint / hit testing)
             float hx = 0.0f, hy = 0.0f, hw = 0.0f, hh = 0.0f;
-            // This cell's rect computed this frame (leaf; read by drop-target tests)
+            // This cell's rect computed this frame (leaf; read by drop-target handling)
             float cx = 0.0f, cy = 0.0f, cw = 0.0f, ch = 0.0f;
             // Rect assigned to this node itself (split nodes). Splitter drag ratio math must use it as the denominator, not the whole DockPanel's width(): with nested splits this node's main-axis length is only a segment assigned by the outer level, and using the whole panel makes the splitter lag behind the pointer.
             float aw = 0.0f, ah = 0.0f;
@@ -556,7 +556,7 @@ namespace Kit {
         bool  handleAlwaysVisible_ = false;// Whether splitters are drawn at rest
 
         // Flags marking values explicitly set by the user;
-        // theme injection preserves user intent, same rule as markStyled library-wide.
+        // theme injection preserves user intent, same convention as markStyled library-wide.
         bool  titleBarSet_ = false;
         bool  splitterWSet_ = false;
         bool  minPaneSet_ = false;

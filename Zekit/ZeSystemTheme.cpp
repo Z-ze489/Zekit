@@ -71,7 +71,7 @@ namespace Kit {
             }
 
             bool SystemThemeDisabled() {
-                // Opt-out for hosts / tests that want Zekit's own look everywhere.
+                // Opt-out for hosts that want Zekit's own look everywhere.
                 return EnvDisabled("ZEKIT_SYSTEM_THEME");
             }
 

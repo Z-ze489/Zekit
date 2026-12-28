@@ -268,7 +268,7 @@ namespace Kit {
 
         // Natural height from a visible-line count (shared by TextArea / CodeEditor).
         // visibleLines: lines to show (>= 1); <= 0 = font not ready, fall back to Widget::hintHeight().
-        // Line-height rule must match layout: TextStyle::lineHeight when > 0, else font ascent + descent.
+        // Line-height convention must match layout: TextStyle::lineHeight when > 0, else font ascent + descent.
         float linesHintHeight(int visibleLines) const;
 
         // Primitives for derived classes.

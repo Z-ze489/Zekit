@@ -65,7 +65,7 @@ namespace Kit {
 
         /// @brief Which menu's drop-down is currently open (-1 = none)
         int openedMenu() const { return openIndex_; }
-        /// @brief Internal drop-down widget (stable pointer after construction; for geometry queries/tests)
+        /// @brief Internal drop-down widget (stable pointer after construction; for geometry queries)
         MenuModal* dropDown() const { return menu_; }
         /// @brief Whether keyboard menu mode is active (F10 / Alt or title click)
         bool isKeyboardActive() const { return keyboardActive_; }

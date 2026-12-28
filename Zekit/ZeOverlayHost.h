@@ -19,7 +19,7 @@ namespace Kit {
     /// @note All interfaces are called on the UI thread only (same discipline as `Window`).
     class OverlayHost {
     public:
-        /// @brief Whether native carriers can be created on this host (capability-bit test, not platform macros)
+        /// @brief Whether native carriers can be created on this host (capability-bit check, not platform macros)
         static bool Supports(const Window& host);
 
         /// @brief Gets the carrier for a layer (creates the window on first call; reuses the same one afterwards)
