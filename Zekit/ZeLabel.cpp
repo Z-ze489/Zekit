@@ -57,6 +57,10 @@ namespace Kit {
             widest = std::max(widest, win->MeasureText(line, font).width);
 
         if (widest <= 0.0f) {
+            // Non-empty text with no measurable width means the font faces are not ready
+            // yet; report 0 as the natural size so a later relayout measures it again
+            // instead of treating the default fallback as the content width.
+            if (!text_.empty()) return 0.0f;
             const float fb = defaultWidth();
             return (fb > 0.0f) ? fb : (widest + dx);
         }
@@ -84,6 +88,7 @@ namespace Kit {
             if (lineH <= 0.0f) lineH = win->MeasureText(std::string_view("Ag"), font).height;
         }
         if (lineH <= 0.0f) {
+            if (!text_.empty()) return 0.0f;
             const float fb = defaultHeight();
             return (fb > 0.0f) ? fb : Widget::hintHeight();
         }

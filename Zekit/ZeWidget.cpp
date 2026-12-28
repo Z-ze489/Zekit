@@ -125,6 +125,8 @@ namespace Kit {
     Widget::Widget(Widget&& other) noexcept
         : x_(other.x_), y_(other.y_), w_(other.w_), h_(other.h_)
         , prefW_(other.prefW_), prefH_(other.prefH_)
+        , layoutHintW_(other.layoutHintW_), layoutHintH_(other.layoutHintH_)
+        , layoutHintWValid_(other.layoutHintWValid_), layoutHintHValid_(other.layoutHintHValid_)
         , animOpacity_(other.animOpacity_), animScale_(other.animScale_)
         , animRotation_(other.animRotation_)
         , minW_(other.minW_), minH_(other.minH_)
@@ -195,6 +197,8 @@ namespace Kit {
         // still intercepted by rejectIfMovedFrom(), but any unguarded internal read sees defaults.
         other.x_ = other.y_ = other.w_ = other.h_ = 0.0f;
         other.prefW_ = other.prefH_ = 0.0f;
+        other.layoutHintW_ = other.layoutHintH_ = 0.0f;
+        other.layoutHintWValid_ = other.layoutHintHValid_ = false;
         other.minW_ = other.minH_ = 0.0f;
         other.maxW_ = other.maxH_ = FLT_MAX;
         other.geoBaseW_ = other.geoBaseH_ = 0.0f;
@@ -1443,16 +1447,34 @@ namespace Kit {
         float pw = prefW_;
         if (pw <= 0.0f) {
             const float hw = cachedHintWidth();
+            layoutHintW_ = hw;
+            layoutHintWValid_ = true;
             pw = (hw > 0.0f) ? hw : defaultW_;
+        } else {
+            layoutHintWValid_ = false;
         }
         float ph = prefH_;
         if (ph <= 0.0f) {
             const float hh = cachedHintHeight();
+            layoutHintH_ = hh;
+            layoutHintHValid_ = true;
             ph = (hh > 0.0f) ? hh : defaultH_;
+        } else {
+            layoutHintHValid_ = false;
         }
         w_ = pw;
         h_ = ph;
         clampSize();
+    }
+
+    bool Widget::geometryMatchesHint(float hintW, float hintH) const {
+        const bool wOk = prefWidth() > 0.0f
+            || (layoutHintWValid_ && layoutHintW_ == hintW)
+            || width() == hintW;
+        const bool hOk = prefHeight() > 0.0f
+            || (layoutHintHValid_ && layoutHintH_ == hintH)
+            || height() == hintH;
+        return wOk && hOk;
     }
 
     void Widget::setActualSize(float w, float h) {

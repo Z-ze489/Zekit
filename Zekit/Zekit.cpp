@@ -555,6 +555,9 @@ namespace Kit {
 
         // —— L1：上次帧的字体渲染缩放（DPI 变化检测 → hint 缓存失效）——
         float m_lastFontScale = -1.0f;
+        // 字体面是否已加载：首帧前（或预 Show 渲染过的帧）布局会以 0 度量跑过一次，
+        // 字体就绪后需要整树重新标脏布局，否则旧尺寸会一直留着。
+        bool  m_lastFontReady = false;
 
         std::atomic<uint32_t> m_frameRequests{ 0 };
         uint32_t              m_frameRequestLogs = 0;
@@ -1881,6 +1884,29 @@ namespace Kit {
             }
             m_fontRenderer.PumpReadyGlyphs(kGlyphUploadsPerFrame);
 
+            // First frame (or a frame after pre-Show rendering) can lay out text before the
+            // font faces exist; MeasureText() returns 0 then, so Label falls back to its
+            // default size. Once faces are ready, mark every container dirty once so text
+            // dependent geometry is recomputed instead of staying stale forever.
+            const bool fontReadyNow = m_fontRenderer.HasFaces();
+            const bool fontBecameReady = fontReadyNow && !m_lastFontReady;
+            m_lastFontReady = fontReadyNow;
+            if (fontBecameReady) {
+                BumpLayoutEpoch();
+                BumpMeasureEpoch();
+                auto markLayoutDirty = [](auto&& self, Widget* w) -> void {
+                    if (!w) return;
+                    if (auto* lb = dynamic_cast<LayoutBase*>(w))
+                        lb->Invalidate();
+                    else
+                        w->invalidateHintCache();
+                    for (Widget* c : w->children())
+                        self(self, c);
+                };
+                for (Widget* w : m_widgets)
+                    markLayoutDirty(markLayoutDirty, w);
+            }
+
             // —— P2/D1-b：静止帧早退判定（paintTree 之前）——
             // 全部条件满足时完全不遍历控件树（不做 AutoSize / EnsureLayout / AppendFragment），
             // 也不调用 DrawFrame，直接沿用上一帧画面返回。任何一条不确定都走完整路径（正确性优先）。
@@ -1913,7 +1939,8 @@ namespace Kit {
                 && !animActiveThisFrame
                 && !m_drag.active
                 && !m_hoverStale
-                && !inspectorOn;
+                && !inspectorOn
+                && !fontBecameReady;
 
             if (canEarlySkip) {
                 // 与后置跳过分支保持一致：维护状态与收尾，不遍历树、不调用 DrawFrame。

@@ -42,6 +42,9 @@ namespace Kit {
         bool Init();                     // Call when the context is already current
         void Shutdown();                 // Call before the context is destroyed (**joins the glyph thread**)
 
+        /// @brief Whether font faces are loaded (text measurement can produce non-zero metrics)
+        bool HasFaces() const { return !faces_.empty(); }
+
         /// @brief Specifies the creation backend for glyph textures
         /// @param sink nullptr = built-in GL path (default);
         /// non-null = textures are created by this sink (used by the Vulkan backend)

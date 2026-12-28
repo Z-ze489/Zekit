@@ -10,15 +10,19 @@
 namespace Kit {
 
     namespace {
+        // Only short, same-length replacements are compared eagerly: measuring long text
+        // on every setter costs more than the layout skip saves when no frame runs between.
+        constexpr std::size_t kQuickTextMetricMaxBytes = 128;
+
         struct TextHintSnapshot {
             bool active = false;
             float w = 0.0f;
             float h = 0.0f;
         };
 
-        TextHintSnapshot CaptureTextHintSnapshot(const TextWidget& w) {
+        TextHintSnapshot CaptureTextHintSnapshot(const TextWidget& w, bool quickCheckAllowed) {
             TextHintSnapshot s;
-            if (w.window() != nullptr && w.prefWidth() <= 0.0f && w.prefHeight() <= 0.0f) {
+            if (quickCheckAllowed && w.window() != nullptr) {
                 s.active = true;
                 s.w = w.cachedHintWidth();
                 s.h = w.cachedHintHeight();
@@ -29,7 +33,9 @@ namespace Kit {
         bool TextHintUnchanged(const TextWidget& w, const TextHintSnapshot& s) {
             if (!s.active) return false;
             w.invalidateHintCache();
-            return w.cachedHintWidth() == s.w && w.cachedHintHeight() == s.h;
+            const float nw = w.cachedHintWidth();
+            const float nh = w.cachedHintHeight();
+            return nw == s.w && nh == s.h && w.geometryMatchesHint(s.w, s.h);
         }
     }
 
@@ -41,7 +47,9 @@ namespace Kit {
         if (rejectIfMovedFrom(__func__)) return;
         if (text_ == text) return;
 
-        const TextHintSnapshot snap = CaptureTextHintSnapshot(*this);
+        const bool quickCheck = text_.size() == text.size()
+            && text.size() <= kQuickTextMetricMaxBytes;
+        const TextHintSnapshot snap = CaptureTextHintSnapshot(*this, quickCheck);
         text_ = text;
 
         if (TextHintUnchanged(*this, snap)) {
@@ -95,7 +103,8 @@ namespace Kit {
 
     void TextWidget::SetLineHeight(float lineHeight) {
         if (rejectIfMovedFrom(__func__)) return;
-        const TextHintSnapshot snap = CaptureTextHintSnapshot(*this);
+        const TextHintSnapshot snap = CaptureTextHintSnapshot(
+            *this, text_.size() <= kQuickTextMetricMaxBytes);
         lineHCustom_ = true;
         savedLineHeight_ = (lineHeight > 0.0f) ? lineHeight : 0.0f;
         textStyle_.lineHeight = savedLineHeight_;
@@ -111,7 +120,8 @@ namespace Kit {
 
     void TextWidget::SetLetterSpacing(float letterSpacing) {
         if (rejectIfMovedFrom(__func__)) return;
-        const TextHintSnapshot snap = CaptureTextHintSnapshot(*this);
+        const TextHintSnapshot snap = CaptureTextHintSnapshot(
+            *this, text_.size() <= kQuickTextMetricMaxBytes);
         letterCustom_ = true;
         savedLetterSpacing_ = letterSpacing;
         textStyle_.letterSpacing = letterSpacing;
@@ -127,7 +137,8 @@ namespace Kit {
 
     void TextWidget::SetFontDesc(const FontDesc& font) {
         if (rejectIfMovedFrom(__func__)) return;
-        const TextHintSnapshot snap = CaptureTextHintSnapshot(*this);
+        const TextHintSnapshot snap = CaptureTextHintSnapshot(
+            *this, text_.size() <= kQuickTextMetricMaxBytes);
         fontCustom_ = true;
         savedFont_ = font;
         textStyle_.font = font;
@@ -143,7 +154,8 @@ namespace Kit {
 
     void TextWidget::SetFontFile(std::string file) {
         if (rejectIfMovedFrom(__func__)) return;
-        const TextHintSnapshot snap = CaptureTextHintSnapshot(*this);
+        const TextHintSnapshot snap = CaptureTextHintSnapshot(
+            *this, text_.size() <= kQuickTextMetricMaxBytes);
         fontCustom_ = true;
         savedFont_.file = file;
         textStyle_.font.file = std::move(file);
@@ -158,7 +170,8 @@ namespace Kit {
 
     void TextWidget::SetFontSize(unsigned int pixelSize) {
         if (rejectIfMovedFrom(__func__)) return;
-        const TextHintSnapshot snap = CaptureTextHintSnapshot(*this);
+        const TextHintSnapshot snap = CaptureTextHintSnapshot(
+            *this, text_.size() <= kQuickTextMetricMaxBytes);
         fontCustom_ = true;
         savedFont_.pixelSize = (pixelSize > 0u) ? pixelSize : 1u;
         textStyle_.font.pixelSize = savedFont_.pixelSize;
@@ -173,7 +186,8 @@ namespace Kit {
 
     void TextWidget::SetFontWeight(unsigned short weight) {
         if (rejectIfMovedFrom(__func__)) return;
-        const TextHintSnapshot snap = CaptureTextHintSnapshot(*this);
+        const TextHintSnapshot snap = CaptureTextHintSnapshot(
+            *this, text_.size() <= kQuickTextMetricMaxBytes);
         fontCustom_ = true;
         savedFont_.weight = weight;
         textStyle_.font.weight = weight;
@@ -188,7 +202,8 @@ namespace Kit {
 
     void TextWidget::SetItalic(bool italic) {
         if (rejectIfMovedFrom(__func__)) return;
-        const TextHintSnapshot snap = CaptureTextHintSnapshot(*this);
+        const TextHintSnapshot snap = CaptureTextHintSnapshot(
+            *this, text_.size() <= kQuickTextMetricMaxBytes);
         fontCustom_ = true;
         savedFont_.italic = italic;
         textStyle_.font.italic = italic;
@@ -203,7 +218,8 @@ namespace Kit {
 
     void TextWidget::SetBold(bool bold) {
         if (rejectIfMovedFrom(__func__)) return;
-        const TextHintSnapshot snap = CaptureTextHintSnapshot(*this);
+        const TextHintSnapshot snap = CaptureTextHintSnapshot(
+            *this, text_.size() <= kQuickTextMetricMaxBytes);
         fontCustom_ = true;
         savedFont_.SetBold(bold);
         textStyle_.font.SetBold(bold);

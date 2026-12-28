@@ -1181,6 +1181,12 @@ namespace Kit {
             return hintMeasureH_;
         }
 
+        // Whether the current geometry can be a layout result for the given natural size:
+        // an axis with explicit pref does not depend on content, otherwise the last layout
+        // must have restored this hint (or the actual size already equals it).
+        // Used by TextWidget to decide whether unchanged text metrics make a relayout a no-op.
+        bool geometryMatchesHint(float hintW, float hintH) const;
+
         // Returns the height needed under a given outer width (incl. padding/border); default forwards to hintHeight().
         // Vertical containers call this before layout for children with heightDependsOnWidth() == true.
         // availWidth is the outer width the parent plans to give this widget.
@@ -1413,6 +1419,11 @@ namespace Kit {
         // User-intent size, written by SetSize/SetWidth/SetHeight; layout only reads it.
         // The move constructor MUST carry these.
         float prefW_ = 0.0f, prefH_ = 0.0f;
+
+        // Last natural sizes consumed by restorePrefSize() (only for axes without pref);
+        // lets content setters tell whether actual geometry already reflects those hints.
+        float layoutHintW_ = 0.0f, layoutHintH_ = 0.0f;
+        bool  layoutHintWValid_ = false, layoutHintHValid_ = false;
 
         // ---- Animation state (base opacity multiplier, transform, owned animations) ----
         float animOpacity_ = 1.0f;      // whole-widget opacity multiplier (base Widget only)
