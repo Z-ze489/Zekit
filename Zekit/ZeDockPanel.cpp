@@ -1369,8 +1369,10 @@ namespace Kit {
 
     void DockPanel::DoLayout() {
         const std::vector<Widget*> kids = children();
-        for (Widget* c : kids) {
-            if (c) LayoutAccess::RestorePref(*c);
+        if (!childrenPrefsRestoredThisRound()) {
+            for (Widget* c : kids) {
+                if (c) LayoutAccess::RestorePref(*c);
+            }
         }
 
         const float cx = contentLeft();

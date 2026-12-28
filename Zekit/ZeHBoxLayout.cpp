@@ -129,7 +129,8 @@ namespace Kit {
 
     void HBoxLayout::layoutButtonWrap() {
         const std::span<Widget*> items = visibleChildrenBuf();
-        for (Widget* c : items) LayoutAccess::RestorePref(*c);
+        if (!childrenPrefsRestoredThisRound())
+            for (Widget* c : items) LayoutAccess::RestorePref(*c);
 
         const float availW = contentAvailableW();
         const float cx = contentLeft();

@@ -199,7 +199,8 @@ namespace Kit {
             return;
         }
 
-        LayoutAccess::RestorePref(*cp);
+        if (!childrenPrefsRestoredThisRound())
+            LayoutAccess::RestorePref(*cp);
 
         const float w = std::max(0.0f, pw);
         const float h = std::max(0.0f, ph);

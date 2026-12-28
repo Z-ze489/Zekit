@@ -188,12 +188,16 @@ namespace Kit {
         }
 
         for (Widget* c : children()) LayoutAccess::RestorePref(*c);
+        prefsRestored_ = true;
+        prefsRestoredCount_ = children().size();
+        prefsRestoredEpoch_ = LayoutEpochNow();
 
         linearSpanAxis_ = 0;
         childLeavesKnown_ = false;
 
         LayoutScope scope(laying_);
         DoLayout();
+        prefsRestored_ = false;
 
         const std::vector<Widget*>& kidsAfter = children();
         bool geomChanged = (kidsAfter.size() != prevChildGeom_.size());
@@ -227,6 +231,11 @@ namespace Kit {
             if (c && c->isVisible()) visibleBuf_.push_back(c);
         }
         return std::span<Widget*>(visibleBuf_.data(), visibleBuf_.size());
+    }
+
+    bool LayoutBase::childrenPrefsRestoredThisRound() const {
+        return prefsRestored_ && prefsRestoredCount_ == children().size()
+            && prefsRestoredEpoch_ == LayoutEpochNow();
     }
 
     std::vector<Widget*> LayoutBase::visibleChildren() const {
@@ -505,7 +514,8 @@ namespace Kit {
         // L2：复用缓冲视图（整个函数期间内可见子项不再变化——写回路径被 laying_ 门过滤）
         const std::span<Widget*> items = visibleChildrenBuf();
 
-        for (Widget* c : items) LayoutAccess::RestorePref(*c);
+        if (!childrenPrefsRestoredThisRound())
+            for (Widget* c : items) LayoutAccess::RestorePref(*c);
 
         // Capture each child's effective size once (and, for vertical layouts, fold the
         // width-dependent height measurement into the same pass).
@@ -873,7 +883,8 @@ namespace Kit {
         // L2：复用缓冲视图
         const std::span<Widget*> items = visibleChildrenBuf();
 
-        for (Widget* it : items) LayoutAccess::RestorePref(*it);
+        if (!childrenPrefsRestoredThisRound())
+            for (Widget* it : items) LayoutAccess::RestorePref(*it);
 
         measureWidthDependentHeights();
 

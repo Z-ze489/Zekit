@@ -246,6 +246,9 @@ namespace Kit {
         /// @brief Measures the container along both axes in one pass (fills both hint caches).
         void computeHintPair(float& outW, float& outH) const;
 
+        /// @brief Whether EnsureLayout already restored every direct child's pref size this round.
+        bool childrenPrefsRestoredThisRound() const;
+
         /// @brief visibleChildren() 的免分配版本：把可见子项写入内部复用缓冲并返回视图。
         /// @return 指向内部缓冲的 span；下一次调用（含任何内部测量）会覆盖内容，请勿跨调用持有。
         /// @note 库内所有布局算法已改走此入口（每轮布局省去多次堆分配）；
@@ -391,6 +394,9 @@ namespace Kit {
 
         float cacheX_ = 0.0f, cacheY_ = 0.0f, cacheW_ = 0.0f, cacheH_ = 0.0f;
         size_t lastChildCount_ = 0;
+        bool   prefsRestored_ = false;
+        size_t prefsRestoredCount_ = 0;
+        uint64_t prefsRestoredEpoch_ = 0;
 
         // Layout-input change callbacks; std::function is movable and moved with the implicit move constructor.
         // The no-sender and sender versions are stored separately and can be registered together;

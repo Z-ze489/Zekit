@@ -246,7 +246,8 @@ namespace Kit {
     void Collapse::DoLayout() {
         const std::vector<Widget*> kids = children();
 
-        for (Widget* c : kids) LayoutAccess::RestorePref(*c);
+        if (!childrenPrefsRestoredThisRound())
+            for (Widget* c : kids) LayoutAccess::RestorePref(*c);
 
         float bx = 0.0f, by = 0.0f, bw = 0.0f, bh = 0.0f;
         bodyRect(bx, by, bw, bh);
