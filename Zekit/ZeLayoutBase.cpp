@@ -812,8 +812,10 @@ namespace Kit {
             const float applied = writeMain ? (actualMain - wantMain) : 0.0f;
 
             const float mainPos = cursor + (vertical ? m.top : m.left);
-            if (vertical) LayoutAccess::SetActualPosition(*c, cx + crossPos + cStartM, mainPos);
-            else          LayoutAccess::SetActualPosition(*c, mainPos, cy + crossPos + cStartM);
+            const float px = vertical ? (cx + crossPos + cStartM) : mainPos;
+            const float py = vertical ? mainPos : (cy + crossPos + cStartM);
+            if (px != c->x() || py != c->y())
+                LayoutAccess::SetActualPosition(*c, px, py);
 
             const float actualCross = (align == AlignItems::Stretch)
                 ? (vertical ? c->width() : c->height())
