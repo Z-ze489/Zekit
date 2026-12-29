@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace Kit {
@@ -240,6 +241,14 @@ namespace Kit {
         // Enter "record into fragment" mode: swaps this collector's three containers with those of f.
         // Must be paired with EndCapture on the same f.
         void BeginCapture(Fragment& f);
+
+        // Swap the accumulated primitives with a snapshot in O(1) (capacity follows the buffers).
+        // Used by the frame-skip gate to keep the last submitted frame without copying it.
+        void SwapPayload(Fragment& other) {
+            std::swap(verts_, other.verts);
+            std::swap(idx_, other.idx);
+            std::swap(batches_, other.batches);
+        }
 
         // Leave record mode: hand the accumulated primitives back to f.
         void EndCapture(Fragment& f);

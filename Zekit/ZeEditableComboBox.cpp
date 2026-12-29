@@ -73,6 +73,16 @@ namespace Kit {
                 MakeTransparent();
             }
 
+            // 编辑框先处理自身按下/松开，再让事件继续冒泡到外层 ComboBox 处理面区域点击（开合弹层）。
+            bool OnMousePress(MouseEvent& e) override {
+                InputBox::OnMousePress(e);
+                return false;
+            }
+            bool OnMouseRelease(MouseEvent& e) override {
+                InputBox::OnMouseRelease(e);
+                return false;
+            }
+
         private:
             void MakeTransparent() {
                 box_.colors = MultiStateColors{};

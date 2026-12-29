@@ -547,6 +547,9 @@ namespace Kit {
 
         FrameCollector       m_collector;
         FrameCollector       m_canvasCollector;
+        // Last frame payload actually submitted to DrawFrame (swapped with m_collector in O(1)
+        // after a successful draw) — the reference for the "no visual change" skip gate.
+        FrameCollector::Fragment m_lastDrawnFrame;
 
         FrameCollector       m_recorder;
         std::atomic<Widget*> m_paintingWidget{ nullptr };
@@ -706,6 +709,28 @@ namespace Kit {
             for (std::size_t i = 0; i < a.batches.size(); ++i) {
                 const auto& x = a.batches[i];
                 const auto& y = b.batches[i];
+                if (x.texture != y.texture || x.indexOffset != y.indexOffset
+                    || x.indexCount != y.indexCount || x.isColor != y.isColor) return false;
+            }
+            return true;
+        }
+
+        // Whether the frame collected this round is byte-identical to the last submitted frame.
+        static bool SameFramePayload(const FrameCollector& fc,
+                                     const FrameCollector::Fragment& prev) {
+            const auto& vs = fc.Vertices();
+            const auto& ix = fc.Indices();
+            const auto& bs = fc.Batches();
+            if (vs.size() != prev.verts.size()) return false;
+            if (ix.size() != prev.idx.size()) return false;
+            if (bs.size() != prev.batches.size()) return false;
+            if (!vs.empty() && std::memcmp(vs.data(), prev.verts.data(),
+                    vs.size() * sizeof(UIVertex)) != 0) return false;
+            if (!ix.empty() && std::memcmp(ix.data(), prev.idx.data(),
+                    ix.size() * sizeof(uint32_t)) != 0) return false;
+            for (std::size_t i = 0; i < bs.size(); ++i) {
+                const auto& x = bs[i];
+                const auto& y = prev.batches[i];
                 if (x.texture != y.texture || x.indexOffset != y.indexOffset
                     || x.indexCount != y.indexCount || x.isColor != y.isColor) return false;
             }
@@ -2508,11 +2533,13 @@ namespace Kit {
 
             // —— P2/D1：静止帧整帧跳过判定 ——
             // 仅当画面与上一帧完全一致时才跳过 DrawFrame（不交换缓冲、不上传、不清屏）。
-            const bool canSkipFrame =
+            // 两种一致：没有任何控件被重录/直绘（!touched），或者虽发生了重录/直绘，
+            // 但本帧最终图元与上一提交帧逐字节相同（重录结果无变化 —— 悬停到无悬停样式的控件、
+            // 同值 setter 触发的标脏等）。
+            const bool skipBase =
                 !FrameSkipOff()                              // 兜底开关：ZEKIT_NO_FRAME_SKIP=1 时永不跳过
                 && !forceDrawThisFrame                       // Expose/遮挡恢复必须强制重绘
                 && !m_forceDraw                              // 帧内新到达的强制重绘请求同样不跳过
-                && !touched                                  // 没有控件被 DIRECT/RECORD，且非 m_frameAllDirty
                 && animatingNodes == 0                       // 没有控件处于动画中
                 && m_lastDrawOk                              // 上一帧确实成功产出画面
                 && W == m_lastPaintW && H == m_lastPaintH    // 尺寸与上一帧实际绘制一致
@@ -2523,6 +2550,18 @@ namespace Kit {
                 && !m_drag.active                                 // drag overlay must be drawn every frame
                 && !m_redrawPending.load(std::memory_order_acquire)    // 无待处理的重绘请求
                 && !inspectorOn;
+
+            // 无变化就跳过：重录后的整帧图元与上一提交帧逐字节一致。清屏色/主题/字形纹理
+            // 句柄空间与渲染缩放必须都与上一帧一致，否则 byte 相同也不能等价（例如全量失效帧
+            // 是调用方明确要求重画，一律不跳）。
+            bool payloadUnchanged = false;
+            if (skipBase && touched && !m_frameAllDirty
+                && m_themeEpoch == m_lastPaintThemeEpoch
+                && env.glyphDropEpoch == m_lastPaintGlyphDropEpoch
+                && fontScale == m_lastPaintRenderScale) {
+                payloadUnchanged = SameFramePayload(fc, m_lastDrawnFrame);
+            }
+            const bool canSkipFrame = skipBase && (!touched || payloadUnchanged);
 
             if (canSkipFrame) {
                 // 与正常帧一致地维护状态与收尾（画面保持上一帧内容）。
@@ -2624,6 +2663,12 @@ namespace Kit {
                     static_cast<long long>(m_frameRequests.load()), paintedNodes,
                     culledNodes, reusedNodes, recordedNodes,
                     fc.Vertices().size(), fc.Batches().size(), W, H);
+            }
+
+            if (m_lastDrawOk) {
+                // O(1) hand the submitted payload to the skip reference; the collector keeps
+                // the previous snapshot's buffers for the next frame's accumulation.
+                fc.SwapPayload(m_lastDrawnFrame);
             }
         }
 
