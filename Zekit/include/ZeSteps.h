@@ -86,6 +86,9 @@ namespace Kit {
         /// @brief Connector line width (= circle radius;
         /// the line is drawn through the circle center, and the circle covers both ends)
         float separatorWidth() const override;
+
+        /// @brief Treats the connector gap before a step as part of that step's hit area
+        int itemAtPoint(float px, float py) const override;
         /// @brief Paints the connector lines (completed segments primary color / incomplete segments separator color)
         void paintStripSeparator(FrameCollector& fc, const ItemRect& r) const override;
 

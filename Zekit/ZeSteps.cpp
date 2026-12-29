@@ -75,7 +75,25 @@ namespace Kit {
         const float avail = contentAvailableW();
         if (avail <= 0.0f) return kMinItemWidth;
 
-        return std::max(kMinItemWidth, avail / static_cast<float>(n));
+        const float sepTotal = (n > 1) ? std::max(0.0f, separatorWidth()) * static_cast<float>(n - 1) : 0.0f;
+        const float usable = std::max(0.0f, avail - sepTotal);
+        return std::max(kMinItemWidth, usable / static_cast<float>(n));
+    }
+
+    int Steps::itemAtPoint(float px, float py) const {
+        if (isVertical()) return ItemStripBase::itemAtPoint(px, py);
+        const int n = static_cast<int>(itemCount());
+        if (n <= 0) return -1;
+
+        const float sepW = std::max(0.0f, separatorWidth());
+        for (int i = 0; i < n; ++i) {
+            ItemRect r;
+            if (!itemRect(i, r)) continue;
+            const float left = (i > 0) ? r.x - sepW : r.x;
+            if (py < r.y || py >= r.y + r.h) continue;
+            if (px >= left && px < r.x + r.w) return i;
+        }
+        return -1;
     }
 
     float Steps::measureStripItemNatural(int index) const {

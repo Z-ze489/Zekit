@@ -131,7 +131,7 @@ namespace Kit {
         bool itemRect(int index, ItemRect& out) const;
 
         /// @brief Which item a point currently falls on (-1 = not on any item)
-        int itemAtPoint(float px, float py) const;
+        virtual int itemAtPoint(float px, float py) const;
 
         /// @brief Usable content area of this strip (client-area absolute coordinates, padding already subtracted)
         void stripArea(float& x, float& y, float& w, float& h) const;
