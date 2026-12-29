@@ -293,6 +293,8 @@ namespace Kit {
         if (activeInk_.a <= 0.0f)
             activeInk_ = styleTheme_.itemActive.colors.get(WidgetState::Normal).text;
 
+        SetPanelStyleForTheme(t.surface, 1.0f, t.border);
+
         // Font / item height / padding may have changed -> recompute folding.
         builtWidth_ = -1.0f;
         rebuildItems();
