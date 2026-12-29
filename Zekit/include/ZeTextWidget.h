@@ -115,6 +115,10 @@ namespace Kit {
         /// @brief Snapshot the current per-state colors before an override, so theme injection can restore them.
         void snapColors();
 
+        /// @brief 若本次内容变化没有改变度量尺寸，只请求重绘并返回 true——调用方据此跳过布局通知。
+        /// @param lengthUnchanged 调用方是否已确认“内容长度没变”（长文本换长文本时度量代价高于布局收益）
+        bool skipLayoutIfMetricsUnchanged(bool lengthUnchanged);
+
     protected:
         void setAnimatedColor(ColorTarget target, const Color4f& color) override;
         Color4f animatedColor(ColorTarget target) const override;

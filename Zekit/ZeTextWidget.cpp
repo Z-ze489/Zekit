@@ -43,20 +43,21 @@ namespace Kit {
         : text_(std::move(text)) {
     }
 
+    bool TextWidget::skipLayoutIfMetricsUnchanged(bool lengthUnchanged) {
+        const bool quickCheck = lengthUnchanged && text_.size() <= kQuickTextMetricMaxBytes;
+        const TextHintSnapshot snap = CaptureTextHintSnapshot(*this, quickCheck);
+        if (!TextHintUnchanged(*this, snap)) return false;
+        RequestWindowRedraw();
+        return true;
+    }
+
     void TextWidget::SetText(const std::string& text) {
         if (rejectIfMovedFrom(__func__)) return;
         if (text_ == text) return;
 
-        const bool quickCheck = text_.size() == text.size()
-            && text.size() <= kQuickTextMetricMaxBytes;
-        const TextHintSnapshot snap = CaptureTextHintSnapshot(*this, quickCheck);
+        const std::size_t oldLen = text_.size();
         text_ = text;
-
-        if (TextHintUnchanged(*this, snap)) {
-            RequestWindowRedraw();
-            return;
-        }
-
+        if (skipLayoutIfMetricsUnchanged(oldLen == text_.size())) return;
         notifyLayoutInputChanged();
         RequestWindowRedraw();
     }
@@ -103,15 +104,9 @@ namespace Kit {
 
     void TextWidget::SetLineHeight(float lineHeight) {
         if (rejectIfMovedFrom(__func__)) return;
-        const TextHintSnapshot snap = CaptureTextHintSnapshot(
-            *this, text_.size() <= kQuickTextMetricMaxBytes);
         lineHCustom_ = true;
         savedLineHeight_ = (lineHeight > 0.0f) ? lineHeight : 0.0f;
         textStyle_.lineHeight = savedLineHeight_;
-        if (TextHintUnchanged(*this, snap)) {
-            RequestWindowRedraw();
-            return;
-        }
         // L1：行高是 hint 测量的输入 → 推进布局轮使缓存失效
         BumpLayoutEpoch();
         notifyLayoutInputChanged();
@@ -120,15 +115,9 @@ namespace Kit {
 
     void TextWidget::SetLetterSpacing(float letterSpacing) {
         if (rejectIfMovedFrom(__func__)) return;
-        const TextHintSnapshot snap = CaptureTextHintSnapshot(
-            *this, text_.size() <= kQuickTextMetricMaxBytes);
         letterCustom_ = true;
         savedLetterSpacing_ = letterSpacing;
         textStyle_.letterSpacing = letterSpacing;
-        if (TextHintUnchanged(*this, snap)) {
-            RequestWindowRedraw();
-            return;
-        }
         // L1：字距是 hint 测量的输入 → 推进布局轮使缓存失效
         BumpLayoutEpoch();
         notifyLayoutInputChanged();
@@ -137,15 +126,9 @@ namespace Kit {
 
     void TextWidget::SetFontDesc(const FontDesc& font) {
         if (rejectIfMovedFrom(__func__)) return;
-        const TextHintSnapshot snap = CaptureTextHintSnapshot(
-            *this, text_.size() <= kQuickTextMetricMaxBytes);
         fontCustom_ = true;
         savedFont_ = font;
         textStyle_.font = font;
-        if (TextHintUnchanged(*this, snap)) {
-            RequestWindowRedraw();
-            return;
-        }
         // L1：字体是文本测量的输入 → 推进布局轮使缓存失效
         BumpLayoutEpoch();
         notifyLayoutInputChanged();
@@ -154,15 +137,9 @@ namespace Kit {
 
     void TextWidget::SetFontFile(std::string file) {
         if (rejectIfMovedFrom(__func__)) return;
-        const TextHintSnapshot snap = CaptureTextHintSnapshot(
-            *this, text_.size() <= kQuickTextMetricMaxBytes);
         FontDesc& f = editableFont();
         f.file = file;
         textStyle_.font.file = std::move(file);
-        if (TextHintUnchanged(*this, snap)) {
-            RequestWindowRedraw();
-            return;
-        }
         BumpLayoutEpoch();
         notifyLayoutInputChanged();
         RequestWindowRedraw();
@@ -170,15 +147,9 @@ namespace Kit {
 
     void TextWidget::SetFontSize(unsigned int pixelSize) {
         if (rejectIfMovedFrom(__func__)) return;
-        const TextHintSnapshot snap = CaptureTextHintSnapshot(
-            *this, text_.size() <= kQuickTextMetricMaxBytes);
         const unsigned int px = (pixelSize > 0u) ? pixelSize : 1u;
         editableFont().pixelSize = px;
         textStyle_.font.pixelSize = px;
-        if (TextHintUnchanged(*this, snap)) {
-            RequestWindowRedraw();
-            return;
-        }
         BumpLayoutEpoch();
         notifyLayoutInputChanged();
         RequestWindowRedraw();
@@ -186,14 +157,8 @@ namespace Kit {
 
     void TextWidget::SetFontWeight(unsigned short weight) {
         if (rejectIfMovedFrom(__func__)) return;
-        const TextHintSnapshot snap = CaptureTextHintSnapshot(
-            *this, text_.size() <= kQuickTextMetricMaxBytes);
         editableFont().weight = weight;
         textStyle_.font.weight = weight;
-        if (TextHintUnchanged(*this, snap)) {
-            RequestWindowRedraw();
-            return;
-        }
         BumpLayoutEpoch();
         notifyLayoutInputChanged();
         RequestWindowRedraw();
@@ -201,14 +166,8 @@ namespace Kit {
 
     void TextWidget::SetItalic(bool italic) {
         if (rejectIfMovedFrom(__func__)) return;
-        const TextHintSnapshot snap = CaptureTextHintSnapshot(
-            *this, text_.size() <= kQuickTextMetricMaxBytes);
         editableFont().italic = italic;
         textStyle_.font.italic = italic;
-        if (TextHintUnchanged(*this, snap)) {
-            RequestWindowRedraw();
-            return;
-        }
         BumpLayoutEpoch();
         notifyLayoutInputChanged();
         RequestWindowRedraw();
@@ -216,14 +175,8 @@ namespace Kit {
 
     void TextWidget::SetBold(bool bold) {
         if (rejectIfMovedFrom(__func__)) return;
-        const TextHintSnapshot snap = CaptureTextHintSnapshot(
-            *this, text_.size() <= kQuickTextMetricMaxBytes);
         editableFont().SetBold(bold);
         textStyle_.font.SetBold(bold);
-        if (TextHintUnchanged(*this, snap)) {
-            RequestWindowRedraw();
-            return;
-        }
         BumpLayoutEpoch();
         notifyLayoutInputChanged();
         RequestWindowRedraw();
