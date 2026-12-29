@@ -18,7 +18,6 @@ namespace Kit {
     Watermark::Watermark(std::string text)
         : text_(std::move(text)) {
         ApplyTheme(Themes::Light());
-        Panel::SetBackground(Color4f{ 0.0f, 0.0f, 0.0f, 0.0f });
         SetDefaultSize(240.0f, 160.0f);
     }
 
@@ -100,6 +99,8 @@ namespace Kit {
         gapY_ = (ws.gapY > 0.0f) ? ws.gapY : 64.0f;
         offsetX_ = ws.offsetX;
         offsetY_ = ws.offsetY;
+
+        SetPanelStyleForTheme(t.surface, 1.0f, t.border);
     }
 
     float Watermark::hintWidth() const {
