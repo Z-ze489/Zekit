@@ -116,6 +116,52 @@ namespace Kit {
         return sink_->UpdateRGBA(img.handle, x, y, w, h, rgba, pitch, false);
     }
 
+    ImageHandle ImageStore::UpdateOrCreateRgba(const std::string& key, int width, int height,
+        const unsigned char* rgba, int stride) {
+        if (key.empty() || !rgba || width <= 0 || height <= 0 || stride < width * 4 || !sink_)
+            return 0;
+
+        auto it = byPath_.find(key);
+        if (it != byPath_.end() && it->second != 0) {
+            const ImageHandle handle = it->second;
+            BackgroundImage& img = entries_[handle - 1].img;
+            if (img.handle && img.width == width && img.height == height) {
+                if (sink_->SupportsUpdateRGBA() &&
+                    sink_->UpdateRGBA(img.handle, 0, 0, width, height, rgba, stride, false))
+                    return handle;
+                sink_->Destroy(img.handle);
+                img.handle = sink_->CreateRGBA(width, height, rgba, stride, false);
+                if (img.handle) return handle;
+                img.handle = 0;
+                byPath_[key] = 0;
+                return 0;
+            }
+            if (img.handle) sink_->Destroy(img.handle);
+            img = BackgroundImage{};
+            img.width = width;
+            img.height = height;
+            img.handle = sink_->CreateRGBA(width, height, rgba, stride, false);
+            if (img.handle) return handle;
+            byPath_[key] = 0;
+            return 0;
+        }
+
+        const uint32_t tex = sink_->CreateRGBA(width, height, rgba, stride, false);
+        if (!tex) {
+            byPath_[key] = 0;
+            return 0;
+        }
+        const ImageHandle handle = next_++;
+        entries_.push_back(Entry{ BackgroundImage{ tex, width, height }, key });
+        byPath_[key] = handle;
+        return handle;
+    }
+
+    ImageHandle ImageStore::FindByKey(const std::string& key) const {
+        auto it = byPath_.find(key);
+        return it == byPath_.end() ? 0 : it->second;
+    }
+
     ImageHandle ImageStore::LoadDecodedRgba(const std::string& key, int width, int height,
         const unsigned char* rgba, int stride) {
         if (key.empty() || !rgba || width <= 0 || height <= 0 || stride < width * 4)

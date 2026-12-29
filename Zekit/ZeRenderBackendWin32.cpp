@@ -34,6 +34,11 @@ namespace Rhi {
 
         /// @brief GL device actually selected by WGL (driver/renderer strings cached at Init)
         DeviceInfo deviceInfo() const override { return m_info; }
+        bool MakeCurrent() override {
+            if (!m_gl.IsValid()) return false;
+            m_gl.MakeCurrent();
+            return true;
+        }
 
         bool Init(void* nativeHandle, int width, int height) override {
             return InitImpl(nativeHandle, width, height, nullptr);

@@ -27,6 +27,13 @@ namespace GL {
                     Rhi::Gpu gpu = Rhi::Gpu::Auto,
                     unsigned long nativeVisualId = 0);
 
+        /// @brief Creates an offscreen context without a native window (surfaceless, falling back to a 1x1 pbuffer)
+        /// @param x11Display optional X11 display used as a pbuffer fallback; may be null
+        /// @return false = cannot be created (half-built resources already cleaned up, safe to retry)
+        bool CreateOffscreen(void* x11Display,
+                             int major = 4, int minor = 6, bool coreProfile = true,
+                             Rhi::Gpu gpu = Rhi::Gpu::Auto);
+
 #if defined(ZEKIT_HAS_WAYLAND)
         /// @brief [Wayland] Creates a desktop GL context bound to a wl_surface
         /// @param waylandDisplay `wl_display*` obtained from `Plat::WaylandDisplayHandle()`
@@ -95,8 +102,8 @@ namespace GL {
         /// @brief Releases all resources and returns the window to the window system. Idempotent.
         void Release() { Destroy(); }
 
-        /// @brief Whether the context and the window surface are both ready
-        bool IsValid() const { return m_ctx != nullptr && m_surf != nullptr; }
+        /// @brief Whether the context and its surface (or offscreen mode) are both ready
+        bool IsValid() const { return m_ctx != nullptr && (m_surf != nullptr || m_offscreen); }
 
         /// @brief Which render device it actually landed on (valid after successful creation)
         /// @return `valid = false` means the context is not built yet
@@ -127,6 +134,8 @@ namespace GL {
         Rhi::DeviceInfo m_deviceInfo{};
 
         int m_swapInterval = 1;   /// < the issued swap interval (EGL default is 1)
+
+        bool m_offscreen = false;   /// < true when the context renders without a window surface
 
         /// @brief Whether this object owns the display (decides whether `Destroy` calls `eglTerminate`)
         /// `Create`/`CreateAndroid`/`CreateOHOS` set true; `CreateShared` reuses the parent display and sets false.

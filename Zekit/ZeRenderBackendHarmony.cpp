@@ -155,6 +155,11 @@ namespace Rhi {
 
         void SetGpu(Gpu gpu) override { m_gpu = gpu; }
         DeviceInfo deviceInfo() const override { return m_gl.deviceInfo(); }
+        bool MakeCurrent() override {
+            if (!m_gl.IsValid()) return false;
+            m_gl.MakeCurrent();
+            return true;
+        }
 
         bool Init(void* nativeHandle, int width, int height) override {
             if (!nativeHandle) return false;

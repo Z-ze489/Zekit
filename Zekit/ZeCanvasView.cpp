@@ -7,6 +7,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <deque>
 #include <exception>
@@ -34,8 +35,14 @@ extern "C" {
 #endif
 #include "include/Zekit.h"
 #include "include/ZeLog.h"
+#include "include/ZeLayoutBase.h"
 
 #include "ZeFrameCollector.h"
+#include "ZeUIRenderer.h"
+#include "ZeFontRenderer.h"
+#include "ZeImageStore.h"
+#include "ZeGlTextureSink.h"
+#include "ZeGLApi.h"
 
 namespace Kit {
 
@@ -258,6 +265,134 @@ namespace Kit {
         }
     };
 
+    struct CanvasView::FboState {
+        unsigned fbo = 0;
+        unsigned colorTex = 0;
+        int width = 0;
+        int height = 0;
+        int pixelsW = 0;
+        int pixelsH = 0;
+        std::unique_ptr<UIRenderer> ui;
+        std::unique_ptr<FontRenderer> font;
+        std::unique_ptr<ImageStore> images;
+        std::unique_ptr<Rhi::GlTextureSink> sink;
+        FrameCollector collector;
+        FrameCollector localCollector;
+        std::vector<unsigned char> pixels;
+        std::vector<unsigned char> work;
+        ImageHandle hostHandle = 0;
+        std::string key;
+        bool pixelsDirty = false;
+    };
+
+    namespace {
+        struct FboOverlayRoot {
+            Widget* w = nullptr;
+            bool ancestorFade = false;
+            float offX = 0.0f;
+            float offY = 0.0f;
+        };
+
+        void PaintFboSubtree(FrameCollector& fc, const Theme* theme, Widget* w,
+                             bool overlayPass, bool ancestorFade, float offX, float offY,
+                             std::vector<FboOverlayRoot>& overlays,
+                             float viewX, float viewY, float viewW, float viewH) {
+            if (!w || !w->isVisible()) return;
+
+            const bool fadeActive = ancestorFade || (!w->isEnabled() && w->fadesWhenDisabled());
+            const float fadeMul = (fadeActive && theme) ? theme->disabledContentOpacity : 1.0f;
+
+            if (!w->children().empty()) {
+                if (auto* lb = dynamic_cast<LayoutBase*>(w)) lb->EnsureLayout();
+            }
+
+            if (!overlayPass && w->paintsOnTop()) {
+                overlays.push_back(FboOverlayRoot{ w, fadeActive, offX, offY });
+                return;
+            }
+
+            const float rawX = w->x(), rawY = w->y();
+            const float wx = rawX - offX, wy = rawY - offY;
+            const float ww = w->width(), wh = w->height();
+
+            bool outsideView = false;
+            if (ww > 0.0f && wh > 0.0f) {
+                float vx0 = viewX, vy0 = viewY;
+                float vx1 = viewX + viewW, vy1 = viewY + viewH;
+                float clx = 0.0f, cly = 0.0f, clw = 0.0f, clh = 0.0f;
+                if (fc.CurrentClip(clx, cly, clw, clh)) {
+                    if (clx > vx0) vx0 = clx;
+                    if (cly > vy0) vy0 = cly;
+                    if (clx + clw < vx1) vx1 = clx + clw;
+                    if (cly + clh < vy1) vy1 = cly + clh;
+                }
+                if (wx >= vx1 || wy >= vy1 || wx + ww <= vx0 || wy + wh <= vy0)
+                    outsideView = true;
+            }
+
+            const float animOpacity = w->animationOpacity();
+            const bool pushOpacity = animOpacity < 1.0f;
+            const float animScale = w->scale();
+            const float animRot = w->rotation();
+            const bool pushTransform = (animScale != 1.0f || animRot != 0.0f);
+
+            if (fadeMul < 1.0f) fc.PushOpacity(fadeMul);
+            if (pushOpacity) fc.PushOpacity(animOpacity);
+            if (pushTransform) {
+                fc.PushTransform(rawX + ww * 0.5f, rawY + wh * 0.5f,
+                                 animScale, animScale,
+                                 animRot * 3.14159265358979f / 180.0f);
+            }
+            if (!outsideView) w->Paint(fc);
+
+            float cx = 0.0f, cy = 0.0f, cw = 0.0f, ch = 0.0f;
+            const bool clip = w->clipChildrenRect(cx, cy, cw, ch);
+            if (clip) fc.PushClip(cx, cy, cw, ch);
+
+            float sdx = 0.0f, sdy = 0.0f;
+            const bool scrolls = w->childContentOffset(sdx, sdy);
+            const float childOffX = offX + sdx;
+            const float childOffY = offY + sdy;
+            const bool pushTranslate = scrolls && (sdx != 0.0f || sdy != 0.0f);
+            if (pushTranslate) fc.PushTranslate(-sdx, -sdy);
+
+            const std::vector<Widget*>& kids = w->children();
+            std::size_t i0 = 0, i1 = kids.size();
+            if (auto* lb = dynamic_cast<LayoutBase*>(w)) {
+                if (lb->linearSpanAxis() != 0) {
+                    float vcx = 0.0f, vcy = 0.0f, vcw = 0.0f, vch = 0.0f;
+                    const bool hasVis = fc.CurrentClip(vcx, vcy, vcw, vch);
+                    float x0 = hasVis ? vcx : viewX;
+                    float y0 = hasVis ? vcy : viewY;
+                    float x1 = hasVis ? vcx + vcw : viewX + viewW;
+                    float y1 = hasVis ? vcy + vch : viewY + viewH;
+                    if (x1 > viewX + viewW) x1 = viewX + viewW;
+                    if (y1 > viewY + viewH) y1 = viewY + viewH;
+                    if (x1 < viewX) x1 = viewX;
+                    if (y1 < viewY) y1 = viewY;
+                    if (x0 < viewX) x0 = viewX;
+                    if (y0 < viewY) y0 = viewY;
+                    if (lb->linearSpanAxis() == 1)
+                        lb->visibleLinearRange(y0 + childOffY, y1 + childOffY, i0, i1);
+                    else
+                        lb->visibleLinearRange(x0 + childOffX, x1 + childOffX, i0, i1);
+                    if (i1 > kids.size()) i1 = kids.size();
+                    if (i0 > i1) i0 = i1;
+                }
+            }
+            for (std::size_t i = i0; i < i1; ++i) {
+                PaintFboSubtree(fc, theme, kids[i], overlayPass, fadeActive,
+                                childOffX, childOffY, overlays, viewX, viewY, viewW, viewH);
+            }
+
+            if (pushTranslate) fc.PopTransform();
+            if (clip) fc.PopClip();
+            if (pushTransform) fc.PopTransform();
+            if (pushOpacity) fc.PopOpacity();
+            if (fadeMul < 1.0f) fc.PopOpacity();
+        }
+    }
+
     CanvasView::CanvasView() {
         rt_ = std::make_unique<RenderThreadState>();
         markNativeSurface();
@@ -344,7 +479,14 @@ namespace Kit {
         if (renderer_ == renderer) return;
         renderer_ = std::move(renderer);
 
-        if (!win_ || win_->IsClosed()) return;
+        if (!win_ || win_->IsClosed()) {
+            if (fbo_) {
+                fbo_->hostHandle = 0;
+                fbo_->pixelsDirty = false;
+            }
+            RequestWindowRedraw();
+            return;
+        }
 
         releaseCanvas();
         RequestWindowRedraw();
@@ -357,6 +499,10 @@ namespace Kit {
 
         if (win_ && !win_->IsClosed()) {
             releaseCanvas();
+        }
+        if (fbo_) {
+            fbo_->hostHandle = 0;
+            fbo_->pixelsDirty = false;
         }
         RequestWindowRedraw();
     }
@@ -421,6 +567,7 @@ namespace Kit {
     }
 
     void CanvasView::ensureCanvas(int ix, int iy, int iw, int ih) {
+        if (renderMode_ == CanvasRenderMode::TextureFbo) return;
         if (win_) {
             if (!win_->IsClosed()) return;
             win_.reset();
@@ -674,6 +821,10 @@ namespace Kit {
     }
 
     void CanvasView::syncNativeSurface() {
+        if (renderMode_ == CanvasRenderMode::TextureFbo) {
+            syncFboSurface();
+            return;
+        }
         if (windowMode_ != CanvasWindowMode::Embedded) {
             syncStandaloneSurface();
             return;
@@ -752,9 +903,11 @@ namespace Kit {
         if (isMovedFrom() || !rt_) return;
         stopRenderThreadImpl(true);
         if (gl_) {
+            releaseFboResources();
             gl_->Release();
             gl_.reset();
         }
+        releaseFboResources();
 #  if defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__)
         if (glDisplay_) {
             XCloseDisplay(static_cast<_XDisplay*>(glDisplay_));
@@ -773,6 +926,30 @@ namespace Kit {
 
     bool CanvasView::CreateGLContext() {
         if (gl_ && gl_->IsValid()) return true;
+
+        if (renderMode_ == CanvasRenderMode::TextureFbo) {
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__)
+            void* hostDpy = Plat::X11DisplayHandle();
+            Rhi::Gpu gpu = Rhi::Gpu::Auto;
+            if (Window* host = window()) gpu = host->gpuPreference();
+            auto gl = std::make_unique<GL::CanvasContext>();
+            if (!gl->CreateOffscreen(hostDpy, 4, 6, true, gpu)
+                && !gl->CreateOffscreen(hostDpy, 3, 3, true, gpu)
+                && !gl->CreateOffscreen(hostDpy, 2, 1, false, gpu)) {
+                ZEKIT_LOGW("gl",
+                    "CanvasView: offscreen GL context unavailable; texture mode falls back to the placeholder");
+                return false;
+            }
+            gl->MakeCurrent();
+            gl->SetSwapInterval(swapInterval_);
+            gl_ = std::move(gl);
+            if (Window* host = window()) WindowAccess::MakeRenderContextCurrent(*host);
+            return true;
+#else
+            ZEKIT_LOGW("gl", "CanvasView: offscreen GL context is not supported on this platform");
+            return false;
+#endif
+        }
 
         if (!win_ || win_->IsClosed()) {
             float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;
@@ -990,6 +1167,335 @@ namespace Kit {
         if (onFrame_) RequestWindowRedraw();
     }
 
+    void CanvasView::SetRenderMode(CanvasRenderMode mode) {
+        if (rejectIfMovedFrom(__func__)) return;
+        if (renderMode_ == mode) return;
+
+        releaseCanvas();
+        renderMode_ = mode;
+        RequestWindowRedraw();
+    }
+
+    bool CanvasView::ensureFboContext() {
+        if (gl_ && gl_->IsValid()) return true;
+        return CreateGLContext();
+    }
+
+    bool CanvasView::ensureFboResources() {
+        if (!ensureFboContext()) return false;
+        if (!gl_ || !gl_->IsValid()) return false;
+        if (!fbo_) {
+            fbo_ = std::make_unique<FboState>();
+            static std::atomic<uint64_t> nextKey{ 0 };
+            fbo_->key = ":canvas:fbo:" +
+                std::to_string(nextKey.fetch_add(1, std::memory_order_relaxed) + 1);
+        }
+        if (fbo_->ui) return true;
+
+        gl_->MakeCurrent();
+        auto sink = std::make_unique<Rhi::GlTextureSink>();
+        auto font = std::make_unique<FontRenderer>();
+        font->SetTextureSink(sink.get());
+        auto images = std::make_unique<ImageStore>();
+        images->SetTextureSink(sink.get());
+        auto ui = std::make_unique<UIRenderer>();
+
+        const bool fontOk = font->Init();
+        const bool uiOk = ui->Init();
+        if (fontOk && uiOk) {
+            fbo_->sink = std::move(sink);
+            fbo_->font = std::move(font);
+            fbo_->images = std::move(images);
+            fbo_->ui = std::move(ui);
+            if (Window* host = window()) WindowAccess::MakeRenderContextCurrent(*host);
+            return true;
+        }
+
+        if (ui) ui->Shutdown();
+        font->Shutdown();
+        images->Shutdown();
+        if (Window* host = window()) WindowAccess::MakeRenderContextCurrent(*host);
+        ZEKIT_LOGW("gl", "CanvasView: failed to initialize texture-mode renderer");
+        return false;
+    }
+
+    bool CanvasView::ensureFboTarget(int w, int h) {
+        if (!fbo_ || !gl_ || !gl_->IsValid() || w <= 0 || h <= 0) return false;
+        if (fbo_->fbo && fbo_->colorTex && fbo_->width == w && fbo_->height == h)
+            return true;
+
+        if (fbo_->fbo) {
+            GLuint old = static_cast<GLuint>(fbo_->fbo);
+            glDeleteFramebuffers(1, &old);
+            fbo_->fbo = 0;
+        }
+        if (fbo_->colorTex) {
+            GLuint old = static_cast<GLuint>(fbo_->colorTex);
+            glDeleteTextures(1, &old);
+            fbo_->colorTex = 0;
+        }
+
+        GLuint tex = 0, fb = 0;
+        glGenTextures(1, &tex);
+        if (!tex) return false;
+        glBindTexture(GL_TEXTURE_2D, tex);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0,
+                     GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+
+        glGenFramebuffers(1, &fb);
+        if (!fb) {
+            glDeleteTextures(1, &tex);
+            return false;
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, fb);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                               GL_TEXTURE_2D, tex, 0);
+        const bool complete =
+            glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        if (!complete) {
+            glDeleteFramebuffers(1, &fb);
+            glDeleteTextures(1, &tex);
+            return false;
+        }
+
+        fbo_->fbo = fb;
+        fbo_->colorTex = tex;
+        fbo_->width = w;
+        fbo_->height = h;
+        return true;
+    }
+
+    bool CanvasView::renderFboSurface(int vx, int vy, int w, int h) {
+        if (!ensureFboResources()) return false;
+        if (!fbo_ || !fbo_->ui || !fbo_->font || !fbo_->images) return false;
+        if (!gl_ || !gl_->IsValid()) return false;
+
+        Window* host = window();
+        const Theme* theme = host ? &host->theme() : nullptr;
+
+        gl_->MakeCurrent();
+
+        FrameCollector& collect = fbo_->collector;
+        collect.Clear();
+        collect.SetFontRenderer(fbo_->font.get());
+        collect.SetImageStore(fbo_->images.get());
+        if (theme) collect.SetTheme(theme);
+        fbo_->font->PumpReadyGlyphs(8);
+
+        FillRect(collect, x(), y(), width(), height(), bg_);
+        if (builtinRenderer_ && !renderer_) {
+            std::vector<FboOverlayRoot> overlays;
+            for (Widget* c : children()) {
+                PaintFboSubtree(collect, theme, c, false, false, 0.0f, 0.0f,
+                                overlays,
+                                static_cast<float>(vx), static_cast<float>(vy),
+                                static_cast<float>(w), static_cast<float>(h));
+            }
+            const std::vector<FboOverlayRoot> overlayCopy = overlays;
+            for (const FboOverlayRoot& r : overlayCopy) {
+                const bool tr = (r.offX != 0.0f || r.offY != 0.0f);
+                if (tr) collect.PushTranslate(-r.offX, -r.offY);
+                PaintFboSubtree(collect, theme, r.w, true, r.ancestorFade, r.offX, r.offY,
+                                overlays,
+                                static_cast<float>(vx), static_cast<float>(vy),
+                                static_cast<float>(w), static_cast<float>(h));
+                if (tr) collect.PopTransform();
+            }
+        }
+
+        FrameCollector& local = fbo_->localCollector;
+        local.Clear();
+        local.AppendTranslated(collect, -static_cast<float>(vx), -static_cast<float>(vy));
+
+        if (!ensureFboTarget(w, h)) {
+            if (host) WindowAccess::MakeRenderContextCurrent(*host);
+            return false;
+        }
+
+        glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(fbo_->fbo));
+        glViewport(0, 0, w, h);
+        glDisable(GL_SCISSOR_TEST);
+        const float alpha = std::max(0.0f, std::min(1.0f, bg_.a));
+        glClearColor(bg_.r * alpha, bg_.g * alpha, bg_.b * alpha, alpha);
+        glClear(GL_COLOR_BUFFER_BIT);
+        if (!local.Empty()) fbo_->ui->Draw(local, w, h);
+
+        fbo_->work.resize(static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4u);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, fbo_->work.data());
+        glPixelStorei(GL_PACK_ALIGNMENT, 4);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+        const std::size_t rowBytes = static_cast<std::size_t>(w) * 4u;
+        unsigned char* base = fbo_->work.data();
+        for (int y = 0; y < h / 2; ++y) {
+            unsigned char* r0 = base + static_cast<std::size_t>(y) * rowBytes;
+            unsigned char* r1 = base + static_cast<std::size_t>(h - 1 - y) * rowBytes;
+            for (std::size_t i = 0; i < rowBytes; ++i) std::swap(r0[i], r1[i]);
+        }
+        for (int y = 0; y < h; ++y) {
+            unsigned char* row = base + static_cast<std::size_t>(y) * rowBytes;
+            for (int x = 0; x < w; ++x) {
+                unsigned char* p = row + static_cast<std::size_t>(x) * 4u;
+                const unsigned int pa = p[3];
+                if (pa == 0) {
+                    p[0] = p[1] = p[2] = p[3] = 0;
+                } else if (pa != 255) {
+                    p[0] = static_cast<unsigned char>(
+                        std::min(255u, static_cast<unsigned>(p[0]) * 255u / pa));
+                    p[1] = static_cast<unsigned char>(
+                        std::min(255u, static_cast<unsigned>(p[1]) * 255u / pa));
+                    p[2] = static_cast<unsigned char>(
+                        std::min(255u, static_cast<unsigned>(p[2]) * 255u / pa));
+                }
+            }
+        }
+
+        const bool changed =
+            fbo_->pixels.size() != fbo_->work.size() ||
+            fbo_->pixelsW != w || fbo_->pixelsH != h ||
+            (!fbo_->work.empty() &&
+             std::memcmp(fbo_->pixels.data(), fbo_->work.data(), fbo_->work.size()) != 0);
+        if (changed) {
+            fbo_->pixels.swap(fbo_->work);
+            fbo_->pixelsW = w;
+            fbo_->pixelsH = h;
+            fbo_->pixelsDirty = true;
+        }
+
+        if (host) WindowAccess::MakeRenderContextCurrent(*host);
+        return true;
+    }
+
+    bool CanvasView::hostFboTextureValid() const {
+        if (!fbo_ || fbo_->hostHandle == 0 || fbo_->pixelsW <= 0 || fbo_->pixelsH <= 0)
+            return false;
+        Window* host = window();
+        if (!host || host->IsClosed()) return false;
+        ImageStore* store = static_cast<ImageStore*>(WindowAccess::RenderImageStore(*host));
+        if (!store) return false;
+        if (store->FindByKey(fbo_->key) != fbo_->hostHandle) return false;
+        const BackgroundImage* img = store->Get(fbo_->hostHandle);
+        return img && img->width == fbo_->pixelsW && img->height == fbo_->pixelsH;
+    }
+
+    bool CanvasView::uploadFboToHost() {
+        if (!fbo_ || fbo_->pixels.empty() || fbo_->pixelsW <= 0 || fbo_->pixelsH <= 0)
+            return false;
+        Window* host = window();
+        if (!host || host->IsClosed()) return false;
+        ImageStore* store = static_cast<ImageStore*>(WindowAccess::RenderImageStore(*host));
+        if (!store) return false;
+        if (!WindowAccess::MakeRenderContextCurrent(*host)) return false;
+
+        const ImageHandle h = store->UpdateOrCreateRgba(
+            fbo_->key, fbo_->pixelsW, fbo_->pixelsH,
+            fbo_->pixels.data(), fbo_->pixelsW * 4);
+        if (!h) return false;
+        fbo_->hostHandle = h;
+        fbo_->pixelsDirty = false;
+        InvalidatePaint();
+        host->RequestRedraw();
+        return true;
+    }
+
+    void CanvasView::syncFboSurface() {
+        if (inputHook_) inputHook_->self = this;
+        if (rt_ && rt_->enabled.load(std::memory_order_acquire) &&
+            !rt_->loopRunning.load(std::memory_order_acquire)) {
+            consumeInputQueueOnRenderThread();
+        }
+
+        float rx = 0.0f, ry = 0.0f, rw = 0.0f, rh = 0.0f;
+        if (!computeSurfaceRect(rx, ry, rw, rh)) return;
+
+        const int vx = static_cast<int>(std::lround(rx));
+        const int vy = static_cast<int>(std::lround(ry));
+        const int vw = std::max(1, static_cast<int>(std::lround(rw)));
+        const int vh = std::max(1, static_cast<int>(std::lround(rh)));
+
+        const bool hadRect = (lastW_ > 0 && lastH_ > 0);
+        const bool resized = hadRect && (vw != lastW_ || vh != lastH_);
+        lastX_ = vx;
+        lastY_ = vy;
+        lastW_ = vw;
+        lastH_ = vh;
+        if (rt_) {
+            rt_->cachedWidth.store(vw, std::memory_order_release);
+            rt_->cachedHeight.store(vh, std::memory_order_release);
+        }
+
+        if (!builtinRenderer_ || renderer_) {
+            if (fbo_) {
+                fbo_->hostHandle = 0;
+                fbo_->pixelsDirty = false;
+            }
+        } else if (renderFboSurface(vx, vy, vw, vh)) {
+            const bool needUpload = fbo_->pixelsDirty || !hostFboTextureValid();
+            if (needUpload) uploadFboToHost();
+            if (fbo_->font && fbo_->font->HasGlyphWork()) {
+                if (Window* host = window()) host->RequestRedraw();
+            }
+        }
+
+        if (resized && onResized_) {
+            SelfAction cb = onResized_;
+            cb(*this);
+        }
+    }
+
+    void CanvasView::releaseFboResources() {
+        if (!fbo_) return;
+        if (gl_ && gl_->IsValid()) gl_->MakeCurrent();
+        if (fbo_->images) {
+            fbo_->images->Shutdown();
+            fbo_->images.reset();
+        }
+        if (fbo_->font) {
+            fbo_->font->Shutdown();
+            fbo_->font.reset();
+        }
+        if (fbo_->ui) {
+            fbo_->ui->Shutdown();
+            fbo_->ui.reset();
+        }
+        fbo_->sink.reset();
+        if (gl_ && gl_->IsValid()) {
+            if (fbo_->fbo) {
+                GLuint old = static_cast<GLuint>(fbo_->fbo);
+                glDeleteFramebuffers(1, &old);
+                fbo_->fbo = 0;
+            }
+            if (fbo_->colorTex) {
+                GLuint old = static_cast<GLuint>(fbo_->colorTex);
+                glDeleteTextures(1, &old);
+                fbo_->colorTex = 0;
+            }
+        } else {
+            fbo_->fbo = 0;
+            fbo_->colorTex = 0;
+        }
+        fbo_->width = 0;
+        fbo_->height = 0;
+        fbo_->pixels.clear();
+        fbo_->work.clear();
+        fbo_->pixelsW = 0;
+        fbo_->pixelsH = 0;
+        fbo_->collector.Clear();
+        fbo_->localCollector.Clear();
+        fbo_->hostHandle = 0;
+        fbo_->pixelsDirty = false;
+        if (!rt_ || t_canvasRenderThreadState != rt_.get()) {
+            if (Window* host = window(); host && !host->IsClosed())
+                WindowAccess::MakeRenderContextCurrent(*host);
+        }
+    }
+
     void CanvasView::PaintSurface(FrameCollector& fc) const {
         const float w = width(), h = height();
         if (w <= 0.0f || h <= 0.0f) return;
@@ -1002,6 +1508,27 @@ namespace Kit {
     void CanvasView::Paint(FrameCollector& fc) const {
         const float w = width(), h = height();
         if (w <= 0.0f || h <= 0.0f) return;
+
+        if (renderMode_ == CanvasRenderMode::TextureFbo) {
+            bool drew = false;
+            if (builtinRenderer_ && !renderer_ && fbo_ && fbo_->hostHandle &&
+                lastW_ > 0 && lastH_ > 0) {
+                ImageStore* store = fc.GetImageStore();
+                const BackgroundImage* img = store ? store->Get(fbo_->hostHandle) : nullptr;
+                if (img && img->width > 0 && img->height > 0) {
+                    drew = fc.AddImageHandle(
+                        fbo_->hostHandle,
+                        static_cast<float>(lastX_), static_cast<float>(lastY_),
+                        static_cast<float>(lastW_), static_cast<float>(lastH_),
+                        BgImageDrawMode::Stretch,
+                        BgImageHAlign::Center, BgImageVAlign::Middle);
+                }
+            }
+            if (!drew) FillRect(fc, x(), y(), w, h, bg_);
+            AddCanvasBorder(fc, x(), y(), w, h, borderW_, border_);
+            tickFrame();
+            return;
+        }
 
         // When the embedded native child window is live and visible it covers the
         // widget interior; the host-side placeholder only needs its border (kept
@@ -1023,8 +1550,9 @@ namespace Kit {
     void CanvasView::tickFrame() const {
         if (!onFrame_) return;
         // With the dedicated render thread enabled/active, frames are driven there;
-        // the UI thread no longer invokes the user frame callback.
-        if (rt_) {
+        // the UI thread no longer invokes the user frame callback. Texture mode renders
+        // through the host frame loop, so the UI thread always drives it there.
+        if (rt_ && renderMode_ != CanvasRenderMode::TextureFbo) {
             const bool dedicated = rt_->enabled.load(std::memory_order_acquire)
                 || rt_->loopRunning.load(std::memory_order_acquire)
                 || rt_->alive.load(std::memory_order_acquire);
@@ -1050,7 +1578,7 @@ namespace Kit {
 
     bool CanvasView::wantsAnimationFrame() const {
         if (!onFrame_) return false;
-        if (rt_) {
+        if (rt_ && renderMode_ != CanvasRenderMode::TextureFbo) {
             const bool dedicated = rt_->enabled.load(std::memory_order_acquire)
                 || rt_->loopRunning.load(std::memory_order_acquire)
                 || rt_->alive.load(std::memory_order_acquire);
@@ -1253,8 +1781,12 @@ namespace Kit {
         if (prev == on) return;
         if (on) {
             ensureInputHook();
-            if (gl_ && gl_->IsValid() && win_ && !win_->IsClosed())
+            if (renderMode_ == CanvasRenderMode::TextureFbo) {
+                ZEKIT_LOGD("render",
+                    "CanvasView: dedicated render thread is not used in texture mode");
+            } else if (gl_ && gl_->IsValid() && win_ && !win_->IsClosed()) {
                 StartRenderThread();
+            }
         } else {
             StopRenderThread();
         }
@@ -1266,6 +1798,7 @@ namespace Kit {
 
     bool CanvasView::StartRenderThread() {
         if (!rt_) return false;
+        if (renderMode_ == CanvasRenderMode::TextureFbo) return false;
         RenderThreadState& st = *rt_;
         std::lock_guard<std::mutex> life(st.lifeMutex);
 
@@ -1328,7 +1861,7 @@ namespace Kit {
 
     void CanvasView::stopRenderThreadImpl(bool destroyContext) {
         if (!rt_) {
-            if (destroyContext && gl_) { gl_->Release(); gl_.reset(); }
+            if (destroyContext && gl_) { releaseFboResources(); gl_->Release(); gl_.reset(); }
             return;
         }
         RenderThreadState& st = *rt_;
@@ -1377,8 +1910,13 @@ namespace Kit {
             // Normal case: the render thread already released and cleared gl_.
             // Fallback for a context that never had a render thread (UI path).
             if (gl_) {
+                releaseFboResources();
                 gl_->Release();
                 gl_.reset();
+            }
+            if (!rt_ || t_canvasRenderThreadState != rt_.get()) {
+                if (Window* host = window(); host && !host->IsClosed())
+                    WindowAccess::MakeRenderContextCurrent(*host);
             }
         } else if (gl_ && gl_->IsValid()) {
             // Reverse handoff: the render thread DoneCurrent()ed on exit; bind back on
@@ -1390,8 +1928,14 @@ namespace Kit {
     void CanvasView::Release() {
         stopRenderThreadImpl(true);
         if (gl_) {
+            releaseFboResources();
             gl_->Release();
             gl_.reset();
+        }
+        releaseFboResources();
+        if (!rt_ || t_canvasRenderThreadState != rt_.get()) {
+            if (Window* host = window(); host && !host->IsClosed())
+                WindowAccess::MakeRenderContextCurrent(*host);
         }
 #  if defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__)
         if (glDisplay_) {
@@ -1771,6 +2315,7 @@ namespace Kit {
             }
             st.drainAllTasks(false);
             if (destroyCtx) {
+                releaseFboResources();
                 SelfAction releaseCb;
                 {
                     std::lock_guard<std::mutex> lk(st.cbMutex);

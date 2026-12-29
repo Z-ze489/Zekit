@@ -40,6 +40,14 @@ namespace Kit {
         OwnedWindow   // Owned top-level window (required by D3D12; avoid for Vulkan on Win32)
     };
 
+    // How the canvas surface is presented.
+    // ChildWindow: native child window hosting the canvas (default, existing behaviour).
+    // TextureFbo: offscreen framebuffer/texture composited by the host window as a regular widget.
+    enum class CanvasRenderMode {
+        ChildWindow,   // Native child window (default)
+        TextureFbo     // Offscreen FBO texture composed in the host widget rect
+    };
+
     // How the canvas is presented: embedded in the host layout or standalone.
     // Switching modes destroys and recreates the window (nativeHandle() changes, SetOnReady fires again), so external renderers must be rebuilt there.
     // Fullscreen (SetFullscreen) does not rebuild the window;
@@ -212,6 +220,14 @@ namespace Kit {
         // Current mode (see SetWindowMode)
         CanvasWindowMode windowMode() const { return windowMode_; }
 
+        // Switches between child-window and offscreen texture (FBO) rendering.
+        // The default is ChildWindow. TextureFbo hides/destroys the native child window and
+        // renders into an offscreen framebuffer that the host composites in the widget rect.
+        // Switching either way releases the previous mode's resources; callbacks fire on the next frame.
+        void SetRenderMode(CanvasRenderMode mode);
+        // Current render mode (see SetRenderMode)
+        CanvasRenderMode renderMode() const { return renderMode_; }
+
         // Whether in a standalone window mode (Standard / Borderless)
         bool isWindowMode() const { return windowMode_ != CanvasWindowMode::Embedded; }
 
@@ -379,6 +395,17 @@ namespace Kit {
         // Advances the per-frame callback (shared by Paint and syncStandaloneSurface)
         void tickFrame() const;
 
+        // Texture (FBO) mode helpers.
+        struct FboState;
+        bool ensureFboContext();
+        bool ensureFboResources();
+        bool ensureFboTarget(int w, int h);
+        bool renderFboSurface(int vx, int vy, int w, int h);
+        void syncFboSurface();
+        bool uploadFboToHost();
+        void releaseFboResources();
+        bool hostFboTextureValid() const;
+
         // Esc hook: event filter on the standalone window, held by shared_ptr because its address must stay stable once installed.
         // CanvasView is value-semantic and relocated by AddWidget; the heap slot moves with the shared_ptr.
         // Its self pointer is refreshed each frame (see syncStandaloneSurface) so it self-corrects after moves.
@@ -419,6 +446,11 @@ namespace Kit {
 
         // Canvas window surface kind (see CanvasSurface)
         CanvasSurface surface_ = CanvasSurface::Child;
+
+        // Render presentation mode (see CanvasRenderMode); default keeps the native child window
+        CanvasRenderMode renderMode_ = CanvasRenderMode::ChildWindow;
+        // Texture (FBO) mode state (heap allocated so CanvasView stays movable)
+        std::unique_ptr<FboState> fbo_;
 
         // Window mode (see CanvasWindowMode)
         CanvasWindowMode windowMode_ = CanvasWindowMode::Embedded;

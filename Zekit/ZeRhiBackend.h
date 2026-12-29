@@ -111,6 +111,10 @@ namespace Rhi {
         // @param alpha 0 = transparent background, 1 = opaque.
         virtual void SetClearAlpha(float /*alpha*/) {}
 
+        /// @brief Rebinds this backend's rendering context on the calling thread when it owns one.
+        /// @return true when the context is ready/current or the backend needs no context; false otherwise.
+        virtual bool MakeCurrent() { return true; }
+
         /// @brief Whether this frame deferred swap chain recreation (window size is changing continuously).
         /// When true, Kit schedules a repaint about 100ms later to fill in the exact-size frame once the size stabilizes.
         /// Default false: GL resizing is free, so it stays exact every frame.

@@ -5460,6 +5460,16 @@ namespace Kit {
         if (m_impl) m_impl->m_canvasRoot = nullptr;
     }
 
+    void* Window::renderImageStoreHandle() {
+        return m_impl ? static_cast<void*>(&m_impl->m_imageStore) : nullptr;
+    }
+
+    bool Window::makeRenderContextCurrent() {
+        if (!m_impl || !m_impl->m_renderBackend || !m_impl->m_renderBackend->IsReady())
+            return false;
+        return m_impl->m_renderBackend->MakeCurrent();
+    }
+
     void Window::SetRenderEnabled(bool on) {
         if (!m_impl) return;
         const bool was = m_impl->m_renderEnabled;

@@ -87,6 +87,20 @@ namespace Kit {
         /// @return Texture handle (>0); returns 0 if the resource does not exist, decoding fails, or on non-Windows platforms
         ImageHandle LoadFromResource(int resId);
 
+        /// @brief Creates or updates an RGBA8 texture stored under an explicit key.
+        /// Reuses the existing texture when the backend supports in-place updates; otherwise replaces it.
+        /// @param key Cache key; callers should prefix it so it cannot collide with file paths.
+        /// @param width,height Pixel dimensions (> 0).
+        /// @param rgba Tightly or padded RGBA8888 pixel data, top row first.
+        /// @param stride Bytes per row (>= width * 4).
+        /// @return Texture handle (> 0), or 0 on failure.
+        ImageHandle UpdateOrCreateRgba(const std::string& key, int width, int height,
+            const unsigned char* rgba, int stride);
+
+        /// @brief Looks up the handle cached under an explicit key without loading.
+        /// @return The cached handle (> 0), or 0 when the key is absent or negatively cached.
+        ImageHandle FindByKey(const std::string& key) const;
+
         /// @brief Gets the image description by handle (handle + original width/height)
         /// @param h Handle returned by Load
         /// @return Description pointer; returns nullptr if the handle is invalid

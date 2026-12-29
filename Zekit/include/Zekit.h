@@ -1050,6 +1050,10 @@ namespace Kit {
 		void setBuiltinCanvasSource(Widget* root, float originX, float originY, const Color4f& clear);
 		void clearBuiltinCanvasSource();
 
+		// Texture-compositing support for CanvasView (internal, reached through WindowAccess).
+		void* renderImageStoreHandle();
+		bool makeRenderContextCurrent();
+
 		// Takes over the widget handed to AddWidget(T&&): attach to table + setOwner + store.
 		// Implementation in Zekit.cpp; storage lives in Impl, an incomplete type here.
 		void adoptTop(std::unique_ptr<Widget> p);
@@ -1255,6 +1259,8 @@ namespace Kit {
 			w.setBuiltinCanvasSource(root, ox, oy, clear);
 		}
 		static void ClearBuiltinCanvasSource(Window& w) { w.clearBuiltinCanvasSource(); }
+		static void* RenderImageStore(Window& w) { return w.renderImageStoreHandle(); }
+		static bool MakeRenderContextCurrent(Window& w) { return w.makeRenderContextCurrent(); }
 	};
 
 	// =====================================================================

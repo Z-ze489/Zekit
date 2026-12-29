@@ -31,6 +31,7 @@ namespace {
     PFNEGLCHOOSECONFIGPROC        pEglChooseConfig        = nullptr;
     PFNEGLCREATECONTEXTPROC       pEglCreateContext       = nullptr;
     PFNEGLCREATEWINDOWSURFACEPROC pEglCreateWindowSurface = nullptr;
+    PFNEGLCREATEPBUFFERSURFACEPROC pEglCreatePbufferSurface = nullptr;
     PFNEGLDESTROYCONTEXTPROC      pEglDestroyContext      = nullptr;
     PFNEGLDESTROYSURFACEPROC      pEglDestroySurface      = nullptr;
     PFNEGLGETDISPLAYPROC          pEglGetDisplay          = nullptr;
@@ -76,6 +77,8 @@ namespace {
         ZEKIT_EGL_SYM(pEglChooseConfig,        "eglChooseConfig")
         ZEKIT_EGL_SYM(pEglCreateContext,       "eglCreateContext")
         ZEKIT_EGL_SYM(pEglCreateWindowSurface, "eglCreateWindowSurface")
+        pEglCreatePbufferSurface = reinterpret_cast<PFNEGLCREATEPBUFFERSURFACEPROC>(
+            dlsym(h, "eglCreatePbufferSurface"));
         ZEKIT_EGL_SYM(pEglDestroyContext,      "eglDestroyContext")
         ZEKIT_EGL_SYM(pEglDestroySurface,      "eglDestroySurface")
         ZEKIT_EGL_SYM(pEglGetDisplay,          "eglGetDisplay")
@@ -100,6 +103,7 @@ namespace {
 #define eglChooseConfig        pEglChooseConfig
 #define eglCreateContext       pEglCreateContext
 #define eglCreateWindowSurface pEglCreateWindowSurface
+#define eglCreatePbufferSurface pEglCreatePbufferSurface
 #define eglDestroyContext      pEglDestroyContext
 #define eglDestroySurface      pEglDestroySurface
 #define eglGetDisplay          pEglGetDisplay
@@ -508,6 +512,139 @@ namespace GL {
         return true;
     }
 
+    bool EglContext::CreateOffscreen(void* x11Display,
+                                     int major, int minor, bool coreProfile,
+                                     Rhi::Gpu gpu) {
+        if (IsValid()) return true;
+        if (!LoadEgl()) {
+            ZEKIT_LOGE("gl", "CreateOffscreen: %s", g_eglError.c_str());
+            return false;
+        }
+        m_deviceInfo = {};
+        ApplyPrimeOffloadEnv(gpu);
+
+        auto makeContext = [&](EGLDisplay d, EGLConfig cfg) -> EGLContext {
+            EGLContext ctx = EGL_NO_CONTEXT;
+            if (coreProfile) {
+                const EGLint attrs[] = {
+                    EGL_CONTEXT_MAJOR_VERSION, major,
+                    EGL_CONTEXT_MINOR_VERSION, minor,
+                    EGL_CONTEXT_OPENGL_PROFILE_MASK, EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT,
+                    EGL_NONE
+                };
+                ctx = eglCreateContext(d, cfg, EGL_NO_CONTEXT, attrs);
+            }
+            if (ctx == EGL_NO_CONTEXT && coreProfile) {
+                const EGLint attrs[] = {
+                    EGL_CONTEXT_MAJOR_VERSION, 3,
+                    EGL_CONTEXT_MINOR_VERSION, 3,
+                    EGL_CONTEXT_OPENGL_PROFILE_MASK, EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT,
+                    EGL_NONE
+                };
+                ctx = eglCreateContext(d, cfg, EGL_NO_CONTEXT, attrs);
+            }
+            if (ctx == EGL_NO_CONTEXT) {
+                const EGLint attrs[] = { EGL_NONE };
+                ctx = eglCreateContext(d, cfg, EGL_NO_CONTEXT, attrs);
+            }
+            return ctx;
+        };
+
+        const EGLint kSurfacelessAttrs[] = {
+            EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT,
+            EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
+            EGL_NONE
+        };
+        const EGLint kPbufferAttrs[] = {
+            EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
+            EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT,
+            EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
+            EGL_NONE
+        };
+
+        auto fillDeviceInfo = [this]() -> bool {
+            if (!gladLoadGLLoader(reinterpret_cast<GLADloadproc>(&LoadGlProc))) {
+                Destroy();
+                return false;
+            }
+            const char* vendor = reinterpret_cast<const char*>(glGetString(GL_VENDOR));
+            const char* renderer = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
+            const char* version = reinterpret_cast<const char*>(glGetString(GL_VERSION));
+            CopyStr(m_deviceInfo.name, renderer ? renderer : "(unknown renderer)");
+            CopyStr(m_deviceInfo.driver, version ? version : "(unknown version)");
+            CopyStr(m_deviceInfo.api, "OpenGL");
+            m_deviceInfo.isDiscrete =
+                Classify(vendor, false) == DeviceClass::Discrete ||
+                Classify(renderer, false) == DeviceClass::Discrete;
+            m_deviceInfo.valid = true;
+            return true;
+        };
+
+        auto tryDisplay = [&](EGLDisplay d, const EGLint* cfgAttrs, bool allowSurface) -> bool {
+            if (d == EGL_NO_DISPLAY) return false;
+            EGLint mj = 0, mn = 0;
+            if (!eglInitialize(d, &mj, &mn)) return false;
+            if (!eglBindAPI(EGL_OPENGL_API)) return false;
+
+            EGLConfig cands[64] = {};
+            EGLint nc = 0;
+            if (!eglChooseConfig(d, cfgAttrs, cands, 64, &nc) || nc == 0) return false;
+
+            for (EGLint i = 0; i < nc; ++i) {
+                EGLContext ctx = makeContext(d, cands[i]);
+                if (ctx == EGL_NO_CONTEXT) continue;
+
+                EGLSurface surf = EGL_NO_SURFACE;
+                if (allowSurface && pEglCreatePbufferSurface) {
+                    const EGLint pb[] = { EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE };
+                    surf = eglCreatePbufferSurface(d, cands[i], pb);
+                }
+                if (!eglMakeCurrent(d, surf, surf, ctx)) {
+                    if (surf != EGL_NO_SURFACE) eglDestroySurface(d, surf);
+                    eglDestroyContext(d, ctx);
+                    continue;
+                }
+
+                m_dpy = d;
+                m_surf = (surf == EGL_NO_SURFACE) ? nullptr : surf;
+                m_ctx = ctx;
+                m_config = cands[i];
+                // The offscreen display may alias the host window's EGLDisplay; never terminate it on release.
+                m_ownsDisplay = false;
+                m_offscreen = (surf == EGL_NO_SURFACE);
+                return fillDeviceInfo();
+            }
+            return false;
+        };
+
+        EGLDisplay surfaceless = EGL_NO_DISPLAY;
+        if (pEglGetPlatformDisplay) {
+#ifdef EGL_PLATFORM_SURFACELESS_MESA
+            surfaceless = eglGetPlatformDisplay(
+                static_cast<EGLenum>(EGL_PLATFORM_SURFACELESS_MESA),
+                EGL_DEFAULT_DISPLAY, nullptr);
+#endif
+        }
+        if (tryDisplay(surfaceless, kSurfacelessAttrs, false)) return true;
+
+        if (x11Display) {
+            EGLDisplay d = eglGetPlatformDisplay
+                ? eglGetPlatformDisplay(EGL_PLATFORM_X11_EXT, x11Display, nullptr)
+                : EGL_NO_DISPLAY;
+            if (d != EGL_NO_DISPLAY && tryDisplay(d, kPbufferAttrs, true)) return true;
+        }
+
+        EGLDisplay def = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+        if (def != EGL_NO_DISPLAY) {
+            if (tryDisplay(def, kPbufferAttrs, true)) return true;
+            if (tryDisplay(def, kSurfacelessAttrs, false)) return true;
+        }
+
+        ZEKIT_LOGW("gl", "CreateOffscreen: no usable EGL display/context (EGL error 0x%x)",
+            static_cast<unsigned>(pEglGetError ? pEglGetError() : 0));
+        return false;
+    }
+
 #endif // !__ANDROID__ && !__OHOS__
 
 #if defined(ZEKIT_HAS_WAYLAND)
@@ -730,15 +867,15 @@ namespace GL {
         m_ctx    = nullptr;
         m_config = nullptr;
         m_dpy    = nullptr;
+        m_offscreen = false;
         m_deviceInfo = {};
     }
 
     void EglContext::MakeCurrent() {
         if (!m_dpy) return;
+        const EGLSurface surf = m_surf ? static_cast<EGLSurface>(m_surf) : EGL_NO_SURFACE;
         eglMakeCurrent(static_cast<EGLDisplay>(m_dpy),
-            static_cast<EGLSurface>(m_surf),
-            static_cast<EGLSurface>(m_surf),
-            static_cast<EGLContext>(m_ctx));
+            surf, surf, static_cast<EGLContext>(m_ctx));
     }
 
     void EglContext::DoneCurrent() {
@@ -752,7 +889,8 @@ namespace GL {
     }
 
     bool EglContext::SwapBuffersChecked() {
-        if (!m_dpy || !m_surf) return false;
+        if (!m_dpy || !m_ctx) return false;
+        if (!m_surf) return m_offscreen;
         const EGLBoolean ok = eglSwapBuffers(static_cast<EGLDisplay>(m_dpy),
                                              static_cast<EGLSurface>(m_surf));
         if (ok != EGL_TRUE) {
@@ -766,9 +904,9 @@ namespace GL {
     }
 
     void EglContext::SetSwapInterval(int interval) {
-        if (!m_dpy || !m_surf) return;
         if (interval == m_swapInterval) return;
         m_swapInterval = interval;
+        if (!m_dpy || !m_surf) return;
         eglSwapInterval(static_cast<EGLDisplay>(m_dpy), interval);
     }
 
