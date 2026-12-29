@@ -1324,6 +1324,7 @@ namespace Kit {
         if (w_ == ow && h_ == oh) return;
         BumpHitIndexEpoch();
         notifyLayoutInputChanged();
+        RequestWindowRedraw();
     }
 
     void Widget::SetGeometry(float x, float y, float width, float height) {

@@ -259,6 +259,8 @@ namespace Kit {
         std::vector<float>   paneRatios_; /// < share of the available main axis (last panel absorbs the remainder)
         std::vector<float>   paneMins_;   /// < minimum main-axis size of each panel
         bool explicitRatios_ = false;     /// < the app has set a size/ratio, so the default split no longer applies
+        bool laidOut_ = false;            /// < whether a layout has completed at least once
+        bool laidOutHorizontal_ = true;   /// < orientation of the most recent completed layout
 
         bool  dragging_ = false;
         int   dragHandle_ = -1;           /// < gap being dragged (-1 = none)

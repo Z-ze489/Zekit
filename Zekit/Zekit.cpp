@@ -5048,8 +5048,8 @@ namespace Kit {
         // （连续 5 帧且距本次 SetSize 至少 100ms 后再读真实客户区；不依赖 Resize 事件，
         // 因为 Show/map 时的陈旧 ConfigureNotify 会冒充“回执”造成假阳性）。
         // 期间再次 SetSize 会用最新请求值覆盖并归零帧计数，旧请求作废。
-        m_impl->m_reqW = w;
-        m_impl->m_reqH = h;
+        m_impl->m_reqW = requestedW;
+        m_impl->m_reqH = requestedH;
         ++m_impl->m_reqGen;
         m_impl->m_reqChecking = true;
         m_impl->m_reqFrames = 0;

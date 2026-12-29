@@ -71,6 +71,7 @@ namespace Kit {
         handleColor_ = t.splitter.handleColor;
         handleActiveColor_ = t.splitter.handleActiveColor;
         handleRadius_ = (t.splitter.radius > 0.0f) ? t.splitter.radius : 0.0f;
+        SetPanelStyleForTheme(t.surface, 1.0f, t.border);
     }
 
     void Splitter::resetDefaultRatios() {
@@ -277,6 +278,8 @@ namespace Kit {
             setPaneMain(panes_[vis[0]], 0.0f, 1.0f);
             Panel::DoLayout();
             paneSizes_[vis[0]] = mainSizeOf(panes_[vis[0]]);
+            laidOutHorizontal_ = horizontal_;
+            laidOut_ = true;
             return;
         }
 
@@ -289,13 +292,16 @@ namespace Kit {
             explicitRatios_ = true;
         }
 
-        for (size_t k = 0; k + 1 < vis.size(); ++k) {
-            const int i = vis[k];
-            const float pref = horizontal_ ? panes_[i]->prefWidth() : panes_[i]->prefHeight();
-            if (paneSizes_[i] > 0.0f && pref > 0.0f && std::fabs(pref - paneSizes_[i]) > 0.5f) {
-                paneSizes_[i] = pref;
-                if (avail > 0.0f) paneRatios_[i] = pref / avail;
-                explicitRatios_ = true;
+        const bool orientationChanged = laidOut_ && (laidOutHorizontal_ != horizontal_);
+        if (!orientationChanged) {
+            for (size_t k = 0; k + 1 < vis.size(); ++k) {
+                const int i = vis[k];
+                const float pref = horizontal_ ? panes_[i]->prefWidth() : panes_[i]->prefHeight();
+                if (paneSizes_[i] > 0.0f && pref > 0.0f && std::fabs(pref - paneSizes_[i]) > 0.5f) {
+                    paneSizes_[i] = pref;
+                    if (avail > 0.0f) paneRatios_[i] = std::clamp(pref / avail, 0.0f, 1.0f);
+                    explicitRatios_ = true;
+                }
             }
         }
 
@@ -333,6 +339,8 @@ namespace Kit {
         Panel::DoLayout();
 
         for (int i : vis) paneSizes_[i] = mainSizeOf(panes_[i]);
+        laidOutHorizontal_ = horizontal_;
+        laidOut_ = true;
 
         // Record the ratio of the first real layout as the double-click reset target.
         if (!initialCaptured_) {
@@ -467,6 +475,7 @@ namespace Kit {
     }
 
     bool Splitter::OnMousePress(MouseEvent& e) {
+        if (!isEnabled()) return false;
         if (e.button != MouseButton::Left) return false;
 
         const int h = handleAt(e.x, e.y);

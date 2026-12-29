@@ -330,6 +330,10 @@ namespace Kit {
         return ItemStripBase::hintHeight();
     }
 
+    bool Sidebar::HitTest(float px, float py) const {
+        return Widget::HitTest(px, py);
+    }
+
     void Sidebar::Paint(FrameCollector& fc) const {
         stepAnimation();
 

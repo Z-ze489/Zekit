@@ -34,6 +34,15 @@ namespace Kit {
             fc.AddShape(PolygonShape(StarPoints(cx, cy, rOuter), true),
                 color, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
         }
+
+        bool InStarBand(float px, float py, float wx, float wy, float ww, float wh,
+            float starSize, float gap, int maxStars) {
+            if (!(px >= wx && px < wx + ww && py >= wy && py < wy + wh)) return false;
+            const float band = starSize * static_cast<float>(maxStars)
+                             + gap * static_cast<float>(maxStars - 1);
+            const float slack = (gap > 2.0f) ? gap : 2.0f;
+            return px <= wx + band + slack;
+        }
     }
 
     Rating::Rating(int maxStars)
@@ -138,7 +147,7 @@ namespace Kit {
 
     void Rating::SetStarGap(float px) {
         if (rejectIfMovedFrom(__func__)) return;
-        gap_ = (px >= 0.0f) ? px : 0.0f;
+        gap_ = (px >= 0.0f) ? px : -1.0f;
         markStyled();
         notifyLayoutInputChanged();
         requestRepaint();
@@ -237,21 +246,15 @@ namespace Kit {
     }
 
     bool Rating::HitTest(float px, float py) const {
-        if (!Widget::HitTest(px, py)) return false;
-
-        const float s = (starSize_ > 0.0f) ? starSize_ : themeStarSize_;
-        const float g = (gap_ >= 0.0f) ? gap_ : themeGap_;
-        const float band = s * static_cast<float>(maxStars_)
-                         + g * static_cast<float>(maxStars_ - 1);
-        const float slack = (g > 2.0f) ? g : 2.0f;
-
-        return px <= x() + band + slack;
+        return Widget::HitTest(px, py);
     }
 
     bool Rating::OnMousePress(MouseEvent& e) {
         if (!isEnabled() || readOnly_) return false;
         if (e.button != MouseButton::Left) return false;
-        if (!HitTest(e.x, e.y)) return false;
+        const float s = (starSize_ > 0.0f) ? starSize_ : themeStarSize_;
+        const float g = (gap_ >= 0.0f) ? gap_ : themeGap_;
+        if (!InStarBand(e.x, e.y, x(), y(), width(), height(), s, g, maxStars_)) return false;
 
         const float v = valueAtX(e.x);
 
@@ -295,7 +298,9 @@ namespace Kit {
 
         if (!hoverPreview_) return false;
 
-        if (!HitTest(e.x, e.y)) {
+        const float s = (starSize_ > 0.0f) ? starSize_ : themeStarSize_;
+        const float g = (gap_ >= 0.0f) ? gap_ : themeGap_;
+        if (!InStarBand(e.x, e.y, x(), y(), width(), height(), s, g, maxStars_)) {
             if (hoverValue_ >= 0.0f) {
                 hoverValue_ = -1.0f;
                 requestRepaint();
