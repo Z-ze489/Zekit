@@ -592,7 +592,7 @@ namespace Kit {
     }
 
     Cursor ImagePreview::cursorAt(float x, float y) const {
-        if (!open_) return Cursor::Arrow;
+        if (!open_ || !isEnabled()) return Cursor::Arrow;
 
         const Geom g = computeGeom();
         if (!g.valid) return Cursor::Arrow;
@@ -613,6 +613,7 @@ namespace Kit {
 
     bool ImagePreview::OnMousePress(MouseEvent& e) {
         if (!open_) return false;
+        if (!isEnabled()) return true;
 
         const Geom g = computeGeom();
         if (!g.valid) return false;
@@ -659,6 +660,11 @@ namespace Kit {
 
     bool ImagePreview::OnMouseRelease(MouseEvent& e) {
         if (!open_) return false;
+        if (!isEnabled()) {
+            pressedPart_ = 0;
+            dragging_ = false;
+            return true;
+        }
 
         const int part = pressedPart_;
         pressedPart_ = 0;
@@ -712,6 +718,13 @@ namespace Kit {
 
     bool ImagePreview::OnMouseMove(MouseEvent& e) {
         if (!open_) return false;
+        if (!isEnabled()) {
+            if (hoverClose_ || hoverPrev_ || hoverNext_) {
+                hoverClose_ = hoverPrev_ = hoverNext_ = false;
+                requestRepaint();
+            }
+            return true;
+        }
 
         const Geom g = computeGeom();
         if (!g.valid) return true;
@@ -744,6 +757,7 @@ namespace Kit {
 
     bool ImagePreview::OnMouseWheel(MouseEvent& e) {
         if (!open_) return false;
+        if (!isEnabled()) return true;
 
         const float f = fitScale();
         if (f <= 0.0f) return true;
@@ -765,6 +779,7 @@ namespace Kit {
 
     bool ImagePreview::OnKeyPress(KeyEvent& e) {
         if (!open_) return false;
+        if (!isEnabled()) return false;
 
         switch (e.key) {
         case Key::Escape:
