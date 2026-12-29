@@ -69,6 +69,11 @@ namespace Kit {
         /// @brief Sets the "user switched step" callback (form that only cares about the sender)
         void SetOnStepChanged(SelfAction cb) { onStepChangedSelf_ = std::move(cb); }
 
+        // Theme
+
+        /// @brief Injects itemStrip styles plus the panel surface and border
+        void ApplyTheme(const Theme& t) override;
+
     protected:
         // Base class hooks
 

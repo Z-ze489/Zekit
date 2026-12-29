@@ -56,6 +56,11 @@ namespace Kit {
         RequestWindowRedraw();
     }
 
+    void Steps::ApplyTheme(const Theme& t) {
+        ItemStripBase::ApplyTheme(t);
+        SetPanelStyleForTheme(t.surface, 1.0f, t.border);
+    }
+
     float Steps::resolvedCircle() const {
         if (circleSize_ > 0.0f) return circleSize_;
         if (styleTheme_.itemHeight > 0.0f) return styleTheme_.itemHeight;
