@@ -476,6 +476,7 @@ namespace {
 	constexpr UINT_PTR kWakeTimerId = 0x5A01;
 
 	constexpr UINT kWakePostedMsg = WM_APP + 0x5A;
+	constexpr UINT kRedrawPostedMsg = WM_APP + 0x5B;
 
 }
 
@@ -716,11 +717,9 @@ namespace Plat {
 			if (TrackMouseEvent(&tme)) m_trackingLeave = true;
 		}
 
-		void RequestRedraw(bool scheduled = false) {
+		void RequestRedraw(IWindowHost::RedrawReason reason = IWindowHost::RedrawReason::System) {
 			if (!m_host) return;
-			m_host->OnRequestRedraw(scheduled
-				? IWindowHost::RedrawReason::Scheduled
-				: IWindowHost::RedrawReason::System);
+			m_host->OnRequestRedraw(reason);
 		}
 
 		void ApplyTitleBarDark(bool dark) {
@@ -1075,7 +1074,7 @@ namespace Plat {
 			if (wParam == kWakeTimerId) {
 				KillTimer(hwnd, kWakeTimerId);
 				self->m_wakeDeadlineMs = 0;
-				self->RequestRedraw(true);
+				self->RequestRedraw(IWindowHost::RedrawReason::Scheduled);
 				return 0;
 			}
 			break;
@@ -1099,6 +1098,12 @@ namespace Plat {
 			Event e;
 			e.kind = EventKind::Wake;
 			host.OnPlatformEvent(e);
+			return 0;
+		}
+
+		case kRedrawPostedMsg: {
+			// Echo of IWindow::RequestRedraw: a frame request, not a system WM_PAINT.
+			self->RequestRedraw(IWindowHost::RedrawReason::Requested);
 			return 0;
 		}
 
@@ -1814,7 +1819,10 @@ namespace Plat {
 
 	void Win32Window::RequestRedraw() {
 		if (!m_impl->m_hwnd) return;
-		InvalidateRect(m_impl->m_hwnd, nullptr, FALSE);
+		// Posted, not InvalidateRect: WM_PAINT stays reserved for real system invalidations
+		// (expose/occlusion) that must repaint unconditionally, while this path is only a
+		// frame request that the host's unchanged-frame skip may satisfy without drawing.
+		PostMessageW(m_impl->m_hwnd, kRedrawPostedMsg, 0, 0);
 	}
 
 	void Win32Window::RequestWakeup(int afterMs) {

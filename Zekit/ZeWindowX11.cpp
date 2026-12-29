@@ -3314,6 +3314,8 @@ namespace Plat {
 			im->m_redrawPending = false;
 			Event e;
 			e.kind = EventKind::Redraw;
+			// Echo of IWindow::RequestRedraw: a frame request, not a system expose.
+			e.redrawRequested = true;
 			if (im->m_host) im->m_host->OnPlatformEvent(e);
 			return true;
 		}

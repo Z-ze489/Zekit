@@ -24,6 +24,7 @@ namespace Plat {
 		int   qHead = 0, qTail = 0;
 
 		bool m_redrawPending = false;
+		bool m_redrawFromRequest = false;
 		unsigned long long wakeDeadlineMs = 0;
 
 		bool primaryDown = false;
@@ -274,6 +275,8 @@ namespace Plat {
 			if (m_impl->m_redrawPending) {
 				m_impl->m_redrawPending = false;
 				Event r; r.kind = EventKind::Redraw;
+				r.redrawRequested = m_impl->m_redrawFromRequest;
+				m_impl->m_redrawFromRequest = false;
 				if (m_impl->host) m_impl->host->OnPlatformEvent(r);
 				return true;
 			}
@@ -293,6 +296,7 @@ namespace Plat {
 			if (m_impl->wakeDeadlineMs <= now) {
 				m_impl->wakeDeadlineMs = 0;
 				m_impl->m_redrawPending = true;
+				m_impl->m_redrawFromRequest = false;
 				effective = 0;
 			} else {
 				const int remain = static_cast<int>(m_impl->wakeDeadlineMs - now);
@@ -306,6 +310,7 @@ namespace Plat {
 		if (m_impl->wakeDeadlineMs != 0 && m_impl->wakeDeadlineMs <= Impl::NowMs()) {
 			m_impl->wakeDeadlineMs = 0;
 			m_impl->m_redrawPending = true;
+			m_impl->m_redrawFromRequest = false;
 		}
 	}
 
@@ -445,6 +450,7 @@ namespace Plat {
 	void MobileWindow::RequestRedraw() {
 		if (!m_impl || m_impl->closed || !m_impl->backend) return;
 		m_impl->m_redrawPending = true;
+		m_impl->m_redrawFromRequest = true;
 		m_impl->backend->WakeEventLoop();
 	}
 

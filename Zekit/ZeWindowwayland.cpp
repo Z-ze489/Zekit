@@ -2144,7 +2144,11 @@ namespace Plat {
 		}
 		if (m_impl->redrawPending) {
 			m_impl->redrawPending = false;
-			m_impl->Emit(EventKind::Redraw);
+			Event e;
+			e.kind = EventKind::Redraw;
+			// Echo of IWindow::RequestRedraw: a frame request, not a system expose.
+			e.redrawRequested = true;
+			m_impl->Emit(e);
 			return true;
 		}
 

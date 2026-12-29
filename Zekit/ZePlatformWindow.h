@@ -187,6 +187,12 @@ namespace Plat {
 	struct Event {
 		EventKind     kind = EventKind::None;
 
+		// ---- Redraw (EventKind::Redraw only) ----
+		// true = echo of a redraw requested by this host through IWindow::RequestRedraw:
+		//        just a frame request, the host's frame-skip gate decides whether pixels must change;
+		// false = system Expose / occlusion restore (the surface content is lost, repaint unconditionally).
+		bool          redrawRequested = false;
+
 		// ---- Mouse / size (client pixels) ----
 		float         x = 0.0f;
 		float         y = 0.0f;
@@ -268,11 +274,17 @@ namespace Plat {
 
 		// Asks the host to paint one frame in place (WM_PAINT / resize / timer top-ups);
 		// needed because Kit's message loop stops during modal border drags.
-		// reason is the origin of the request and decides whether the host may coalesce it.
-		// System: coalescing allowed when content and size are unchanged. Scheduled: timer top-up, must NEVER be coalesced.
+		// reason is the origin of the request and decides whether the host may coalesce it and
+		// whether the frame must really be drawn.
+		// System: OS paint / resize (content may be lost) -- coalescing allowed when content and
+		//         size are unchanged, never skipped.
+		// Scheduled: timer top-up, must NEVER be coalesced.
+		// Requested: echo of IWindow::RequestRedraw (a frame request) -- coalescing allowed,
+		//            the frame-skip gate decides whether pixels must change.
 		enum class RedrawReason {
 			System,
 			Scheduled,
+			Requested,
 		};
 		virtual void OnRequestRedraw(RedrawReason reason = RedrawReason::System) = 0;
 

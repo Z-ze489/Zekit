@@ -1179,8 +1179,10 @@ namespace Kit {
             }
 
             case Plat::EventKind::Redraw:
-                // Expose/遮挡恢复不经过 dirty 标记，必须穿透静止帧跳过快速路径强制重绘。
-                m_forceDraw = true;
+                // 系统 Expose/遮挡恢复不经过 dirty 标记，必须穿透静止帧跳过快速路径强制重绘；
+                // 本窗口自己排出的帧请求（RequestRedraw 回声）只负责驱一帧，是否真的重画
+                // 交给跳过判定（无变化就跳过）。
+                if (!e.redrawRequested) m_forceDraw = true;
                 RenderFrame();
                 return true;
 
@@ -1478,11 +1480,13 @@ namespace Kit {
         void OnRequestRedraw(Plat::IWindowHost::RedrawReason reason =
                              Plat::IWindowHost::RedrawReason::System) override {
             // 平台侧系统重绘（如 Win32 WM_PAINT / WM_SIZE）不经过 EventKind::Redraw，
-            // 同样必须穿透静止帧跳过强制重绘；Scheduled（定时唤醒）仍由 m_wakePending 把关。
+            // 同样必须穿透静止帧跳过强制重绘；Scheduled（定时唤醒）与 Requested（本窗口
+            // 自己 RequestRedraw 排出的帧请求）交给跳过判定决定是否真的重画。
             const bool scheduled = (reason == Plat::IWindowHost::RedrawReason::Scheduled);
+            const bool mustDraw  = (reason == Plat::IWindowHost::RedrawReason::System);
 
             if (m_isChild) {
-                if (!scheduled) m_forceDraw = true;
+                if (mustDraw) m_forceDraw = true;
                 m_redrawPending.store(false, std::memory_order_relaxed);
                 RenderFrame();
                 return;
@@ -1502,7 +1506,7 @@ namespace Kit {
                     && !m_redrawPending.load(std::memory_order_acquire))
                     return;
             }
-            if (!scheduled) m_forceDraw = true;
+            if (mustDraw) m_forceDraw = true;
             m_redrawPending.store(false, std::memory_order_relaxed);
             RenderFrame();
         }
