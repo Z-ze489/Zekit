@@ -146,8 +146,11 @@ namespace Kit {
 
         current_ = index;
         invalidateGeometry();
+        WidgetHandle<ItemStripBase> self(*this);
         OnCurrentChangedByUser(index);
+        if (!self) return;
         notifyCurrentChanged(index);
+        if (!self) return;
         requestRepaint();
     }
 

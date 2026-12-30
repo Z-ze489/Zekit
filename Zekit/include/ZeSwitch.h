@@ -33,7 +33,7 @@ namespace Kit {
         void Toggle() { SetChecked(!checked_); }
 
         /// @brief Override: clears the pressed state and hover preview when disabled
-        void SetEnabled(bool enabled) override;
+        void onSetEnabled(bool enabled) override;
 
         // Label text
 

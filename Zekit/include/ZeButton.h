@@ -78,7 +78,7 @@ namespace Kit {
         /// @brief Activates the button, equivalent to a click, and fires the onClick callback.
         /// Returns immediately when disabled without firing any callback.
         /// Callbacks run synchronously; do not call Activate() again inside a callback, it recurses infinitely.
-        virtual void Activate();
+        void Activate();
 
         // Icon (foreground image): stores only the path;
         // decoding, texture upload and caching live in the render layer (ZeImageStore).
@@ -139,6 +139,8 @@ namespace Kit {
         float hintHeight() const override;
 
     protected:
+        virtual void onActivate();
+
         /// @brief Button state resolution: hover takes precedence over focus so a focused primary
         /// button still shows its hover fill (focus is drawn separately as the ring in Paint()).
         WidgetState currentState() const override;

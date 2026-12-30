@@ -30,9 +30,9 @@ namespace Kit {
         RequestWindowRedraw();
     }
 
-    void Switch::SetEnabled(bool enabled) {
+    void Switch::onSetEnabled(bool enabled) {
         if (rejectIfMovedFrom(__func__)) return;
-        BoxWidget::SetEnabled(enabled);
+        BoxWidget::onSetEnabled(enabled);
         if (!enabled) {
             pressed_ = false;
             animating_ = false;

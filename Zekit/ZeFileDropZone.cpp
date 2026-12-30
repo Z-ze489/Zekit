@@ -248,10 +248,10 @@ namespace Kit {
         RequestWindowRedraw();
     }
 
-    void FileDropZone::SetEnabled(bool enabled) {
+    void FileDropZone::onSetEnabled(bool enabled) {
         if (rejectIfMovedFrom(__func__)) return;
         if (!enabled) SetDragActive(false, 0);
-        Label::SetEnabled(enabled);
+        BoxWidget::onSetEnabled(enabled);
     }
 
     void FileDropZone::SetOnFilesDropped(std::function<void(const std::vector<std::string>&)> cb) {

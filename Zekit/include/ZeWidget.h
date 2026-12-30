@@ -39,8 +39,10 @@ namespace Kit {
         uint64_t WidgetToken(const Widget* w) noexcept;   // 0 when not alive
     }
 
-    /// @brief Whether a widget pointer still refers to a live widget (including moved-from shells).
+    /// @brief Whether the address currently belongs to a live widget (including moved-from shells).
     /// @note Safe to call with a stale pointer obtained before ClearChildren/DestroyWidget/parent destruction.
+    /// A raw pointer carries no object identity: if the allocator reused the address for a new widget,
+    /// this returns true for that new widget. Use WidgetHandle when identity across reuse matters.
     bool IsWidgetAlive(const Widget* w) noexcept;
 
     // Four-side outer margin (how far a child wants to be from its siblings)
@@ -164,10 +166,12 @@ namespace Kit {
         // Diagnostic safety net only; the intended path is the SelfAction protocol (see ZeSelfAction.h).
         bool isMovedFrom() const { return movedFrom_; }
 
-        // Whether this object is still a live widget (false after ClearChildren/DestroyWidget/
-        // SetWidget replacement, parent destruction or window destruction; also false for
+        // Whether this address currently holds a live widget (false after ClearChildren/
+        // DestroyWidget/SetWidget replacement, parent or window destruction, and false for
         // moved-from shells). Safe to call on a reference that may have been destroyed.
-        // For a durable weak reference use Kit::WidgetHandle instead.
+        // NOTE: a raw pointer carries no identity, so if the allocator reused the same
+        // address for a newer widget, isAlive() returns true for that new widget. Use
+        // Kit::WidgetHandle for a durable weak reference that detects address reuse.
         bool isAlive() const noexcept {
             return Detail::WidgetPointerAlive(this) && !movedFrom_;
         }
@@ -607,14 +611,30 @@ namespace Kit {
                 // the new widget, making a stale old reference silently mutate the new one.
                 std::unique_ptr<Widget> old = releaseChild(*victim);
                 Plain& ref = addWidgetValue(std::move(w));   // New widget takes over the identity (internal entry, no deprecation)
-                old.reset();                                // Old subtree destroyed now (off-tree, no owner/parent)
 
-                // addWidgetValue always push_backs; move it back into place.
-                // Only children_ is reordered (paint/hit order); owned_ order does not matter.
+                // addWidgetValue always push_backs; move it back into place in BOTH
+                // children_ (paint/hit/layout order) and owned_ (storage/destruction order).
                 if (at + 1 < children_.size()) {
                     children_.pop_back();
                     children_.insert(children_.begin() + static_cast<std::ptrdiff_t>(at), &ref);
                 }
+                const std::size_t newSlot = owned_.size() - 1;
+                if (at < newSlot && at < owned_.size()) {
+                    std::unique_ptr<Widget> last = std::move(owned_[newSlot]);
+                    owned_.erase(owned_.begin() + static_cast<std::ptrdiff_t>(newSlot));
+                    owned_.insert(owned_.begin() + static_cast<std::ptrdiff_t>(at), std::move(last));
+                    for (std::size_t i = at; i <= newSlot && i < owned_.size(); ++i)
+                        owned_[i]->ownedSlot_ = i;
+                }
+
+                old.reset();                                // Old subtree destroyed now (off-tree, no owner/parent)
+
+                // The container's child count is unchanged after a replace; mark it dirty
+                // explicitly and notify after the old subtree is gone so the next layout
+                // measures the replacement at its settled size.
+                OnLayoutInputChanged();
+                notifyLayoutInputChanged();
+                RequestWindowRedraw();
                 return ref;
             }
 
@@ -794,7 +814,9 @@ namespace Kit {
         // Sets whether enabled (disabled widgets: no interaction, no focus, disabled-state colors).
         // Virtual: derived classes holding extra interaction state (e.g. BoxWidget hover/pressed) override it.
         // Call the base version first, then clear their own transients.
-        virtual void SetEnabled(bool enabled);
+        // Public mutators are non-virtual shells: the liveness guard runs before any
+        // virtual dispatch (a virtual call on a freed object reads the vptr first).
+        void SetEnabled(bool enabled);
         // Whether enabled
         bool isEnabled() const {
             if (rejectIfMovedFrom(__func__)) return false;
@@ -1061,7 +1083,7 @@ namespace Kit {
         // The value is user intent and takes priority over natural size; choice widgets override this to disable auto-fit.
         // See AutoSize, SetDefaultSize.
         /// @note 父容器 AlignItems::Stretch 会覆盖交叉轴尺寸，需要 SetAlignSelf(AlignItems::Start/Center/End) 才生效。
-        virtual void SetSize(float width, float height);
+        void SetSize(float width, float height);
 
         // Sets position and size in one call. x/y = coordinates (pixels);
         // width/height in pixels.
@@ -1426,6 +1448,11 @@ namespace Kit {
         // call from style setters. Window then skips theme overwrite at ATTACH (AddWidget),
         // but an explicit theme change (Window::SetTheme / dark-mode switch) still overwrites. Granularity is the whole widget, not per-field.
         void markStyled() { styled_ = true; invalidateHintCache(); }
+
+        // Virtual implementation hooks for the guarded public shells SetEnabled / SetSize.
+        // Derived classes override these instead of the public names.
+        virtual void onSetEnabled(bool enabled);
+        virtual void onSetSize(float width, float height);
 
         // Notification hook fired just before a direct child is detached or cleared (not when
         // merely moved with the parent). Containers that cache child pointers (ScrollView's
@@ -1792,9 +1819,10 @@ namespace Kit {
         void assign(T& w) noexcept {
             ptr_ = nullptr;
             token_ = 0;
-            if (!Detail::WidgetPointerAlive(&w) || w.isMovedFrom()) return;
+            // One registry lookup (thread-cached) returns the generation token; a
+            // moved-from shell has already unregistered/re-registered separately.
             const uint64_t t = Detail::WidgetToken(&w);
-            if (t == 0) return;
+            if (t == 0 || w.isMovedFrom()) return;
             ptr_ = &w;
             token_ = t;
         }

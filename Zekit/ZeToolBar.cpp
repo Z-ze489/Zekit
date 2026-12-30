@@ -249,9 +249,9 @@ namespace Kit {
         };
     }
 
-    void ToolBar::SetSize(float width, float height) {
+    void ToolBar::onSetSize(float width, float height) {
         if (rejectIfMovedFrom(__func__)) return;
-        Widget::SetSize(width, height);
+        Widget::onSetSize(width, height);
         Invalidate();
         notifyLayoutInputChanged();
         RequestWindowRedraw();

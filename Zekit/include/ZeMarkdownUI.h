@@ -275,7 +275,7 @@ namespace Kit {
 
         // ---- Widget overrides ----
         void ApplyTheme(const Theme& theme) override;
-        void SetEnabled(bool enabled) override;
+        void onSetEnabled(bool enabled) override;
         void Paint(FrameCollector& fc) const override;
         void DoLayout() override;
         bool fadesWhenDisabled() const override { return true; }

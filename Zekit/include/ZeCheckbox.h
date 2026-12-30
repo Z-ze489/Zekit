@@ -158,9 +158,10 @@ namespace Kit {
 
         /// @brief Toggles state and triggers callbacks; mouse click and keyboard Space both call it.
         /// @note Returns immediately without toggling or triggering callbacks when disabled.
-        virtual void Activate();
+        void Activate();
 
     protected:
+        virtual void onActivate();
         /// @brief Default box style taken from the theme's checkbox section
         const BoxStyle& themeBox(const Theme& t) const override;
         /// @brief Default text style taken from the theme's checkbox section

@@ -21,7 +21,7 @@ namespace Kit {
         explicit EditableComboBox(std::string placeholder = std::string());
 
         /// @brief Enable/disable together with the embedded face editor (keeps text/caret muted when disabled)
-        void SetEnabled(bool enabled) override;
+        void onSetEnabled(bool enabled) override;
 
         // Value (free text)
 

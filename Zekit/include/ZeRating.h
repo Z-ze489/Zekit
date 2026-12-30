@@ -44,7 +44,7 @@ namespace Kit {
 
         /// @brief Disabled also lowers opacity and consumes no events at all.
         /// @note Overrides Widget::SetEnabled only to also clear the hover preview.
-        void SetEnabled(bool enabled) override;
+        void onSetEnabled(bool enabled) override;
 
         // Appearance (value interface)
 

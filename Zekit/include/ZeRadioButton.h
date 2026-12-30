@@ -123,9 +123,10 @@ namespace Kit {
         /// @brief Selects this item (clears others in the group + triggers callback) -- the only selection exit
         /// @note Both mouse click and keyboard Space call it. In disabled state it returns immediately.
         /// Calling it again when already selected: does not re-trigger the callback (idempotent).
-        virtual void Activate();
+        void Activate();
 
     protected:
+        virtual void onActivate();
         /// @brief Default box style takes the theme's checkbox section (shared with Checkbox)
         const BoxStyle& themeBox(const Theme& t) const override;
         /// @brief Default text style takes the theme's checkbox section (shared with Checkbox)

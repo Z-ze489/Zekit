@@ -134,8 +134,9 @@ namespace Kit {
     }
 
     void ScrollView::notifyScrolled(double x, double y) {
+        WidgetHandle<ScrollView> self(*this);
         onScrollOffsetChanged(x, y);
-        if (!isAlive()) return;
+        if (!self) return;
         const float fx = static_cast<float>(x);
         const float fy = static_cast<float>(y);
         // Copy callbacks before invoking: a callback may destroy this ScrollView,
@@ -144,10 +145,10 @@ namespace Kit {
             ScrollAction cb = onScroll_;
             if (cb) cb(fx, fy);
         }
-        if (!isAlive()) return;
+        if (!self) return;
         {
             SelfAction2<float, float> cb = selfOnScroll_;
-            if (cb) cb(*this, fx, fy);
+            if (cb) cb(*self, fx, fy);
         }
     }
 

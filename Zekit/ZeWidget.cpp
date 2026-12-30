@@ -59,7 +59,8 @@ namespace Kit {
 
         struct AliveCache {
             uint64_t epoch = 0;
-            const Widget* ptrs[32] = {};
+            const Widget* ptrs[64] = {};
+            uint64_t tokens[64] = {};
             uint32_t count = 0;
         };
         thread_local AliveCache g_aliveCache;
@@ -69,8 +70,10 @@ namespace Kit {
             auto& reg = GetWidgetRegistry();
             auto& sh = reg.shardFor(p);
             const uint64_t token = reg.nextToken.fetch_add(1, std::memory_order_relaxed);
-            std::lock_guard<std::mutex> lock(sh.mutex);
-            sh.map[p] = token ? token : 1;
+            {
+                std::lock_guard<std::mutex> lock(sh.mutex);
+                sh.map[p] = token ? token : 1;
+            }
         }
 
         void UnregisterWidgetAlive(const Widget* p) {
@@ -86,38 +89,51 @@ namespace Kit {
     }
 
     namespace Detail {
-        bool WidgetPointerAlive(const Widget* p) noexcept {
-            if (!p) return false;
-            auto& reg = GetWidgetRegistry();
-            const uint64_t ep = reg.lifeEpoch.load(std::memory_order_acquire);
-            AliveCache& cache = g_aliveCache;
-            if (cache.epoch == ep) {
-                for (uint32_t i = 0; i < cache.count; ++i)
-                    if (cache.ptrs[i] == p) return true;
-            }
-            bool found = false;
-            {
-                auto& sh = reg.shardFor(p);
-                std::lock_guard<std::mutex> lock(sh.mutex);
-                found = sh.map.find(p) != sh.map.end();
-            }
-            if (found) {
+        namespace {
+            bool LookupWidgetToken(const Widget* p, uint64_t& tokenOut) noexcept {
+                tokenOut = 0;
+                if (!p) return false;
+                auto& reg = GetWidgetRegistry();
+                const uint64_t ep = reg.lifeEpoch.load(std::memory_order_acquire);
+                AliveCache& cache = g_aliveCache;
+                if (cache.epoch == ep) {
+                    for (uint32_t i = 0; i < cache.count; ++i) {
+                        if (cache.ptrs[i] == p) {
+                            tokenOut = cache.tokens[i];
+                            return tokenOut != 0;
+                        }
+                    }
+                }
+                uint64_t token = 0;
+                {
+                    auto& sh = reg.shardFor(p);
+                    std::lock_guard<std::mutex> lock(sh.mutex);
+                    auto it = sh.map.find(p);
+                    if (it != sh.map.end()) token = it->second;
+                }
+                if (token == 0) return false;
                 if (cache.epoch != ep) {
                     cache.epoch = ep;
                     cache.count = 0;
                 }
-                if (cache.count < 32) cache.ptrs[cache.count++] = p;
+                if (cache.count < 64) {
+                    cache.ptrs[cache.count] = p;
+                    cache.tokens[cache.count] = token;
+                    ++cache.count;
+                }
+                tokenOut = token;
+                return true;
             }
-            return found;
+        }
+
+        bool WidgetPointerAlive(const Widget* p) noexcept {
+            uint64_t token = 0;
+            return LookupWidgetToken(p, token);
         }
 
         uint64_t WidgetToken(const Widget* p) noexcept {
-            if (!p) return 0;
-            auto& reg = GetWidgetRegistry();
-            auto& sh = reg.shardFor(p);
-            std::lock_guard<std::mutex> lock(sh.mutex);
-            auto it = sh.map.find(p);
-            return (it == sh.map.end()) ? 0 : it->second;
+            uint64_t token = 0;
+            return LookupWidgetToken(p, token) ? token : 0;
         }
     }
 
@@ -598,6 +614,11 @@ namespace Kit {
     }
 
     void Widget::SetEnabled(bool enabled) {
+        if (rejectIfMovedFrom(__func__)) return;
+        onSetEnabled(enabled);
+    }
+
+    void Widget::onSetEnabled(bool enabled) {
         if (rejectIfMovedFrom(__func__)) return;
         if (disabled_ == !enabled) return;
         disabled_ = !enabled;
@@ -1467,6 +1488,11 @@ namespace Kit {
     }
 
     void Widget::SetSize(float width, float height) {
+        if (rejectIfMovedFrom(__func__)) return;
+        onSetSize(width, height);
+    }
+
+    void Widget::onSetSize(float width, float height) {
         if (rejectIfMovedFrom(__func__)) return;
         width = sanitizeDimension(*this, width, __func__, "width");
         height = sanitizeDimension(*this, height, __func__, "height");

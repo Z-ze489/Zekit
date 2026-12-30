@@ -170,9 +170,9 @@ namespace Kit {
         }
     }
 
-    void EditableComboBox::SetEnabled(bool enabled) {
+    void EditableComboBox::onSetEnabled(bool enabled) {
         if (rejectIfMovedFrom(__func__)) return;
-        ComboBox::SetEnabled(enabled);
+        ComboBox::onSetEnabled(enabled);
         if (editor_) editor_->SetEnabled(enabled);
     }
 

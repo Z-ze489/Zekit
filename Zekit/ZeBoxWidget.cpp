@@ -12,9 +12,9 @@
 
 namespace Kit {
 
-    void BoxWidget::SetEnabled(bool enabled) {
+    void BoxWidget::onSetEnabled(bool enabled) {
         if (rejectIfMovedFrom(__func__)) return;
-        Widget::SetEnabled(enabled);
+        Widget::onSetEnabled(enabled);
         if (!isEnabled()) {
             hovered_ = false;
             pressed_ = false;

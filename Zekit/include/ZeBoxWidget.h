@@ -22,7 +22,7 @@ namespace Kit {
         // SetEnabled is overridden here to also clear hover/press state.
 
         /// @brief Overrides the base class: also clears hover/press state when disabled (avoids stale fake highlight)
-        void SetEnabled(bool enabled) override;
+        void onSetEnabled(bool enabled) override;
 
         /// @brief Whether currently hovered (maintained by OnMouseEnter / OnMouseLeave)
         bool isHovered() const { return hovered_; }

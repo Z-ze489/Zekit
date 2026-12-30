@@ -78,6 +78,11 @@ namespace Kit {
     }
 
     void Checkbox::Activate() {
+        if (rejectIfMovedFrom(__func__)) return;
+        onActivate();
+    }
+
+    void Checkbox::onActivate() {
         advanceState();
     }
 

@@ -56,7 +56,7 @@ namespace Kit {
         bool acceptsDirectories() const { return acceptDirs_; }
 
         /// @brief Disabling clears any drag-active feedback; disabled zones ignore drag enter/over/drop.
-        void SetEnabled(bool enabled) override;
+        void onSetEnabled(bool enabled) override;
 
         // State query / appearance
 

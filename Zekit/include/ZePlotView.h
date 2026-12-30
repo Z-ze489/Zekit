@@ -77,7 +77,7 @@ namespace Kit {
         void SetTextColor(const Color4f& c);
 
         /// @brief Disables interaction and clears drag bookkeeping while keeping the painted box identical to the enabled state
-        void SetEnabled(bool enabled) override;
+        void onSetEnabled(bool enabled) override;
 
         // Content-area size
 

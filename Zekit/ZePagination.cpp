@@ -36,6 +36,7 @@ namespace Kit {
     }
 
     void Pagination::SetPageCount(int totalPages) {
+        if (rejectIfMovedFrom(__func__)) return;
         totalPages_ = (totalPages > 0) ? totalPages : 0;
         if (totalPages_ > 0) page_ = std::clamp(page_, 1, totalPages_);
         else                 page_ = 1;
@@ -44,6 +45,7 @@ namespace Kit {
     }
 
     void Pagination::SetCurrentPage(int page) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (totalPages_ <= 0) return;
         const int target = std::clamp(page, 1, totalPages_);
 
@@ -57,12 +59,14 @@ namespace Kit {
     }
 
     void Pagination::SetMaxButtons(int count) {
+        if (rejectIfMovedFrom(__func__)) return;
         maxButtons_ = (count > kMinButtons) ? count : kMinButtons;
         rebuildItems();
         RequestWindowRedraw();
     }
 
     void Pagination::SetAlign(Align a) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (align_ == a) return;
         align_ = a;
         invalidateStripGeometry();
@@ -70,6 +74,7 @@ namespace Kit {
     }
 
     void Pagination::SetShowEdges(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (showEdges_ == on) return;
         showEdges_ = on;
         rebuildItems();
@@ -77,6 +82,7 @@ namespace Kit {
     }
 
     void Pagination::SetShowArrows(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
         if (showArrows_ == on) return;
         showArrows_ = on;
         rebuildItems();

@@ -42,11 +42,11 @@ namespace Kit {
         RequestWindowRedraw();
     }
 
-    void PlotView::SetEnabled(bool enabled) {
+    void PlotView::onSetEnabled(bool enabled) {
         if (rejectIfMovedFrom(__func__)) return;
         // Skip BoxWidget's hover/press clearing so the box keeps the exact enabled appearance
         // across disable/enable; disabled interaction is already gated in the event handlers.
-        Widget::SetEnabled(enabled);
+        Widget::onSetEnabled(enabled);
         if (!isEnabled()) {
             held_ = false;
             lastValid_ = false;

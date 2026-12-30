@@ -36,22 +36,26 @@ namespace Kit {
     }
 
     void Steps::SetSteps(const std::vector<std::string>& titles) {
+        if (rejectIfMovedFrom(__func__)) return;
         ItemStripBase::SetItems(titles);
         RequestWindowRedraw();
     }
 
     void Steps::SetStepTitle(int index, std::string title) {
+        if (rejectIfMovedFrom(__func__)) return;
         SetItemLabel(index, std::move(title));
         RequestWindowRedraw();
     }
 
     void Steps::SetCircleSize(float diameter) {
+        if (rejectIfMovedFrom(__func__)) return;
         circleSize_ = (diameter > 0.0f) ? diameter : 0.0f;
         Invalidate();
         RequestWindowRedraw();
     }
 
     void Steps::SetTitleGap(float gap) {
+        if (rejectIfMovedFrom(__func__)) return;
         titleGap_ = (gap > 0.0f) ? gap : 0.0f;
         RequestWindowRedraw();
     }

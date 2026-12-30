@@ -60,6 +60,11 @@ namespace Kit {
     }
 
     void RadioButton::Activate() {
+        if (rejectIfMovedFrom(__func__)) return;
+        onActivate();
+    }
+
+    void RadioButton::onActivate() {
         if (!isEnabled()) return;
         if (selected_) return;
 

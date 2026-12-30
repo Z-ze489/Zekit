@@ -71,7 +71,8 @@ namespace Kit {
         void DoLayout() override;
 
         /// @brief Resizing the toolbar also invalidates its overflow layout and requests a redraw
-        void SetSize(float width, float height) override;
+        // Internal hook for Widget::SetSize (public SetSize guards liveness first).
+        void onSetSize(float width, float height) override;
 
         // @brief Re-injects from the `toolbar` theme section (base color / border / divider / padding)
         void ApplyTheme(const Theme& t) override;

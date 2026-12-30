@@ -84,6 +84,10 @@ namespace Kit {
 
     void Button::Activate() {
         if (rejectIfMovedFrom(__func__)) return;
+        onActivate();
+    }
+
+    void Button::onActivate() {
         if (!isEnabled()) return;
         // Copy callbacks before invoking: either may destroy this Button.
         WidgetHandle<Button> self(*this);

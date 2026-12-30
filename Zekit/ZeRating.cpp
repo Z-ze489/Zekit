@@ -123,9 +123,9 @@ namespace Kit {
         RequestWindowRedraw();
     }
 
-    void Rating::SetEnabled(bool enabled) {
+    void Rating::onSetEnabled(bool enabled) {
         if (rejectIfMovedFrom(__func__)) return;
-        BoxWidget::SetEnabled(enabled);
+        BoxWidget::onSetEnabled(enabled);
         if (!enabled) {
             hoverValue_ = -1.0f;
             dragging_ = false;

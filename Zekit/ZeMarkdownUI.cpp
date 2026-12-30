@@ -4471,9 +4471,9 @@ void MarkdownUI::ApplyTheme(const Theme& theme) {
     RequestWindowRedraw();
 }
 
-void MarkdownUI::SetEnabled(bool enabled) {
+void MarkdownUI::onSetEnabled(bool enabled) {
     if (rejectIfMovedFrom(__func__)) return;
-    ScrollView::SetEnabled(enabled);
+    Widget::onSetEnabled(enabled);
     if (!enabled) {
         if (data_) {
             data_->dragging = false;
