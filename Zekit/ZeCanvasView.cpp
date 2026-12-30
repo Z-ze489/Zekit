@@ -302,7 +302,7 @@ namespace Kit {
             const bool fadeActive = ancestorFade || (!w->isEnabled() && w->fadesWhenDisabled());
             const float fadeMul = (fadeActive && theme) ? theme->disabledContentOpacity : 1.0f;
 
-            if (!w->children().empty()) {
+            if (w->arrangesChildren()) {
                 if (auto* lb = dynamic_cast<LayoutBase*>(w)) lb->EnsureLayout();
             }
 

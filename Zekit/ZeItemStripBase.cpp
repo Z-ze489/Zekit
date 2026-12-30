@@ -152,8 +152,16 @@ namespace Kit {
     }
 
     void ItemStripBase::notifyCurrentChanged(int index) {
-        if (onChanged_)     onChanged_(*this, index);
-        if (onChangedSelf_) onChangedSelf_(*this);
+        WidgetHandle<ItemStripBase> self(*this);
+        {
+            auto cb = onChanged_;
+            if (cb) cb(*this, index);
+        }
+        if (!self) return;
+        {
+            auto cb = onChangedSelf_;
+            if (cb) cb(*self);
+        }
     }
 
     void ItemStripBase::requestRepaint() {

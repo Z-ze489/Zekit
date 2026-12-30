@@ -140,8 +140,16 @@ namespace Kit {
         if (rejectIfMovedFrom(__func__)) return;
             onToggledSelf_ = std::move(handler); }
     void Switch::notify(bool on) {
-        if (onToggled_)     onToggled_(*this, on);
-        if (onToggledSelf_) onToggledSelf_(*this);
+        WidgetHandle<Switch> self(*this);
+        {
+            auto cb = onToggled_;
+            if (cb) cb(*this, on);
+        }
+        if (!self) return;
+        {
+            auto cb = onToggledSelf_;
+            if (cb) cb(*self);
+        }
     }
 
     void Switch::toggleByUser() {

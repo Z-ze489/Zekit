@@ -267,8 +267,16 @@ namespace Kit {
     void Steps::OnCurrentChangedByUser(int index) {
         if (index < 0 || index >= static_cast<int>(itemCount())) return;
 
-        if (onStepChanged_)     onStepChanged_(*this, index);
-        if (onStepChangedSelf_) onStepChangedSelf_(*this);
+        WidgetHandle<Steps> self(*this);
+        {
+            auto cb = onStepChanged_;
+            if (cb) cb(*this, index);
+        }
+        if (!self) return;
+        {
+            auto cb = onStepChangedSelf_;
+            if (cb) cb(*self);
+        }
     }
 
 }

@@ -304,8 +304,16 @@ namespace Kit {
     }
 
     void Sidebar::OnCurrentChangedByUser(int index) {
-        if (onActivated_)     onActivated_(*this, index);
-        if (onActivatedSelf_) onActivatedSelf_(*this);
+        WidgetHandle<Sidebar> self(*this);
+        {
+            auto cb = onActivated_;
+            if (cb) cb(*this, index);
+        }
+        if (!self) return;
+        {
+            auto cb = onActivatedSelf_;
+            if (cb) cb(*self);
+        }
     }
 
     float Sidebar::hintWidth() const {

@@ -540,6 +540,11 @@ namespace Kit {
 		// cb parameter: true = maximized, false = restored to normal. Empty clears it.
 		void SetOnStateChanged(std::function<void(bool maximized)> cb);
 
+		// Fires when the window moves to a monitor with a different DPI (Win32 WM_DPICHANGED).
+		// scaleFactor = new DPI / 96.0 (e.g. 1.25 for 120 DPI). Empty clears it.
+		// Layout and text-measurement caches are invalidated before the callback runs.
+		void SetOnDpiChanged(std::function<void(float scaleFactor)> cb);
+
 		// Widget-scoped state observer: used by built-in chrome (e.g. TitleBar) that must follow the native state.
 		// The slot is removed automatically when `owner` is detached/destroyed. Returns a non-zero id, or 0 on failure.
 		int AddStateObserver(const Widget& owner, std::function<void(bool maximized)> fn);

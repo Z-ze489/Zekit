@@ -85,8 +85,17 @@ namespace Kit {
     void Button::Activate() {
         if (rejectIfMovedFrom(__func__)) return;
         if (!isEnabled()) return;
-        if (onClick_)     onClick_();
-        if (selfOnClick_) selfOnClick_(*this);
+        // Copy callbacks before invoking: either may destroy this Button.
+        WidgetHandle<Button> self(*this);
+        {
+            Action cb = onClick_;
+            if (cb) cb();
+        }
+        if (!self) return;
+        {
+            SelfAction cb = selfOnClick_;
+            if (cb) cb(*self);
+        }
     }
 
     void Button::SetImage(std::string path) {
@@ -362,8 +371,16 @@ namespace Kit {
         if (!isEnabled()) return false;
         if (e.button != MouseButton::Left) return false;
         pressed_ = true;
-        if (onPress_)     onPress_();
-        if (selfOnPress_) selfOnPress_(*this);
+        WidgetHandle<Button> self(*this);
+        {
+            Action cb = onPress_;
+            if (cb) cb();
+        }
+        if (!self) return true;
+        {
+            SelfAction cb = selfOnPress_;
+            if (cb) cb(*self);
+        }
         return true;
     }
 
@@ -374,9 +391,18 @@ namespace Kit {
 
         if (!wasPressed) return false;
 
-        if (onRelease_)     onRelease_();
-        if (selfOnRelease_) selfOnRelease_(*this);
-        Activate();
+        WidgetHandle<Button> self(*this);
+        {
+            Action cb = onRelease_;
+            if (cb) cb();
+        }
+        if (!self) return true;
+        {
+            SelfAction cb = selfOnRelease_;
+            if (cb) cb(*self);
+        }
+        if (!self) return true;
+        self->Activate();
         return true;
     }
 

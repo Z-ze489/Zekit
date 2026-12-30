@@ -111,6 +111,9 @@ namespace Kit {
             if (readOnly_ == ro) return;
             readOnly_ = ro;
             if (ro) cancelComposition();
+            // Read-only changes wantsIme(): update the platform IME context immediately
+            // when this widget currently owns focus (there is no focus edge to do it).
+            if (hasFocus()) refreshPlatformIme();
             RequestWindowRedraw();
         }
         bool isReadOnly() const { return readOnly_; }

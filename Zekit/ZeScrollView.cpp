@@ -34,6 +34,13 @@ namespace Kit {
         syncSizePolicy();
     }
 
+    void ScrollView::OnChildRemoved(Widget& child) {
+        if (anchorChild_ == &child) {
+            anchorChild_ = nullptr;
+            anchorValid_ = false;
+        }
+    }
+
     void ScrollView::SetScrollDirection(ScrollDirection dir) {
         if (rejectIfMovedFrom(__func__)) return;
         if (scrollDir_ == dir) return;
@@ -100,7 +107,9 @@ namespace Kit {
             effScrollX_ = eff;
             setScrollOffset(static_cast<float>(effScrollX_), static_cast<float>(effScrollY_));
             PaintCacheAccess::MarkDirty(*this);
+            WidgetHandle<ScrollView> self(*this);
             notifyScrolled(effScrollX_, effScrollY_);
+            if (!self) return;
             noteHoverResync();
         }
         RequestWindowRedraw();
@@ -116,7 +125,9 @@ namespace Kit {
             effScrollY_ = eff;
             setScrollOffset(static_cast<float>(effScrollX_), static_cast<float>(effScrollY_));
             PaintCacheAccess::MarkDirty(*this);
+            WidgetHandle<ScrollView> self(*this);
             notifyScrolled(effScrollX_, effScrollY_);
+            if (!self) return;
             noteHoverResync();
         }
         RequestWindowRedraw();
@@ -124,10 +135,20 @@ namespace Kit {
 
     void ScrollView::notifyScrolled(double x, double y) {
         onScrollOffsetChanged(x, y);
+        if (!isAlive()) return;
         const float fx = static_cast<float>(x);
         const float fy = static_cast<float>(y);
-        if (onScroll_)     onScroll_(fx, fy);
-        if (selfOnScroll_) selfOnScroll_(*this, fx, fy);
+        // Copy callbacks before invoking: a callback may destroy this ScrollView,
+        // which would otherwise destroy the std::function while it is executing.
+        {
+            ScrollAction cb = onScroll_;
+            if (cb) cb(fx, fy);
+        }
+        if (!isAlive()) return;
+        {
+            SelfAction2<float, float> cb = selfOnScroll_;
+            if (cb) cb(*this, fx, fy);
+        }
     }
 
     void ScrollView::applyScrollBounds(double maxX, double maxY) {
@@ -139,8 +160,10 @@ namespace Kit {
         effScrollX_ = ClampScroll(scrollX_, maxScrollX_);
         effScrollY_ = ClampScroll(scrollY_, maxScrollY_);
         setScrollOffset(static_cast<float>(effScrollX_), static_cast<float>(effScrollY_));
-        if (effScrollX_ != prevEffX || effScrollY_ != prevEffY)
+        if (effScrollX_ != prevEffX || effScrollY_ != prevEffY) {
+            WidgetHandle<ScrollView> self(*this);
             notifyScrolled(effScrollX_, effScrollY_);
+        }
     }
 
     bool ScrollView::OnMouseWheel(MouseEvent& e) {
@@ -158,16 +181,19 @@ namespace Kit {
             break;
         }
 
+        WidgetHandle<ScrollView> self(*this);
         if (horizontal) {
             const double before = scrollX_;
             const double target = std::min(std::max(scrollX_ - delta, 0.0), maxScrollX_);
             setScrollXValue(target);
+            if (!self) { e.accept(); return true; }
             if (scrollX_ == before) return false;
         }
         else {
             const double before = scrollY_;
             const double target = std::min(std::max(scrollY_ - delta, 0.0), maxScrollY_);
             setScrollYValue(target);
+            if (!self) { e.accept(); return true; }
             if (scrollY_ == before) return false;
         }
 
@@ -250,8 +276,11 @@ namespace Kit {
         effScrollY_ = ClampScroll(scrollY_, maxScrollY_);
         setScrollOffset(static_cast<float>(effScrollX_), static_cast<float>(effScrollY_));
 
-        if (effScrollX_ != prevEffX || effScrollY_ != prevEffY)
+        if (effScrollX_ != prevEffX || effScrollY_ != prevEffY) {
+            WidgetHandle<ScrollView> self(*this);
             notifyScrolled(effScrollX_, effScrollY_);
+            if (!self) return;
+        }
 
         captureAnchor();
     }
@@ -457,8 +486,10 @@ namespace Kit {
 
             double target = (click < thumbStart) ? (cur - page) : (cur + page);
             target = std::min(std::max(target, 0.0), bar.maxScroll);
+            WidgetHandle<ScrollView> self(*this);
             if (axis == 1) setScrollXValue(target);
             else           setScrollYValue(target);
+            if (!self) return true;   // OnScroll callback destroyed this view
 
             const float travel = (axis == 1) ? (bar.trackW - thumbLen) : (bar.trackH - thumbLen);
             if (travel > 0.0f && bar.maxScroll > 0.0) {

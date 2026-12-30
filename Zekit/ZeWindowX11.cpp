@@ -92,6 +92,7 @@ namespace {
 
 		Atom     xsSelectionAtom{};
 		Atom     xsSettingsAtom{};
+		Atom     resourceManagerAtom{};
 		::Window xsWindow = 0;
 		Display* xsOnDpy = nullptr;
 
@@ -455,6 +456,7 @@ namespace {
 
 		s.xsSelectionAtom = Intern(dpy, "_XSETTINGS_S0");
 		s.xsSettingsAtom  = Intern(dpy, "_XSETTINGS_SETTINGS");
+		s.resourceManagerAtom = Intern(dpy, "RESOURCE_MANAGER");
 
 		s.netCurrentDesktop = Intern(dpy, "_NET_CURRENT_DESKTOP");
 		s.netFrameExtents   = Intern(dpy, "_NET_FRAME_EXTENTS");
@@ -543,12 +545,47 @@ namespace {
 	}
 
 	int ScreenDpi(Display* dpy, int screen) {
-		if (char* res = XResourceManagerString(dpy)) {
-			if (const char* p = std::strstr(res, "Xft.dpi")) {
-				p += 7;
-				while (*p == ' ' || *p == '\t' || *p == ':') ++p;
-				const int v = std::atoi(p);
-				if (v > 0) return v;
+		// Read the root RESOURCE_MANAGER property directly: XResourceManagerString
+		// caches the value loaded at startup and misses live Xft.dpi changes.
+		std::string res;
+		if (dpy) {
+			Atom rm = XS().resourceManagerAtom;
+			if (!rm) rm = XInternAtom(dpy, "RESOURCE_MANAGER", True);
+			if (rm) {
+				Atom actualType = 0;
+				int fmt = 0;
+				unsigned long n = 0, after = 0;
+				unsigned char* data = nullptr;
+				if (XGetWindowProperty(dpy, RootWindow(dpy, screen), rm, 0, 1L << 20,
+						False, XA_STRING, &actualType, &fmt, &n, &after, &data) == Success
+					&& data) {
+					res.assign(reinterpret_cast<const char*>(data), static_cast<std::size_t>(n));
+					XFree(data);
+				}
+			}
+		}
+		if (!res.empty()) {
+			// Match a real "Xft.dpi:" resource line (not a longer key or a comment).
+			const char* p = res.c_str();
+			while (p && *p) {
+				while (*p == ' ' || *p == '\t') ++p;
+				if (*p == '!' || *p == '#') {
+					while (*p && *p != '\n') ++p;
+					if (*p == '\n') ++p;
+					continue;
+				}
+				if (std::strncmp(p, "Xft.dpi", 7) == 0) {
+					const char* q = p + 7;
+					while (*q == ' ' || *q == '\t') ++q;
+					if (*q == ':') {
+						++q;
+						while (*q == ' ' || *q == '\t') ++q;
+						const int v = std::atoi(q);
+						if (v > 0) return v;
+					}
+				}
+				while (*p && *p != '\n') ++p;
+				if (*p == '\n') ++p;
 			}
 		}
 		const int mm = DisplayWidthMM(dpy, screen);
@@ -1234,6 +1271,7 @@ namespace Plat {
 		int  m_shadowW = 0, m_shadowH = 0;
 		bool m_dark = false;
 		int  m_xsDark = 0;
+		int  m_lastDpi = 0;
 		unsigned int m_backdrop = 0;
 
 		float m_spotX = 0.0f;
@@ -1368,8 +1406,13 @@ namespace Plat {
 		void ApplyImeSpot() {
 			if (!m_ic || !m_imeEnabled || !m_spotValid) return;
 
-			XPoint spot = { static_cast<short>(std::lround(m_spotX)),
-			                static_cast<short>(std::lround(m_spotBottom)) };
+			auto toShort = [](float v) -> short {
+				long r = std::lround(v);
+				if (r < -32768) r = -32768;
+				if (r > 32767) r = 32767;
+				return static_cast<short>(r);
+			};
+			XPoint spot = { toShort(m_spotX), toShort(m_spotBottom) };
 
 			if (Plat::TraceLifecycle()) {
 				ZEKIT_LOGD("input", "IME anchor -> (%d,%d) (line top %d)",
@@ -2217,7 +2260,10 @@ namespace Plat {
 			if (ev.xfocus.detail == NotifyInferior) break;
 			if (ev.xfocus.mode == NotifyGrab || ev.xfocus.mode == NotifyUngrab ||
 				ev.xfocus.mode == NotifyWhileGrabbed) break;
-			if (m_ic && m_imeEnabled) XSetICFocus(m_ic);
+			if (m_ic && m_imeEnabled) {
+				XSetICFocus(m_ic);
+				ApplyImeSpot();   // re-announce the cached caret after regaining focus
+			}
 			if (!m_active) {
 				m_active = true;
 				if (NoteWindowActivated() == ActivationEdge::Gained)
@@ -2296,6 +2342,19 @@ namespace Plat {
 			else if (ev.xproperty.atom == XS().xsSelectionAtom &&
 				ev.xproperty.window == RootWindow(m_dpy, m_screen)) {
 				OnXSettingsChanged();
+			}
+			else if (ev.xproperty.atom == XS().resourceManagerAtom &&
+				ev.xproperty.window == RootWindow(m_dpy, m_screen)) {
+				const int newDpi = ScreenDpi(m_dpy, m_screen);
+				if (m_lastDpi == 0) {
+					m_lastDpi = newDpi;
+				} else if (newDpi > 0 && newDpi != m_lastDpi) {
+					m_lastDpi = newDpi;
+					Event e;
+					e.kind = EventKind::DpiChanged;
+					e.dpi = newDpi;
+					Emit(e);
+				}
 			}
 			break;
 
@@ -3191,6 +3250,7 @@ namespace Plat {
 		SetDarkTitleBar(m_impl->m_dark);
 
 		WatchXSettings();
+		m_impl->m_lastDpi = ScreenDpi(dpy, m_impl->m_screen);
 
 		if (XIM im = SharedInputMethod(dpy)) {
 			m_impl->m_ic = XCreateIC(im,
@@ -3431,7 +3491,8 @@ namespace Plat {
 		}
 		else if (ev.type == PropertyNotify &&
 			((ev.xany.window == DefaultRootWindow(dpy) &&
-			  ev.xproperty.atom == XS().xsSelectionAtom) ||
+			  (ev.xproperty.atom == XS().xsSelectionAtom ||
+			   ev.xproperty.atom == XS().resourceManagerAtom)) ||
 			 (XS().xsWindow != 0 &&
 			  ev.xany.window == XS().xsWindow &&
 			  ev.xproperty.atom == XS().xsSettingsAtom))) {

@@ -68,8 +68,16 @@ namespace Kit {
         markStyled();
         RequestWindowRedraw();
 
-        if (onSelected_)     onSelected_(*this);
-        if (onSelectedBool_) onSelectedBool_(*this, true);
+        WidgetHandle<RadioButton> self(*this);
+        {
+            auto cb = onSelected_;
+            if (cb) cb(*this);
+        }
+        if (!self) return;
+        {
+            auto cb = onSelectedBool_;
+            if (cb) cb(*self, true);
+        }
     }
 
     void RadioButton::SetOnSelected(SelectedAction handler) {

@@ -179,6 +179,9 @@ namespace Kit {
         float hintHeightFor(float availWidth) const override;
 
     protected:
+        /// @brief Drops the scroll anchor when its child is detached/destroyed before storage is freed
+        void OnChildRemoved(Widget& child) override;
+
         /// @brief Reserves space for the right vertical scroll bar (see LayoutBase::reservedRight)
         float reservedRight() const override;
         /// @brief Reserves space for the bottom horizontal scroll bar

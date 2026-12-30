@@ -1,14 +1,17 @@
 #include "pch.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
 #include <set>
 #include <string>
 #include <typeinfo>
+#include <unordered_map>
 #if defined(__GNUG__)
 #  include <cxxabi.h>
 #endif
@@ -26,6 +29,110 @@
 #include "ZePaintCache.h"
 
 namespace Kit {
+
+    namespace {
+        // ---- Widget liveness registry (see ZeWidget.h Detail::WidgetPointerAlive) ----
+        // Sharded map: pointer -> monotonically increasing generation token. Reads use a
+        // per-thread cache invalidated by a global epoch bump on destruction, so hot
+        // accessor guards stay cheap while stale pointers still fail safely.
+        struct WidgetRegistry {
+            static constexpr std::size_t kShardCount = 64;
+            struct Shard {
+                std::mutex mutex;
+                std::unordered_map<const Widget*, uint64_t> map;
+            };
+            std::array<Shard, kShardCount> shards;
+            std::atomic<uint64_t> nextToken{ 1 };
+            std::atomic<uint64_t> lifeEpoch{ 1 };
+
+            Shard& shardFor(const Widget* p) {
+                const uintptr_t h = (reinterpret_cast<uintptr_t>(p) >> 4) ^
+                                    (reinterpret_cast<uintptr_t>(p) >> 12);
+                return shards[h & (kShardCount - 1)];
+            }
+        };
+
+        WidgetRegistry& GetWidgetRegistry() {
+            static WidgetRegistry* r = new WidgetRegistry();   // leaked: safe during static teardown
+            return *r;
+        }
+
+        struct AliveCache {
+            uint64_t epoch = 0;
+            const Widget* ptrs[32] = {};
+            uint32_t count = 0;
+        };
+        thread_local AliveCache g_aliveCache;
+
+        void RegisterWidgetAlive(const Widget* p) {
+            if (!p) return;
+            auto& reg = GetWidgetRegistry();
+            auto& sh = reg.shardFor(p);
+            const uint64_t token = reg.nextToken.fetch_add(1, std::memory_order_relaxed);
+            std::lock_guard<std::mutex> lock(sh.mutex);
+            sh.map[p] = token ? token : 1;
+        }
+
+        void UnregisterWidgetAlive(const Widget* p) {
+            if (!p) return;
+            auto& reg = GetWidgetRegistry();
+            auto& sh = reg.shardFor(p);
+            {
+                std::lock_guard<std::mutex> lock(sh.mutex);
+                sh.map.erase(p);
+            }
+            reg.lifeEpoch.fetch_add(1, std::memory_order_release);
+        }
+    }
+
+    namespace Detail {
+        bool WidgetPointerAlive(const Widget* p) noexcept {
+            if (!p) return false;
+            auto& reg = GetWidgetRegistry();
+            const uint64_t ep = reg.lifeEpoch.load(std::memory_order_acquire);
+            AliveCache& cache = g_aliveCache;
+            if (cache.epoch == ep) {
+                for (uint32_t i = 0; i < cache.count; ++i)
+                    if (cache.ptrs[i] == p) return true;
+            }
+            bool found = false;
+            {
+                auto& sh = reg.shardFor(p);
+                std::lock_guard<std::mutex> lock(sh.mutex);
+                found = sh.map.find(p) != sh.map.end();
+            }
+            if (found) {
+                if (cache.epoch != ep) {
+                    cache.epoch = ep;
+                    cache.count = 0;
+                }
+                if (cache.count < 32) cache.ptrs[cache.count++] = p;
+            }
+            return found;
+        }
+
+        uint64_t WidgetToken(const Widget* p) noexcept {
+            if (!p) return 0;
+            auto& reg = GetWidgetRegistry();
+            auto& sh = reg.shardFor(p);
+            std::lock_guard<std::mutex> lock(sh.mutex);
+            auto it = sh.map.find(p);
+            return (it == sh.map.end()) ? 0 : it->second;
+        }
+    }
+
+    Widget::LivenessToken::~LivenessToken() {
+        UnregisterWidgetAlive(owner);
+    }
+
+    Widget::Widget() {
+        liveness_.owner = this;
+        RegisterWidgetAlive(this);
+    }
+
+    bool IsWidgetAlive(const Widget* w) noexcept {
+        return Detail::WidgetPointerAlive(w);
+    }
 
     namespace {
         // 全局布局轮版本号：hint 测量缓存的失效键（声明见 ZeWidget.h 的 LayoutEpochNow/BumpLayoutEpoch）。
@@ -242,11 +349,19 @@ namespace Kit {
 
         other.movedFrom_ = true;
 
+        liveness_.owner = this;
+        RegisterWidgetAlive(this);
+
         // The moved object is a fresh root with no parent/owner: cached context is
         // "root = self, window = none". Only a subtree needs the iterative pass.
         cachedRoot_ = this;
         cachedWindow_ = nullptr;
         if (!children_.empty()) refreshTreeCaches();
+    }
+
+    void Widget::refreshPlatformIme() {
+        if (rejectIfMovedFrom(__func__)) return;
+        if (Window* win = window()) win->syncPlatformIme();
     }
 
     void Widget::SetImeEnabled(bool enabled) {
@@ -333,6 +448,17 @@ namespace Kit {
             "a.SetOnClick([](Kit::Widget& self){ Kit::As<Kit::Button>(self).Text(); }); "
             "(see ZeSelfAction.h)",
             type.c_str(), what ? what : "?");
+    }
+
+    void Widget::diagnoseDestroyed(const char* what) const {
+        const std::string key = std::string("destroyed:") + (what ? what : "?");
+        if (!DefenseLogOnce(key)) return;
+
+        ZEKIT_LOGE("widget",
+            "DEF_LIFETIME %s() called on a destroyed widget (stale reference): the widget was "
+            "removed by ClearChildren / DestroyWidget / SetWidget or its parent or window was "
+            "destroyed. Use Kit::WidgetHandle for a weak reference that turns null on destruction.",
+            what ? what : "?");
     }
 
     bool Widget::validateIncomingChild(const Widget& parent, const Widget& child) {
@@ -948,17 +1074,37 @@ namespace Kit {
     }
 
     bool Widget::runMouseFilters(Window& win, MouseEvent& e) {
+        WidgetHandle<Widget> self(*this);
+        std::vector<FilterId> ids;
+        ids.reserve(filters_.size());
+        for (const FilterSlot& slot : filters_) if (slot.filter) ids.push_back(slot.id);
         bool blocked = false;
-        for (const FilterSlot& slot : filters_) {
-            if (slot.filter && slot.filter->onMouse(win, e)) blocked = true;
+        for (FilterId id : ids) {
+            if (!self) break;
+            EventFilter* filter = nullptr;
+            for (const FilterSlot& slot : filters_) {
+                if (slot.id == id) { filter = slot.filter; break; }
+            }
+            if (!filter) continue;
+            if (filter->onMouse(win, e)) blocked = true;
         }
         return blocked;
     }
 
     bool Widget::runKeyFilters(Window& win, KeyEvent& e) {
+        WidgetHandle<Widget> self(*this);
+        std::vector<FilterId> ids;
+        ids.reserve(filters_.size());
+        for (const FilterSlot& slot : filters_) if (slot.filter) ids.push_back(slot.id);
         bool blocked = false;
-        for (const FilterSlot& slot : filters_) {
-            if (slot.filter && slot.filter->onKey(win, e)) blocked = true;
+        for (FilterId id : ids) {
+            if (!self) break;
+            EventFilter* filter = nullptr;
+            for (const FilterSlot& slot : filters_) {
+                if (slot.id == id) { filter = slot.filter; break; }
+            }
+            if (!filter) continue;
+            if (filter->onKey(win, e)) blocked = true;
         }
         return blocked;
     }
@@ -982,6 +1128,7 @@ namespace Kit {
             win->DetachSubtree(child);
             PurgeLayoutCallbacks(win, child);
         }
+        if (child.parent_ == this) OnChildRemoved(child);
         auto& v = children_;
         auto it = std::find(v.begin(), v.end(), &child);
         if (it != v.end()) v.erase(it);
@@ -1029,6 +1176,9 @@ namespace Kit {
                 if (c) PurgeLayoutCallbacks(win, *c);
             }
         }
+        for (Widget* c : children_) {
+            if (c) OnChildRemoved(*c);
+        }
 
         // Children are released in bulk now: the flag makes each child destructor's
         // RemoveWidget call a back-link break only (no per-child linear children_
@@ -1038,6 +1188,8 @@ namespace Kit {
         owned_.clear();
         detachingAll_ = false;
 
+        BumpLayoutEpoch();
+        BumpHitIndexEpoch();
         notifyLayoutInputChanged();
         RequestWindowRedraw();
     }
@@ -1064,7 +1216,10 @@ namespace Kit {
             }
         }
         auto cit = std::find(children_.begin(), children_.end(), &child);
-        if (cit != children_.end()) children_.erase(cit);
+        if (cit != children_.end()) {
+            OnChildRemoved(child);
+            children_.erase(cit);
+        }
         if (child.parent_ == this) child.parent_ = nullptr;
         child.refreshTreeCaches();
 

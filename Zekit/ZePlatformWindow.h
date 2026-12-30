@@ -88,6 +88,7 @@ namespace Plat {
 		ImeChar,
 		ImeCommit,       // IME committed text: nativeData = UTF-8 bytes (not NUL-terminated), nativeData2 = byte count
 		ThemeChanged,    // System dark/light mode or other personalization changed
+		DpiChanged,      // Window moved to a monitor with a different DPI; Event::dpi carries the new value
 		Close,           // System says "this window should close" (WM_CLOSE semantics)
 
 		// User clicked a system button; the platform layer only recognizes it semantically (✕ / minimize / maximize).
@@ -237,6 +238,9 @@ namespace Plat {
 
 		// ---- Window state (StateChanged only) ----
 		bool           stateMaximized = false;   // true = maximized, false = restored to normal
+
+		// ---- DPI (DpiChanged only) ----
+		int            dpi = 0;                  // New DPI (96 = 100% scaling)
 
 		// ---- File drag-and-drop (FileDragEnter / FileDrop guaranteed non-empty) ----
 		// Absolute UTF-8 paths of the dragged files/directories;

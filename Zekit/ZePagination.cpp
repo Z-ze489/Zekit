@@ -351,9 +351,17 @@ namespace Kit {
         if (target != page_) {
             page_ = target;
             rebuildItems();
-            if (onPageChanged_)     onPageChanged_(*this, page_);
-            if (onPageChangedSelf_) onPageChangedSelf_(*this);
-            RequestWindowRedraw();
+            WidgetHandle<Pagination> self(*this);
+            {
+                auto cb = onPageChanged_;
+                if (cb) cb(*this, page_);
+            }
+            if (!self) { e.accept(); return true; }
+            {
+                auto cb = onPageChangedSelf_;
+                if (cb) cb(*self);
+            }
+            if (self) self->RequestWindowRedraw();
         }
         e.accept();
         return true;

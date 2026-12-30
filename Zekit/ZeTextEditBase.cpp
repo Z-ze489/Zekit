@@ -535,15 +535,31 @@ namespace Kit {
         onTextMutated();
         // L1：文本内容变化（行数/行宽都可能改变 hint 测量结果）→ 推进布局轮使缓存失效
         BumpLayoutEpoch();
-        if (onTextChanged_)     onTextChanged_(text_);
-        if (selfOnTextChanged_) selfOnTextChanged_(*this, text_);
+        WidgetHandle<TextEditBase> self(*this);
+        {
+            auto cb = onTextChanged_;
+            if (cb) cb(text_);
+        }
+        if (!self) return;
+        {
+            auto cb = selfOnTextChanged_;
+            if (cb) cb(*self, self->text_);
+        }
 
-        RequestWindowRedraw();
+        if (self) self->RequestWindowRedraw();
     }
 
     void TextEditBase::Submit() {
-        if (onReturn_)     onReturn_(text_);
-        if (selfOnReturn_) selfOnReturn_(*this, text_);
+        WidgetHandle<TextEditBase> self(*this);
+        {
+            auto cb = onReturn_;
+            if (cb) cb(text_);
+        }
+        if (!self) return;
+        {
+            auto cb = selfOnReturn_;
+            if (cb) cb(*self, self->text_);
+        }
     }
 
     std::size_t TextEditBase::TextLength() const {
@@ -1786,11 +1802,19 @@ namespace Kit {
     void TextEditBase::updateImeCaretRect() const {
         Window* win = window();
         if (!win || !win->isWindowActive()) return;
+        // caretPixelX/Y are in this widget's layout coordinates. Ancestor scroll
+        // containers translate children only at paint/hit time, so convert the caret
+        // into client coordinates before handing it to the platform IME (otherwise
+        // the candidate window stays at the unscrolled position).
+        float scrollX = 0.0f, scrollY = 0.0f;
+        contentShift(scrollX, scrollY);
+        const float clientX = caretPixelX_ - scrollX;
+        const float clientTop = caretPixelY_ - scrollY;
         // Platform-neutral: all platforms receive the caret line box in client
         // pixels. X11 pushes XNSpotLocation, Wayland set_cursor_rectangle+commit,
         // Win32 converts to screen coordinates for IMM and pushes composition /
         // candidate window positions. When the host has no IME this is a silent no-op.
-        win->reportImeSpot(caretPixelX_, caretPixelY_,
-            caretPixelY_ + std::max(caretLineH_, 1.0f));
+        win->reportImeSpot(clientX, clientTop,
+            clientTop + std::max(caretLineH_, 1.0f));
     }
 }

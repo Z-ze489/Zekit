@@ -13,6 +13,10 @@
 #include <ole2.h>
 #include <timeapi.h>
 
+#ifndef WM_DPICHANGED
+#  define WM_DPICHANGED 0x02E0
+#endif
+
 #include "include/ZeImageDecoder.h"
 #include "include/ZeLog.h"
 
@@ -984,6 +988,26 @@ namespace Plat {
 				mmi->ptMaxPosition.x = mi.rcWork.left - bx;
 				mmi->ptMaxPosition.y = mi.rcWork.top - by;
 			}
+			return 0;
+		}
+
+		case WM_DPICHANGED: {
+			// Per-Monitor V2: adopt the OS-suggested outer rect and notify Kit so
+			// layout/text caches and app listeners see the new scale immediately.
+			const UINT newDpi = HIWORD(wParam);
+			const RECT* suggested = reinterpret_cast<const RECT*>(lParam);
+			if (suggested) {
+				::SetWindowPos(hwnd, nullptr,
+					suggested->left, suggested->top,
+					suggested->right - suggested->left,
+					suggested->bottom - suggested->top,
+					SWP_NOZORDER | SWP_NOACTIVATE);
+			}
+			self->ReapplyRoundedRegion();
+			Event e;
+			e.kind = EventKind::DpiChanged;
+			e.dpi = static_cast<int>(newDpi);
+			host.OnPlatformEvent(e);
 			return 0;
 		}
 

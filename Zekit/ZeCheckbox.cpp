@@ -98,9 +98,21 @@ namespace Kit {
 
     void Checkbox::notify() {
         const bool on = (state_ == CheckState::Checked);
-        if (onToggled_)       onToggled_(*this, on);
-        if (selfOnToggled_)   selfOnToggled_(*this);
-        if (onStateChanged_)  onStateChanged_(*this, state_);
+        WidgetHandle<Checkbox> self(*this);
+        {
+            auto cb = onToggled_;
+            if (cb) cb(*this, on);
+        }
+        if (!self) return;
+        {
+            auto cb = selfOnToggled_;
+            if (cb) cb(*self);
+        }
+        if (!self) return;
+        {
+            auto cb = onStateChanged_;
+            if (cb) cb(*self, self->state_);
+        }
     }
 
     void Checkbox::SetIndicatorSize(float size) {

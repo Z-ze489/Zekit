@@ -148,8 +148,17 @@ namespace Kit {
         } else {
             // 整条链未挂载窗口：保持旧语义——回调同步触发（构建期子树无帧可依）。
             BumpLayoutEpoch();
-            if (onLayoutChanged_)     onLayoutChanged_();
-            if (selfOnLayoutChanged_) selfOnLayoutChanged_(*this);
+            WidgetHandle<LayoutBase> self(*this);
+            {
+                LayoutChangedAction cb = onLayoutChanged_;
+                if (cb) cb();
+            }
+            if (!self) return;
+            {
+                SelfAction cb = selfOnLayoutChanged_;
+                if (cb) cb(*self);
+            }
+            if (!self) return;
         }
 
         // Ancestors were already marked/scheduled when this node first turned dirty in

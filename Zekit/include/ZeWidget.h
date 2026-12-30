@@ -24,6 +24,24 @@ namespace Kit {
     class FrameCollector;
     struct Theme;   // Theme (ZeTheme.h) - only appears in the ApplyTheme signature; forward declaration suffices
     struct PaintFragment;   // Frame paint fragment cache (ZePaintCache.h, internal)
+    class Widget;
+
+    // ---------------------------------------------------------------------
+    // Widget liveness (internal, but referenced by inline guards/handles).
+    // A value-semantics widget tree frees a destroyed widget's storage
+    // immediately, so a raw Widget* / Widget& taken before destruction can
+    // outlive the object. The registry lets non-virtual public APIs reject a
+    // stale receiver with one diagnostic instead of dereferencing freed memory,
+    // and gives WidgetHandle a generation token immune to address reuse.
+    // ---------------------------------------------------------------------
+    namespace Detail {
+        bool WidgetPointerAlive(const Widget* w) noexcept;
+        uint64_t WidgetToken(const Widget* w) noexcept;   // 0 when not alive
+    }
+
+    /// @brief Whether a widget pointer still refers to a live widget (including moved-from shells).
+    /// @note Safe to call with a stale pointer obtained before ClearChildren/DestroyWidget/parent destruction.
+    bool IsWidgetAlive(const Widget* w) noexcept;
 
     // Four-side outer margin (how far a child wants to be from its siblings)
     struct Margin {
@@ -109,6 +127,13 @@ namespace Kit {
             DropIndicatorPainter dropIndicatorPainter;
             std::function<bool(DragContext&)> onWidgetDrop;
         };
+        // Declared first so it is destroyed LAST (after owned_/children storage): the
+        // parent stays registered while child destructors call back into it.
+        struct LivenessToken {
+            const Widget* owner = nullptr;
+            ~LivenessToken();
+        };
+        LivenessToken liveness_;
         std::unique_ptr<WidgetAux> aux_;
         WidgetAux& ensureAux() {
             if (!aux_) aux_ = std::make_unique<WidgetAux>();
@@ -120,7 +145,7 @@ namespace Kit {
         using ColorSlot = Kit::ColorTarget;
         using ColorRole = Kit::ColorTarget;
 
-        Widget() = default;
+        Widget();
 
         // Unregisters itself from its parent widget and owning window on destruction.
         // Defined in ZeWidget.cpp (which sees the full Window / Widget definitions).
@@ -138,6 +163,14 @@ namespace Kit {
         // in all build configurations; reads return default values and report once.
         // Diagnostic safety net only; the intended path is the SelfAction protocol (see ZeSelfAction.h).
         bool isMovedFrom() const { return movedFrom_; }
+
+        // Whether this object is still a live widget (false after ClearChildren/DestroyWidget/
+        // SetWidget replacement, parent destruction or window destruction; also false for
+        // moved-from shells). Safe to call on a reference that may have been destroyed.
+        // For a durable weak reference use Kit::WidgetHandle instead.
+        bool isAlive() const noexcept {
+            return Detail::WidgetPointerAlive(this) && !movedFrom_;
+        }
 
         // Whether this widget currently has a parent widget (direct tree link).
         bool hasParent() const {
@@ -569,8 +602,12 @@ namespace Kit {
                     if (children_[i] == victim) { at = i; break; }
                 }
 
-                destroyChild(*victim);                  // Old widget destroyed with its subtree (lifetime stays with this container)
+                // Detach the old child but keep its storage alive until the replacement has
+                // been allocated: freeing first lets the allocator hand the same address to
+                // the new widget, making a stale old reference silently mutate the new one.
+                std::unique_ptr<Widget> old = releaseChild(*victim);
                 Plain& ref = addWidgetValue(std::move(w));   // New widget takes over the identity (internal entry, no deprecation)
+                old.reset();                                // Old subtree destroyed now (off-tree, no owner/parent)
 
                 // addWidgetValue always push_backs; move it back into place.
                 // Only children_ is reordered (paint/hit order); owned_ order does not matter.
@@ -1390,6 +1427,11 @@ namespace Kit {
         // but an explicit theme change (Window::SetTheme / dark-mode switch) still overwrites. Granularity is the whole widget, not per-field.
         void markStyled() { styled_ = true; invalidateHintCache(); }
 
+        // Notification hook fired just before a direct child is detached or cleared (not when
+        // merely moved with the parent). Containers that cache child pointers (ScrollView's
+        // scroll anchor) override this to drop the stale pointer before storage is released.
+        virtual void OnChildRemoved(Widget& child) { (void)child; }
+
         // Notification hook when layout input changes (default empty). A "layout input" is any field that changes the PARENT's layout
         // result: size, min/max constraints, margin, flexGrow, alignSelf, visibility. After any of these changes, Widget notifies its DIRECT
         // parent;
@@ -1517,6 +1559,10 @@ namespace Kit {
         // Distinct from RequestWindowRedraw (repaint) - do not merge. protected: used by internal geometry paths;
         // widget authors do not need it.
         void noteHoverResync() const;
+
+        // Re-pushes the focused-widget IME wish to the platform (called when a state
+        // affecting wantsIme() changes without a focus edge, e.g. SetReadOnly).
+        void refreshPlatformIme();
 
         // Focus request/release for MODAL widgets only; ordinary widgets cannot see these protected members.
         // Forwards to Window::setFocusedWidget (Widget is a friend of Window); call only when attached to a window.
@@ -1700,10 +1746,16 @@ namespace Kit {
         // @param what the accessed member name (e.g. "Text"), included in the diagnostic text.
         // De-duplicated by (dynamic type, what): the same pair reports once.
         void diagnoseMovedFrom(const char* what) const;
+        void diagnoseDestroyed(const char* what) const;
 
-        // Unified moved-from guard: returns true (and reports once) when this is a shell.
-        // Callers return their API's default value; keeps rejection logic in one place.
+        // Unified liveness/moved-from guard: returns true (and reports once) when this
+        // receiver was destroyed or is a moved-from shell. The registry check runs before
+        // touching any member, so a stale reference is rejected instead of faulting.
         bool rejectIfMovedFrom(const char* what) const {
+            if (!Detail::WidgetPointerAlive(this)) {
+                diagnoseDestroyed(what);
+                return true;
+            }
             if (!movedFrom_) return false;
             diagnoseMovedFrom(what);
             return true;
@@ -1720,6 +1772,61 @@ namespace Kit {
         float dragThreshold_ = 4.0f;                  /// < Pixels of travel before press becomes drag
         bool dropTargetEnabled_ = false;              /// < Drop target enabled by SetDropTypes
         DropEffect dropEffect_ = DropEffect::Move;    /// < Default offered effect
+    };
+
+    // ---------------------------------------------------------------------
+    // WidgetHandle<T>: weak reference to a widget in the value-semantics tree.
+    // Unlike a raw Widget* / Widget&, a handle survives ClearChildren, DestroyWidget,
+    // SetWidget replacement, parent/window destruction, and allocator address reuse:
+    // get() returns nullptr once the referenced widget is gone.
+    // T defaults to Widget; handles to concrete types are implicitly constructible from T&.
+    // ---------------------------------------------------------------------
+    template <class T = Widget>
+    class WidgetHandle {
+        static_assert(std::is_base_of_v<Widget, T>,
+            "Kit::WidgetHandle<T>: T must derive from Kit::Widget");
+
+        Widget* ptr_ = nullptr;
+        uint64_t token_ = 0;
+
+        void assign(T& w) noexcept {
+            ptr_ = nullptr;
+            token_ = 0;
+            if (!Detail::WidgetPointerAlive(&w) || w.isMovedFrom()) return;
+            const uint64_t t = Detail::WidgetToken(&w);
+            if (t == 0) return;
+            ptr_ = &w;
+            token_ = t;
+        }
+
+    public:
+        WidgetHandle() = default;
+        WidgetHandle(T& w) noexcept { assign(w); }
+
+        static WidgetHandle from(T& w) noexcept {
+            WidgetHandle h;
+            h.assign(w);
+            return h;
+        }
+
+        // Returns the live widget, or nullptr if it was destroyed, moved from, or its address
+        // was reused by a different widget.
+        T* get() const noexcept {
+            if (!ptr_) return nullptr;
+            if (Detail::WidgetToken(ptr_) != token_) return nullptr;
+            if (ptr_->isMovedFrom()) return nullptr;
+            return static_cast<T*>(ptr_);
+        }
+        T* operator->() const noexcept { return get(); }
+        T& operator*() const noexcept { return *get(); }
+        explicit operator bool() const noexcept { return get() != nullptr; }
+        bool alive() const noexcept { return get() != nullptr; }
+        bool isValid() const noexcept { return get() != nullptr; }
+        void reset() noexcept { ptr_ = nullptr; token_ = 0; }
+        bool operator==(const WidgetHandle& o) const noexcept {
+            return ptr_ == o.ptr_ && token_ == o.token_;
+        }
+        bool operator!=(const WidgetHandle& o) const noexcept { return !(*this == o); }
     };
 
     // As<T> downcasts the Widget& received in event callbacks to a concrete widget type.

@@ -57,6 +57,12 @@
 #endif
 
 namespace {
+    // Weak reference helper for event dispatch: survives callback-driven destruction.
+    inline Kit::WidgetHandle<Kit::Widget> HoldWidget(Kit::Widget* w) {
+        if (!w) return Kit::WidgetHandle<Kit::Widget>();
+        return Kit::WidgetHandle<Kit::Widget>::from(*w);
+    }
+
     int& LiveWindowCount() { static int n = 0; return n; }
     int& AnchorWindowCount() { static int n = 0; return n; }
     int& ExecLoopCount()   { static int n = 0; return n; }
@@ -1011,6 +1017,7 @@ namespace Kit {
 
         // Window maximized/restore state: single app callback + widget-scoped observer slots.
         std::function<void(bool)> m_onStateChanged;
+        std::function<void(float)> m_onDpiChanged;
         struct StateSlot { const Widget* owner = nullptr; int id = 0; std::function<void(bool)> fn; };
         std::vector<StateSlot> m_stateSlots;
         int m_nextStateSlotId = 1;
@@ -1409,6 +1416,20 @@ namespace Kit {
                 win->refreshDarkModeFromSystem();
                 frameAfterInput();
                 return true;
+
+            case Plat::EventKind::DpiChanged: {
+                const int dpi = (e.dpi > 0) ? e.dpi
+                    : (m_native ? m_native->Dpi() : 0);
+                BumpLayoutEpoch();
+                BumpMeasureEpoch();
+                if (m_ownerWindow) m_ownerWindow->RequestRedraw();
+                if (m_onDpiChanged) {
+                    std::function<void(float)> cb = m_onDpiChanged;
+                    cb(dpi > 0 ? static_cast<float>(dpi) / 96.0f : 1.0f);
+                }
+                frameAfterInput();
+                return true;
+            }
 
             case Plat::EventKind::ImeStart:
                 if (Widget* f = m_focused)
@@ -2060,7 +2081,7 @@ namespace Kit {
 
                 auto ensureTree = [](auto&& self, Widget* w) -> void {
                     if (!w || !w->isVisible()) return;
-                    if (!w->children().empty())
+                    if (w->arrangesChildren())
                         if (auto* lb = dynamic_cast<LayoutBase*>(w)) lb->EnsureLayout();
                     if (w->childrenLeafOnly()) return;
                     for (Widget* c : w->children()) self(self, c);
@@ -2179,7 +2200,7 @@ namespace Kit {
                 const bool fadeActive = ancestorFade || (!w->isEnabled() && w->fadesWhenDisabled());
                 const float fadeMul = fadeActive ? m_theme.disabledContentOpacity : 1.0f;
 
-                if (!w->children().empty()) {
+                if (w->arrangesChildren()) {
                     if (auto* lb = dynamic_cast<LayoutBase*>(w))
                         lb->EnsureLayout();
                 }
@@ -2392,7 +2413,7 @@ namespace Kit {
                         (!w->isEnabled() && w->fadesWhenDisabled());
                     const float fadeMul = fadeActive ? m_theme.disabledContentOpacity : 1.0f;
 
-                    if (!w->children().empty()) {
+                    if (w->arrangesChildren()) {
                         if (auto* lb = dynamic_cast<LayoutBase*>(w))
                             lb->EnsureLayout();
                     }
@@ -2928,25 +2949,46 @@ namespace Kit {
     }
 
     bool Window::runMouseFilters(MouseEvent& e) {
+        std::vector<FilterId> ids;
+        ids.reserve(m_impl->m_filters.size());
+        for (const Impl::FilterSlot& slot : m_impl->m_filters)
+            if (slot.filter) ids.push_back(slot.id);
         bool blocked = false;
-        for (const Impl::FilterSlot& slot : m_impl->m_filters) {
-            if (slot.filter && slot.filter->onMouse(*this, e)) blocked = true;
+        for (FilterId id : ids) {
+            EventFilter* filter = nullptr;
+            for (const Impl::FilterSlot& slot : m_impl->m_filters)
+                if (slot.id == id) { filter = slot.filter; break; }
+            if (filter && filter->onMouse(*this, e)) blocked = true;
         }
         return blocked;
     }
 
     bool Window::runKeyFilters(KeyEvent& e) {
+        std::vector<FilterId> ids;
+        ids.reserve(m_impl->m_filters.size());
+        for (const Impl::FilterSlot& slot : m_impl->m_filters)
+            if (slot.filter) ids.push_back(slot.id);
         bool blocked = false;
-        for (const Impl::FilterSlot& slot : m_impl->m_filters) {
-            if (slot.filter && slot.filter->onKey(*this, e)) blocked = true;
+        for (FilterId id : ids) {
+            EventFilter* filter = nullptr;
+            for (const Impl::FilterSlot& slot : m_impl->m_filters)
+                if (slot.id == id) { filter = slot.filter; break; }
+            if (filter && filter->onKey(*this, e)) blocked = true;
         }
         return blocked;
     }
 
     bool Window::runTouchFilters(TouchEvent& e) {
+        std::vector<FilterId> ids;
+        ids.reserve(m_impl->m_filters.size());
+        for (const Impl::FilterSlot& slot : m_impl->m_filters)
+            if (slot.filter) ids.push_back(slot.id);
         bool blocked = false;
-        for (const Impl::FilterSlot& slot : m_impl->m_filters) {
-            if (slot.filter && slot.filter->onTouch(*this, e)) blocked = true;
+        for (FilterId id : ids) {
+            EventFilter* filter = nullptr;
+            for (const Impl::FilterSlot& slot : m_impl->m_filters)
+                if (slot.id == id) { filter = slot.filter; break; }
+            if (filter && filter->onTouch(*this, e)) blocked = true;
         }
         return blocked;
     }
@@ -3044,8 +3086,16 @@ namespace Kit {
             // 节点可能已被前面的回调移出窗口（未销毁）：跳过游离节点
             if (!m_impl->isAliveInWindow(lb)) continue;
             // 触发语义与旧路径一致：无 sender 先、带 sender 后
-            if (lb->onLayoutChanged_)     lb->onLayoutChanged_();
-            if (lb->selfOnLayoutChanged_) lb->selfOnLayoutChanged_(*lb);
+            WidgetHandle<LayoutBase> hold(*lb);
+            {
+                auto cb = lb->onLayoutChanged_;
+                if (cb) cb();
+            }
+            if (!hold) continue;
+            {
+                auto cb = hold->selfOnLayoutChanged_;
+                if (cb) cb(*hold);
+            }
         }
     }
 
@@ -3056,26 +3106,32 @@ namespace Kit {
         if (m_impl->m_hover && !m_impl->isAliveInWindow(m_impl->m_hover))
             m_impl->m_hover = nullptr;
 
-        Widget* hit = hitTestTopmost(m_impl->m_pointerX, m_impl->m_pointerY);
+        Widget* hitRaw = hitTestTopmost(m_impl->m_pointerX, m_impl->m_pointerY);
+        WidgetHandle<Widget> hitH = HoldWidget(hitRaw);
 
-        if (hit != m_impl->m_hover) {
+        if (hitRaw != m_impl->m_hover) {
             if (m_impl->m_hover) {
-                PaintCacheAccess::MarkDirty(*m_impl->m_hover);
-                m_impl->m_hover->OnMouseLeave();
+                WidgetHandle<Widget> oldH = HoldWidget(m_impl->m_hover);
+                if (oldH) PaintCacheAccess::MarkDirty(*oldH);
+                if (oldH) oldH->OnMouseLeave();
             }
-            m_impl->m_hover = hit;
-            if (m_impl->m_hover) {
-                PaintCacheAccess::MarkDirty(*m_impl->m_hover);
-                m_impl->m_hover->OnMouseEnter();
+            if (!hitH) {
+                m_impl->m_hover = nullptr;
+                m_impl->syncAutoTooltip();
+                return;
             }
+            m_impl->m_hover = hitH.get();
+            PaintCacheAccess::MarkDirty(*hitH);
+            hitH->OnMouseEnter();
         }
 
         {
-            Widget* target = m_impl->m_pressed ? m_impl->m_pressed : hit;
+            Widget* targetRaw = m_impl->m_pressed ? m_impl->m_pressed : hitH.get();
+            WidgetHandle<Widget> targetH = HoldWidget(targetRaw);
             float sx = 0.0f, sy = 0.0f;
-            if (target) target->contentShift(sx, sy);
-            const Kit::Cursor want = (target && target->isEnabled())
-                ? target->cursorAt(m_impl->m_pointerX + sx, m_impl->m_pointerY + sy)
+            if (targetH) targetH->contentShift(sx, sy);
+            const Kit::Cursor want = (targetH && targetH->isEnabled())
+                ? targetH->cursorAt(m_impl->m_pointerX + sx, m_impl->m_pointerY + sy)
                 : Kit::Cursor::Arrow;
             if (want != m_impl->m_cursor) {
                 m_impl->m_cursor = want;
@@ -3087,9 +3143,10 @@ namespace Kit {
     }
 
     void Window::clearMouseState() {
-        if (m_impl->m_hover) {
-            m_impl->m_hover->OnMouseLeave();
+        if (Widget* hover = m_impl->m_hover) {
             m_impl->m_hover = nullptr;
+            WidgetHandle<Widget> hoverH = HoldWidget(hover);
+            if (hoverH) hoverH->OnMouseLeave();
         }
         m_impl->m_pointerInside = false;
         m_impl->syncAutoTooltip();
@@ -3101,14 +3158,16 @@ namespace Kit {
         if (e.phase == TouchPhase::Begin) {
             m_impl->m_touchTarget = hitTestTopmost(e.x, e.y);
         }
-        Widget* target = m_impl->m_touchTarget;
-        if (!target) target = hitTestTopmost(e.x, e.y);
+        Widget* targetRaw = m_impl->m_touchTarget;
+        if (!targetRaw) targetRaw = hitTestTopmost(e.x, e.y);
+        WidgetHandle<Widget> targetH = HoldWidget(targetRaw);
+        if (e.phase == TouchPhase::Begin && !targetH) m_impl->m_touchTarget = nullptr;
 
         // Child layout coordinates are shifted from client coordinates by scroll offsets;
         // deliver the point in the target's layout space (same space as its x()/y()).
-        if (target) {
+        if (targetH) {
             float sx = 0.0f, sy = 0.0f;
-            target->contentShift(sx, sy);
+            targetH->contentShift(sx, sy);
             if (sx != 0.0f || sy != 0.0f) {
                 e.x += sx;
                 e.y += sy;
@@ -3119,15 +3178,18 @@ namespace Kit {
             }
         }
 
-        for (Widget* w = target; w; w = w->parent()) {
+        for (Widget* w = targetH ? targetH.get() : nullptr; w; ) {
+            WidgetHandle<Widget> wh = HoldWidget(w);
+            if (!wh) break;
             bool handled = false;
             switch (e.phase) {
-            case TouchPhase::Begin:  handled = w->OnTouchBegin(e);  break;
-            case TouchPhase::Update: handled = w->OnTouchUpdate(e); break;
-            case TouchPhase::End:    handled = w->OnTouchEnd(e);    break;
-            case TouchPhase::Cancel: handled = w->OnTouchCancel(e); break;
+            case TouchPhase::Begin:  handled = wh->OnTouchBegin(e);  break;
+            case TouchPhase::Update: handled = wh->OnTouchUpdate(e); break;
+            case TouchPhase::End:    handled = wh->OnTouchEnd(e);    break;
+            case TouchPhase::Cancel: handled = wh->OnTouchCancel(e); break;
             }
             if (handled || e.accepted) break;
+            w = wh ? wh->parent() : nullptr;
         }
 
         if (e.phase == TouchPhase::End || e.phase == TouchPhase::Cancel)
@@ -3135,9 +3197,10 @@ namespace Kit {
     }
 
     void Window::cancelPointerCapture() {
-        if (m_impl->m_pressed) {
-            m_impl->m_pressed->OnMouseLeave();
+        if (Widget* pressed = m_impl->m_pressed) {
             m_impl->m_pressed = nullptr;
+            WidgetHandle<Widget> ph = HoldWidget(pressed);
+            if (ph) ph->OnMouseLeave();
         }
         m_impl->m_pressedButton = MouseButton::None;
         m_impl->m_touchTarget = nullptr;
@@ -3701,46 +3764,60 @@ namespace Kit {
         const Widget* prevHover = m_impl->m_hover;
         const bool wasPressed = (m_impl->m_pressed != nullptr);
 
-        Widget* hit = hitTestTopmost(x, y);
-        if (hit != m_impl->m_hover) {
-            if (m_impl->m_hover) {
-                PaintCacheAccess::MarkDirty(*m_impl->m_hover);
-                m_impl->m_hover->OnMouseLeave();
+        Widget* hitRaw = hitTestTopmost(x, y);
+        WidgetHandle<Widget> hitH = HoldWidget(hitRaw);
+        if (hitRaw != m_impl->m_hover) {
+            if (Widget* oldRaw = m_impl->m_hover) {
+                WidgetHandle<Widget> oldH = HoldWidget(oldRaw);
+                if (oldH) PaintCacheAccess::MarkDirty(*oldH);
+                if (oldH) oldH->OnMouseLeave();
             }
-            m_impl->m_hover = hit;
-            if (m_impl->m_hover) {
-                PaintCacheAccess::MarkDirty(*m_impl->m_hover);
-                m_impl->m_hover->OnMouseEnter();
+            if (!hitH) {
+                m_impl->m_hover = nullptr;
+                m_impl->syncAutoTooltip();
+                if (prevHover || wasPressed) m_impl->frameAfterInput();
+                return;
             }
+            m_impl->m_hover = hitH.get();
+            PaintCacheAccess::MarkDirty(*hitH);
+            hitH->OnMouseEnter();
         }
 
         m_impl->syncAutoTooltip();
 
-        Widget* target = m_impl->m_pressed ? m_impl->m_pressed : hit;
+        Widget* targetRaw = m_impl->m_pressed ? m_impl->m_pressed : hitH.get();
+        WidgetHandle<Widget> targetH = HoldWidget(targetRaw);
 
         // Convert the client point to the target's layout coordinate space (scroll offsets).
         float coordSX = 0.0f, coordSY = 0.0f;
-        if (target) target->contentShift(coordSX, coordSY);
+        if (targetH) targetH->contentShift(coordSX, coordSY);
         e.x = x + coordSX;
         e.y = y + coordSY;
 
-        {
-            const Kit::Cursor want = (target && target->isEnabled())
-                ? target->cursorAt(e.x, e.y) : Kit::Cursor::Arrow;
+        if (targetH) {
+            const Kit::Cursor want = targetH->isEnabled()
+                ? targetH->cursorAt(e.x, e.y) : Kit::Cursor::Arrow;
             if (want != m_impl->m_cursor) {
                 m_impl->m_cursor = want;
                 if (m_impl->m_native) m_impl->m_native->SetMouseCursor(want);
             }
+        } else if (m_impl->m_cursor != Kit::Cursor::Arrow) {
+            m_impl->m_cursor = Kit::Cursor::Arrow;
+            if (m_impl->m_native) m_impl->m_native->SetMouseCursor(Kit::Cursor::Arrow);
         }
 
         bool consumed = false;
-        for (Widget* w = target; w; w = w->parent()) {
-            if (w->runMouseFilters(*this, e)) return;
-            if (w->OnMouseMove(e) || e.accepted) {
+        for (Widget* w = targetH ? targetH.get() : nullptr; w; ) {
+            WidgetHandle<Widget> wh = HoldWidget(w);
+            if (!wh) break;
+            if (wh->runMouseFilters(*this, e)) return;
+            if (!wh) break;
+            if (wh->OnMouseMove(e) || e.accepted) {
+                if (wh) PaintCacheAccess::MarkDirty(*wh);
                 consumed = true;
-                PaintCacheAccess::MarkDirty(*w);
                 break;
             }
+            w = wh ? wh->parent() : nullptr;
         }
 
         if (m_impl->m_hover != prevHover || m_impl->m_pressed || wasPressed || consumed)
@@ -3770,51 +3847,70 @@ namespace Kit {
         e.modifiers = mods;
         if (runMouseFilters(e)) return;
 
-        Widget* hit = hitTestTopmost(x, y);
+        Widget* hitRaw = hitTestTopmost(x, y);
+        WidgetHandle<Widget> hitH = HoldWidget(hitRaw);
 
         // Capture pass runs top-down with client coordinates before the point is converted
         // to the hit widget's local space, so ancestors can observe presses consumed by a
         // descendant (e.g. a row host that is a Button).
         {
-            auto capture = [&](auto&& self, Widget* w) -> bool {
+            auto capture = [&](auto&& self, WidgetHandle<Widget> w) -> bool {
                 if (!w) return false;
-                if (self(self, w->parent())) return true;
-                if (w->OnMousePressCapture(e) || e.accepted) {
-                    PaintCacheAccess::MarkDirty(*w);
-                    return true;
-                }
-                return false;
+                WidgetHandle<Widget> parentH = HoldWidget(w->parent());
+                if (self(self, parentH)) return true;
+                if (!w) return false;   // destroyed while capturing an ancestor
+                const bool handled = w->OnMousePressCapture(e) || e.accepted;
+                if (handled && w) PaintCacheAccess::MarkDirty(*w);
+                return handled;
             };
-            if (capture(capture, hit)) return;
+            if (capture(capture, hitH)) return;
         }
+        if (!hitH) return;
+        hitRaw = hitH.get();
+        if (!m_impl->isAliveInWindow(hitRaw)) return;
 
         {
             float sx = 0.0f, sy = 0.0f;
-            if (hit) hit->contentShift(sx, sy);
+            if (hitH) hitH->contentShift(sx, sy);
             e.x = x + sx;
             e.y = y + sy;
         }
 
         {
             Widget* focusTarget = nullptr;
-            for (Widget* w = hit; w; w = w->parent()) {
+            for (Widget* w = hitH ? hitH.get() : nullptr; w; w = w->parent()) {
                 if (w->isFocusTarget()) { focusTarget = w; break; }
             }
-            setFocusedWidget(focusTarget);
+            WidgetHandle<Widget> ftH = HoldWidget(focusTarget);
+            setFocusedWidget(ftH.get());
+            if (!hitH) return;
+            hitRaw = hitH.get();
+            if (!m_impl->isAliveInWindow(hitRaw)) return;
         }
 
-        for (Widget* w = hit; w; w = w->parent()) {
-            if (w->runMouseFilters(*this, e)) return;
+        for (Widget* w = hitH ? hitH.get() : nullptr; w; ) {
+            WidgetHandle<Widget> wh = HoldWidget(w);
+            if (!wh) return;
+            if (wh->runMouseFilters(*this, e)) return;
+            if (!wh) return;
+            w = wh ? wh->parent() : nullptr;
         }
+        if (!hitH) return;
 
-        m_impl->m_pressed = hit;
+        m_impl->m_pressed = hitH.get();
         m_impl->m_pressedButton = button;
         m_impl->m_pressX = x;
         m_impl->m_pressY = y;
-        m_impl->m_pressValid = (hit != nullptr && button == MouseButton::Left);
+        m_impl->m_pressValid = (hitH && button == MouseButton::Left);
 
-        for (Widget* w = hit; w; w = w->parent()) {
-            if (w->OnMousePress(e) || e.accepted) { PaintCacheAccess::MarkDirty(*w); break; }
+        for (Widget* w = hitH ? hitH.get() : nullptr; w; ) {
+            WidgetHandle<Widget> wh = HoldWidget(w);
+            if (!wh) break;
+            if (wh->OnMousePress(e) || e.accepted) {
+                if (wh) PaintCacheAccess::MarkDirty(*wh);
+                break;
+            }
+            w = wh ? wh->parent() : nullptr;
         }
     }
 
@@ -3850,30 +3946,36 @@ namespace Kit {
             return;
         }
 
-        Widget* target = m_impl->m_pressed;
-        if (!target || m_impl->m_pressedButton != button)
-            target = hitTestTopmost(x, y);
+        Widget* targetRaw = m_impl->m_pressed;
+        if (!targetRaw || m_impl->m_pressedButton != button)
+            targetRaw = hitTestTopmost(x, y);
+        WidgetHandle<Widget> targetH = HoldWidget(targetRaw);
 
         {
-            auto capture = [&](auto&& self, Widget* w) -> bool {
+            auto capture = [&](auto&& self, WidgetHandle<Widget> w) -> bool {
                 if (!w) return false;
-                if (self(self, w->parent())) return true;
-                if (w->OnMouseReleaseCapture(e) || e.accepted) {
-                    PaintCacheAccess::MarkDirty(*w);
-                    return true;
-                }
-                return false;
+                WidgetHandle<Widget> parentH = HoldWidget(w->parent());
+                if (self(self, parentH)) return true;
+                if (!w) return false;
+                const bool handled = w->OnMouseReleaseCapture(e) || e.accepted;
+                if (handled && w) PaintCacheAccess::MarkDirty(*w);
+                return handled;
             };
-            if (capture(capture, target)) {
+            if (capture(capture, targetH)) {
                 m_impl->m_pressed = nullptr;
                 m_impl->m_pressedButton = MouseButton::None;
                 return;
             }
         }
+        if (!targetH) {
+            m_impl->m_pressed = nullptr;
+            m_impl->m_pressedButton = MouseButton::None;
+            return;
+        }
 
         {
             float sx = 0.0f, sy = 0.0f;
-            if (target) target->contentShift(sx, sy);
+            targetH->contentShift(sx, sy);
             e.x = x + sx;
             e.y = y + sy;
         }
@@ -3881,12 +3983,22 @@ namespace Kit {
         m_impl->m_pressed = nullptr;
         m_impl->m_pressedButton = MouseButton::None;
 
-        for (Widget* w = target; w; w = w->parent()) {
-            if (w->runMouseFilters(*this, e)) return;
+        for (Widget* w = targetH ? targetH.get() : nullptr; w; ) {
+            WidgetHandle<Widget> wh = HoldWidget(w);
+            if (!wh) return;
+            if (wh->runMouseFilters(*this, e)) return;
+            if (!wh) return;
+            w = wh ? wh->parent() : nullptr;
         }
 
-        for (Widget* w = target; w; w = w->parent()) {
-            if (w->OnMouseRelease(e) || e.accepted) { PaintCacheAccess::MarkDirty(*w); break; }
+        for (Widget* w = targetH ? targetH.get() : nullptr; w; ) {
+            WidgetHandle<Widget> wh = HoldWidget(w);
+            if (!wh) break;
+            if (wh->OnMouseRelease(e) || e.accepted) {
+                if (wh) PaintCacheAccess::MarkDirty(*wh);
+                break;
+            }
+            w = wh ? wh->parent() : nullptr;
         }
     }
 
@@ -3905,23 +4017,29 @@ namespace Kit {
         e.modifiers = mods;
         if (runMouseFilters(e)) return;
 
-        Widget* hit = hitTestTopmost(x, y);
+        Widget* hitRaw = hitTestTopmost(x, y);
+        WidgetHandle<Widget> hitH = HoldWidget(hitRaw);
+        if (!hitH) return;
 
         {
             float sx = 0.0f, sy = 0.0f;
-            if (hit) hit->contentShift(sx, sy);
+            hitH->contentShift(sx, sy);
             e.x = x + sx;
             e.y = y + sy;
         }
 
         bool consumed = false;
-        for (Widget* w = hit; w; w = w->parent()) {
-            if (w->runMouseFilters(*this, e)) return;
-            if (w->OnMouseWheel(e) || e.accepted) {
+        for (Widget* w = hitH ? hitH.get() : nullptr; w; ) {
+            WidgetHandle<Widget> wh = HoldWidget(w);
+            if (!wh) break;
+            if (wh->runMouseFilters(*this, e)) return;
+            if (!wh) break;
+            if (wh->OnMouseWheel(e) || e.accepted) {
+                if (wh) PaintCacheAccess::MarkDirty(*wh);
                 consumed = true;
-                PaintCacheAccess::MarkDirty(*w);
                 break;
             }
+            w = wh ? wh->parent() : nullptr;
         }
 
         if (consumed)
@@ -3970,22 +4088,30 @@ namespace Kit {
         if (runKeyFilters(e)) return;
 
         Widget* focused = focusedWidget();
+        WidgetHandle<Widget> focusedH = HoldWidget(focused);
+
+        auto deliverKey = [&](Widget& w) -> bool {
+            switch (type) {
+            case EventType::KeyPress:   return w.OnKeyPress(e);
+            case EventType::KeyRelease: return w.OnKeyRelease(e);
+            case EventType::CharInput:  return w.OnCharInput(e);
+            default: return false;
+            }
+        };
 
         if (type == EventType::KeyRelease) {
             Widget*& slot = m_impl->m_keyDownTarget[static_cast<uint32_t>(key) % kKeySlots];
             if (Widget* owner = slot) {
                 slot = nullptr;
-                if (m_impl->isAliveInWindow(owner)) {
-                    bool consumed = false;
-                    for (Widget* w = owner; w; w = w->parent()) {
-                        switch (type) {
-                        case EventType::KeyPress:   consumed = w->OnKeyPress(e);   break;
-                        case EventType::KeyRelease: consumed = w->OnKeyRelease(e); break;
-                        case EventType::CharInput:  consumed = w->OnCharInput(e);  break;
-                        default: break;
-                        }
-                        if (consumed) PaintCacheAccess::MarkDirty(*w);
+                WidgetHandle<Widget> ownerH = HoldWidget(owner);
+                if (ownerH && m_impl->isAliveInWindow(ownerH.get())) {
+                    for (Widget* w = ownerH ? ownerH.get() : nullptr; w; ) {
+                        WidgetHandle<Widget> wh = HoldWidget(w);
+                        if (!wh) break;
+                        const bool consumed = deliverKey(*wh);
+                        if (consumed && wh) PaintCacheAccess::MarkDirty(*wh);
                         if (consumed || e.accepted) return;
+                        w = wh ? wh->parent() : nullptr;
                     }
                     return;
                 }
@@ -3997,21 +4123,24 @@ namespace Kit {
 
             // Let the focused widget consume Tab first (multi-line editors insert
             // indentation); fall through to focus traversal only when it declines.
-            if (focused) {
-                for (Widget* w = focused; w; w = w->parent()) {
-                    const bool consumed = w->OnKeyPress(e);
+            if (focusedH) {
+                for (Widget* w = focusedH ? focusedH.get() : nullptr; w; ) {
+                    WidgetHandle<Widget> wh = HoldWidget(w);
+                    if (!wh) break;
+                    const bool consumed = wh->OnKeyPress(e);
                     if (consumed || e.accepted) {
-                        if (!isRepeat)
-                            m_impl->m_keyDownTarget[static_cast<uint32_t>(key) % kKeySlots] = w;
+                        if (!isRepeat && wh)
+                            m_impl->m_keyDownTarget[static_cast<uint32_t>(key) % kKeySlots] = wh.get();
                         return;
                     }
+                    w = wh ? wh->parent() : nullptr;
                 }
             }
 
-            std::vector<Widget*> order;
+            std::vector<WidgetHandle<Widget>> order;
             auto collect = [&order](auto&& self, Widget* w) -> void {
                 if (!w || !w->isVisible()) return;
-                if (w->isFocusTarget()) order.push_back(w);
+                if (w->isFocusTarget()) order.push_back(HoldWidget(w));
                 for (Widget* c : w->children()) self(self, c);
             };
             for (Widget* root : m_impl->m_widgets) collect(collect, root);
@@ -4022,14 +4151,17 @@ namespace Kit {
 
                 std::size_t i = 0;
                 bool found = false;
-                if (focused) {
+                if (focusedH) {
                     // 内部焦点子控件（如 EditableComboBox 的面内编辑器、非 Tab 目标）时，
                     // 沿父链找到它在焦点链中的归属控件，保证 Tab / Shift+Tab 从当前控件继续。
-                    Widget* anchor = focused;
-                    auto it = std::find(order.begin(), order.end(), anchor);
+                    Widget* anchor = focusedH.get();
+                    auto matches = [&](const WidgetHandle<Widget>& h) {
+                        return h.get() == anchor;
+                    };
+                    auto it = std::find_if(order.begin(), order.end(), matches);
                     while (it == order.end() && anchor && anchor->parent()) {
                         anchor = anchor->parent();
-                        it = std::find(order.begin(), order.end(), anchor);
+                        it = std::find_if(order.begin(), order.end(), matches);
                     }
                     if (it != order.end()) {
                         i = static_cast<std::size_t>(it - order.begin());
@@ -4040,52 +4172,53 @@ namespace Kit {
                     i = back ? (i + n - 1) % n : (i + 1) % n;
                 else
                     i = back ? (n - 1) : 0;
-                setFocusedWidget(order[i]);
+                Widget* pick = order[i] ? order[i].get() : nullptr;
+                setFocusedWidget(pick);
                 return;
             }
         }
 
-        if (focused) {
-            for (Widget* w = focused; w; w = w->parent()) {
-                bool consumed = false;
-                switch (type) {
-                case EventType::KeyPress:   consumed = w->OnKeyPress(e);   break;
-                case EventType::KeyRelease: consumed = w->OnKeyRelease(e); break;
-                case EventType::CharInput:  consumed = w->OnCharInput(e);  break;
-                default: break;
-                }
+        if (focusedH) {
+            for (Widget* w = focusedH ? focusedH.get() : nullptr; w; ) {
+                WidgetHandle<Widget> wh = HoldWidget(w);
+                if (!wh) break;
+                const bool consumed = deliverKey(*wh);
                 if (consumed || e.accepted) {
-                    if (type == EventType::KeyPress && !isRepeat)
-                        m_impl->m_keyDownTarget[static_cast<uint32_t>(key) % kKeySlots] = w;
+                    if (type == EventType::KeyPress && !isRepeat && wh)
+                        m_impl->m_keyDownTarget[static_cast<uint32_t>(key) % kKeySlots] = wh.get();
                     return;
                 }
+                w = wh ? wh->parent() : nullptr;
             }
             return;
         }
 
         if (type == EventType::CharInput) return;
 
-        const std::vector<Widget*>& roots = m_impl->m_widgets;
-        for (Widget* root : roots) {
-            if (!root || !root->isVisible()) continue;
+        std::vector<WidgetHandle<Widget>> roots;
+        roots.reserve(m_impl->m_widgets.size());
+        for (Widget* root : m_impl->m_widgets)
+            if (root) roots.push_back(HoldWidget(root));
+
+        for (WidgetHandle<Widget>& rootH : roots) {
+            if (!rootH) continue;
+            if (!rootH->isVisible()) continue;
 
             bool filtered = false;
-            for (Widget* w = root; w; w = w->parent()) {
-                if (w->runKeyFilters(*this, e)) { filtered = true; break; }
+            for (Widget* w = rootH.get(); w; ) {
+                WidgetHandle<Widget> wh = HoldWidget(w);
+                if (!wh) { filtered = true; break; }
+                if (wh->runKeyFilters(*this, e)) { filtered = true; break; }
+                w = wh ? wh->parent() : nullptr;
             }
             if (filtered) continue;
+            if (!rootH) continue;
 
-            bool consumed = false;
-            switch (type) {
-            case EventType::KeyPress:   consumed = root->OnKeyPress(e);   break;
-            case EventType::KeyRelease: consumed = root->OnKeyRelease(e); break;
-            case EventType::CharInput:  consumed = root->OnCharInput(e);  break;
-            default: break;
-            }
-            if (consumed) PaintCacheAccess::MarkDirty(*root);
+            const bool consumed = deliverKey(*rootH);
+            if (consumed && rootH) PaintCacheAccess::MarkDirty(*rootH);
             if (consumed || e.accepted) {
-                if (type == EventType::KeyPress && !isRepeat)
-                    m_impl->m_keyDownTarget[static_cast<uint32_t>(key) % kKeySlots] = root;
+                if (type == EventType::KeyPress && !isRepeat && rootH)
+                    m_impl->m_keyDownTarget[static_cast<uint32_t>(key) % kKeySlots] = rootH.get();
                 return;
             }
         }
@@ -4360,26 +4493,53 @@ namespace Kit {
     void Window::setFocusedWidget(Widget* w) {
         if (!m_impl) return;
         if (m_impl->m_focused == w) return;
+        WidgetHandle<Widget> newH;
         if (w) {
+            newH = HoldWidget(w);
             const char* reason = nullptr;
-            if (w->movedFrom_) reason = "moved-from";
-            else if (!w->visible_) reason = "invisible";
+            if (!newH) reason = "destroyed";
+            else if (w->isMovedFrom()) reason = "moved-from";
+            else if (!w->isVisible()) reason = "invisible";
             else if (!m_impl->isAliveInWindow(w) && !m_impl->isInEmulatedTree(w)
                      && w->window() != this)
                 reason = "detached";
             if (reason) {
-                const std::string type = Defense::Demangle(typeid(*w));
-                if (Defense::LogOnce(std::string("focus:") + reason + ":" + type)) {
+                if (newH) {
+                    const std::string type = Defense::Demangle(typeid(*w));
+                    if (Defense::LogOnce(std::string("focus:") + reason + ":" + type)) {
+                        ZEKIT_LOGD("widget",
+                            "DEF_FOCUS ignored setFocusedWidget(%s): %s widgets cannot take focus",
+                            type.c_str(), reason);
+                    }
+                } else if (Defense::LogOnce(std::string("focus:") + reason)) {
                     ZEKIT_LOGD("widget",
-                        "DEF_FOCUS ignored setFocusedWidget(%s): %s widgets cannot take focus",
-                        type.c_str(), reason);
+                        "DEF_FOCUS ignored setFocusedWidget: %s widgets cannot take focus",
+                        reason);
                 }
                 return;
             }
         }
-        if (m_impl->m_focused) m_impl->m_focused->setFocused(false);
-        m_impl->m_focused = w;
-        if (w) w->setFocused(true);
+        // Moving focus directly between two IME-capable widgets keeps the platform
+        // IME enabled, so the platform would otherwise retain an in-flight composition.
+        // Cancel/reset it first (syncPlatformIme below re-enables for the new widget).
+        if (Widget* old = m_impl->m_focused) {
+            if (newH && old != w && old->wantsIme() && newH->wantsIme()
+                && !m_impl->m_emulated && m_impl->m_native) {
+                m_impl->m_native->SetImeEnabled(false);
+            }
+            WidgetHandle<Widget> oldH = HoldWidget(old);
+            if (oldH) oldH->setFocused(false);
+            else m_impl->m_focused = nullptr;
+        }
+        if (w && !newH) {
+            // The old focused widget's OnFocusOut destroyed the requested new target.
+            m_impl->m_focused = nullptr;
+            syncPlatformIme();
+            if (!IsClosed()) RequestRedraw();
+            return;
+        }
+        m_impl->m_focused = newH ? newH.get() : nullptr;
+        if (newH) newH->setFocused(true);
 
         // Focus changed: enable the platform IME only when the new focused widget
         // is editable and has not opted out via SetImeEnabled(false).
@@ -4389,18 +4549,24 @@ namespace Kit {
         RequestRedraw();
 
         if (Supports(Capability::InputOnScreenKeyboard)) {
+            WidgetHandle<Widget> liveFocus = HoldWidget(m_impl->m_focused);
             if (m_impl->m_native)
-                m_impl->m_native->ShowSoftKeyboard(w && w->WantsSoftKeyboard());
+                m_impl->m_native->ShowSoftKeyboard(liveFocus && liveFocus->WantsSoftKeyboard());
         }
     }
 
     Widget* Window::focusedWidget() const {
         Widget* f = m_impl->m_focused;
         if (!f) return nullptr;
-        for (Widget* w = f; w; w = w->parent()) {
+        WidgetHandle<Widget> fh = HoldWidget(f);
+        if (!fh) {
+            m_impl->m_focused = nullptr;
+            return nullptr;
+        }
+        for (Widget* w = fh.get(); w; w = w->parent()) {
             if (!w->parent()) {
                 const auto& v = m_impl->m_widgets;
-                if (std::find(v.begin(), v.end(), w) != v.end()) return f;
+                if (std::find(v.begin(), v.end(), w) != v.end()) return fh.get();
                 break;
             }
         }
@@ -4512,11 +4678,32 @@ namespace Kit {
 
     void* Window::hwnd() const { return m_impl ? m_impl->m_nativeHandle : nullptr; }
     bool  Window::isWindowActive() const {
-        return m_impl && m_impl->m_native && m_impl->m_native->IsActive();
+        if (!m_impl) return false;
+        if (m_impl->m_emulated && m_impl->m_parentImpl && m_impl->m_parentImpl->m_ownerWindow)
+            return m_impl->m_parentImpl->m_ownerWindow->isWindowActive();
+        return m_impl->m_native && m_impl->m_native->IsActive();
     }
 
     void Window::reportImeSpot(float x, float lineTop, float lineBottom) {
-        if (!m_impl || !m_impl->m_native) return;
+        if (!m_impl) return;
+        if (m_impl->m_emulated) {
+            if (m_impl->m_parentImpl && m_impl->m_parentImpl->m_ownerWindow) {
+                m_impl->m_parentImpl->m_ownerWindow->reportImeSpot(x, lineTop, lineBottom);
+            }
+            return;
+        }
+        if (!m_impl->m_native) return;
+        // Boundary guard: a focused caret can sit outside the viewport (scrolled
+        // away / clipped). Clamp the reported line box into the client area so the
+        // IME candidate window stays attached to the window instead of off-screen.
+        int cw = 0, ch = 0;
+        m_impl->m_native->GetClientSize(cw, ch);
+        if (cw > 0 && ch > 0) {
+            x = std::clamp(x, 0.0f, static_cast<float>(cw));
+            lineTop = std::clamp(lineTop, 0.0f, static_cast<float>(ch));
+            lineBottom = std::clamp(lineBottom, 0.0f, static_cast<float>(ch));
+            if (lineBottom < lineTop) lineBottom = lineTop;
+        }
         m_impl->m_native->SetImeSpot(x, lineTop, lineBottom);
     }
 
@@ -5214,14 +5401,22 @@ namespace Kit {
 
     int Window::GetDpi() const {
         if (IsClosed()) return 0;
-        if (m_impl->m_emulated) return 0;
-        return m_impl->m_native->Dpi();
+        if (m_impl->m_emulated) {
+            if (m_impl->m_parentImpl && m_impl->m_parentImpl->m_ownerWindow)
+                return m_impl->m_parentImpl->m_ownerWindow->GetDpi();
+            return 96;
+        }
+        return m_impl->m_native ? m_impl->m_native->Dpi() : 0;
     }
 
     float Window::GetScaleFactor() const {
         if (IsClosed()) return 1.0f;
-        if (m_impl->m_emulated) return 1.0f;
-        return m_impl->m_native->ScaleFactor();
+        if (m_impl->m_emulated) {
+            if (m_impl->m_parentImpl && m_impl->m_parentImpl->m_ownerWindow)
+                return m_impl->m_parentImpl->m_ownerWindow->GetScaleFactor();
+            return 1.0f;
+        }
+        return m_impl->m_native ? m_impl->m_native->ScaleFactor() : 1.0f;
     }
 
     void Window::SetInspectorHotkey(Key key) {
@@ -5603,6 +5798,10 @@ namespace Kit {
 
     void Window::SetOnStateChanged(std::function<void(bool)> cb) {
         m_impl->m_onStateChanged = std::move(cb);
+    }
+
+    void Window::SetOnDpiChanged(std::function<void(float)> cb) {
+        if (m_impl) m_impl->m_onDpiChanged = std::move(cb);
     }
 
     int Window::AddStateObserver(const Widget& owner, std::function<void(bool)> fn) {
