@@ -44,6 +44,7 @@
 #include <cstring>
 #include <deque>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -94,8 +95,15 @@ namespace {
 		// Output scale (wl_output.scale). Wayland has no per-window DPI concept:
 		// one integer scale applies to every surface on that output, and the
 		// compositor tells us about it through wl_output. Max across outputs,
-		// because a toplevel may be shown on any of them and the renderer needs
+		// because a toplevel may be shown on any of them and the caller needs
 		// one number. 1 = plain 96dpi.
+		struct OutputInfo {
+			uint32_t name = 0;
+			wl_output* proxy = nullptr;
+			uint32_t version = 0;
+			int32_t scale = 1;
+		};
+		std::vector<std::unique_ptr<OutputInfo>> outputs;
 		int32_t outputScale = 1;
 
 		// Does the compositor composite client alpha at all?
@@ -172,6 +180,7 @@ namespace {
 	// RegistryGlobal, so the listener objects must be declared before it.
 	extern const xdg_wm_base_listener kXdgWmBaseListener;
 	extern const wl_output_listener kOutputListener;
+	void RecomputeOutputScale();
 	// NOTE: there is no wl_subsurface_listener -- that interface has requests
 	// only and emits no events, so a subsurface needs no listener at all.
 
@@ -218,8 +227,17 @@ namespace {
 			if (s.seat) wl_seat_add_listener(s.seat, &kSeatListener, nullptr);
 		}
 		else if (i == "wl_output") {
-			s.output = static_cast<wl_output*>(bind(&wl_output_interface, 3));
-			if (s.output) wl_output_add_listener(s.output, &kOutputListener, nullptr);
+			auto info = std::make_unique<WaylandState::OutputInfo>();
+			info->name = name;
+			info->version = std::min<uint32_t>(version, 3u);
+			info->proxy = static_cast<wl_output*>(
+				wl_registry_bind(reg, name, &wl_output_interface, info->version));
+			if (info->proxy) {
+				wl_output* proxy = info->proxy;
+				WaylandState::OutputInfo* raw = info.get();
+				s.outputs.push_back(std::move(info));
+				wl_output_add_listener(proxy, &kOutputListener, raw);
+			}
 		}
 #if defined(ZEKIT_HAS_XDG_DECORATION)
 		else if (i == "zxdg_decoration_manager_v1") {
@@ -259,7 +277,21 @@ namespace {
 		}
 	}
 
-	void RegistryGlobalRemove(void*, wl_registry*, uint32_t) {}
+	void RegistryGlobalRemove(void*, wl_registry*, uint32_t name) {
+		WaylandState& s = WS();
+		for (auto it = s.outputs.begin(); it != s.outputs.end(); ++it) {
+			if (!*it || (*it)->name != name) continue;
+			wl_output* proxy = (*it)->proxy;
+			const uint32_t ver = (*it)->version;
+			s.outputs.erase(it);
+			if (proxy) {
+				if (ver >= 3) wl_output_release(proxy);
+				else          wl_output_destroy(proxy);
+			}
+			RecomputeOutputScale();
+			return;
+		}
+	}
 
 	const wl_registry_listener kRegistryListener = {
 		RegistryGlobal, RegistryGlobalRemove
@@ -283,9 +315,13 @@ namespace {
 		int32_t, const char*, const char*, int32_t) {}
 	void OutputMode(void*, wl_output*, uint32_t, int32_t, int32_t, int32_t) {}
 	void OutputDone(void*, wl_output*) {}
-	void OutputScale(void*, wl_output*, int32_t factor) {
+	void OutputScale(void* data, wl_output*, int32_t factor) {
 		if (factor < 1) factor = 1;
-		if (factor > WS().outputScale) WS().outputScale = factor;
+		auto* info = static_cast<WaylandState::OutputInfo*>(data);
+		if (!info) return;
+		if (info->scale == factor) return;
+		info->scale = factor;
+		RecomputeOutputScale();
 	}
 	void OutputName(void*, wl_output*, const char*) {}
 	void OutputDescription(void*, wl_output*, const char*) {}
@@ -571,6 +607,16 @@ namespace Plat {
 			Event e;
 			e.kind = kind;
 			return host ? host->OnPlatformEvent(e) : false;
+		}
+
+		void OnOutputScaleChanged(int32_t scale) {
+			// The cursor bitmap is sized for the previous output scale.
+			cursorApplied = false;
+			if (pointer && pointerFocus) ApplyCursor(false);
+			Event e;
+			e.kind = EventKind::DpiChanged;
+			e.dpi = 96 * std::max<int32_t>(1, scale);
+			Emit(e);
 		}
 		bool Emit(const Event& e) {
 			return host ? host->OnPlatformEvent(e) : false;
@@ -1078,7 +1124,13 @@ namespace Plat {
 			s.synthetic.clear();
 			if (s.dataDevice) { wl_data_device_destroy(s.dataDevice); s.dataDevice = nullptr; }
 			if (s.seat) { wl_seat_destroy(s.seat); s.seat = nullptr; }
-			if (s.output) { wl_output_destroy(s.output); s.output = nullptr; }
+			for (auto& o : s.outputs) {
+				if (!o || !o->proxy) continue;
+				if (o->version >= 3) wl_output_release(o->proxy);
+				else                 wl_output_destroy(o->proxy);
+				o->proxy = nullptr;
+			}
+			s.outputs.clear();
 			if (s.wm_base) { xdg_wm_base_destroy(s.wm_base); s.wm_base = nullptr; }
 			if (s.subcompositor) { wl_subcompositor_destroy(s.subcompositor); s.subcompositor = nullptr; }
 			if (s.compositor) { wl_compositor_destroy(s.compositor); s.compositor = nullptr; }
@@ -1774,6 +1826,34 @@ namespace Plat {
 	// ================================================================
 	// WaylandWindow public API
 	// ================================================================
+	void RecomputeOutputScale() {
+		WaylandState& s = WS();
+		int32_t newScale = 1;
+		for (const auto& o : s.outputs) {
+			if (o && o->scale > newScale) newScale = o->scale;
+		}
+		if (newScale == s.outputScale) return;
+		s.outputScale = newScale;
+
+		// Cursor bitmaps were rendered for the previous scale; drop the cached
+		// theme so the next pointer enter/refresh reloads it at the new size.
+		if (s.cursorTheme) {
+			wl_cursor_theme_destroy(s.cursorTheme);
+			s.cursorTheme = nullptr;
+		}
+		s.cursorThemeSize = 0;
+
+		std::vector<std::pair<wl_surface*, void*>> wins;
+		wins.reserve(s.windows.size());
+		for (const auto& kv : s.windows) wins.emplace_back(kv.first, kv.second);
+		for (const auto& [surface, ptr] : wins) {
+			auto it = s.windows.find(surface);
+			if (it == s.windows.end() || it->second != ptr) continue;
+			auto* im = static_cast<WaylandWindow::Impl*>(ptr);
+			if (im) im->OnOutputScaleChanged(newScale);
+		}
+	}
+
 	WaylandWindow::WaylandWindow() : m_impl(std::make_unique<Impl>()) {}
 	WaylandWindow::~WaylandWindow() { Destroy(); }
 
@@ -2314,18 +2394,17 @@ namespace Plat {
 		return true;
 	}
 
-	// Stays 1.0 until the render path handles Wayland's model: the compositor
-	// announces an integer scale and expects the buffer in PHYSICAL pixels plus
-	// wl_surface.set_buffer_scale. Reporting a scale while the renderer still
-	// builds a logical-size buffer would rasterize glyphs at Nx into a 1x buffer
-	// that the compositor scales again (text N times too large, blurry). With
-	// 1.0 the compositor does a plain integer upscale: geometry stays correct,
-	// only sharpness is lost on HiDPI.
-	// Proper fix: buffer = logical * scale, set_buffer_scale(scale),
-	// RenderScale() reports it, and the swapchain is sized from the physical
-	// size -- a renderer change, not a window change.
-	float WaylandWindow::ScaleFactor() const { return 1.0f; }
-	int WaylandWindow::Dpi() const { return 96; }
+	// Reports the compositor's output scale (max across known wl_outputs) so
+	// DPI-aware callers and Window::SetOnDpiChanged see output scale changes.
+	// Layout stays in Wayland's surface-local logical coordinates: RenderScale()
+	// remains 1.0 until the render path allocates physical-size buffers and sets
+	// wl_surface.set_buffer_scale (the compositor currently does the upscale).
+	float WaylandWindow::ScaleFactor() const {
+		return static_cast<float>(std::max<int32_t>(1, WS().outputScale));
+	}
+	int WaylandWindow::Dpi() const {
+		return 96 * std::max<int32_t>(1, WS().outputScale);
+	}
 
 	void WaylandWindow::Minimize() {
 		if (m_impl->toplevel) xdg_toplevel_set_minimized(m_impl->toplevel);
