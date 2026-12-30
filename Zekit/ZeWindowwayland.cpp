@@ -54,6 +54,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+namespace Plat { void RecomputeOutputScale(); }
+
 namespace {
 
 	struct WaylandState {
@@ -180,7 +182,6 @@ namespace {
 	// RegistryGlobal, so the listener objects must be declared before it.
 	extern const xdg_wm_base_listener kXdgWmBaseListener;
 	extern const wl_output_listener kOutputListener;
-	void RecomputeOutputScale();
 	// NOTE: there is no wl_subsurface_listener -- that interface has requests
 	// only and emits no events, so a subsurface needs no listener at all.
 
@@ -288,7 +289,7 @@ namespace {
 				if (ver >= 3) wl_output_release(proxy);
 				else          wl_output_destroy(proxy);
 			}
-			RecomputeOutputScale();
+			Plat::RecomputeOutputScale();
 			return;
 		}
 	}
@@ -321,7 +322,7 @@ namespace {
 		if (!info) return;
 		if (info->scale == factor) return;
 		info->scale = factor;
-		RecomputeOutputScale();
+		Plat::RecomputeOutputScale();
 	}
 	void OutputName(void*, wl_output*, const char*) {}
 	void OutputDescription(void*, wl_output*, const char*) {}
