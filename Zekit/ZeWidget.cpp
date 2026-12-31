@@ -58,10 +58,10 @@ namespace Kit {
         }
 
         struct AliveCache {
+            static constexpr std::size_t kSlots = 256;
             uint64_t epoch = 0;
-            const Widget* ptrs[64] = {};
-            uint64_t tokens[64] = {};
-            uint32_t count = 0;
+            const Widget* ptrs[kSlots] = {};
+            uint64_t tokens[kSlots] = {};
         };
         thread_local AliveCache g_aliveCache;
 
@@ -96,13 +96,12 @@ namespace Kit {
                 auto& reg = GetWidgetRegistry();
                 const uint64_t ep = reg.lifeEpoch.load(std::memory_order_acquire);
                 AliveCache& cache = g_aliveCache;
-                if (cache.epoch == ep) {
-                    for (uint32_t i = 0; i < cache.count; ++i) {
-                        if (cache.ptrs[i] == p) {
-                            tokenOut = cache.tokens[i];
-                            return tokenOut != 0;
-                        }
-                    }
+                const std::size_t slot =
+                    ((reinterpret_cast<uintptr_t>(p) >> 4) ^
+                     (reinterpret_cast<uintptr_t>(p) >> 12)) & (AliveCache::kSlots - 1);
+                if (cache.epoch == ep && cache.ptrs[slot] == p) {
+                    tokenOut = cache.tokens[slot];
+                    return tokenOut != 0;
                 }
                 uint64_t token = 0;
                 {
@@ -114,13 +113,10 @@ namespace Kit {
                 if (token == 0) return false;
                 if (cache.epoch != ep) {
                     cache.epoch = ep;
-                    cache.count = 0;
+                    for (std::size_t i = 0; i < AliveCache::kSlots; ++i) cache.ptrs[i] = nullptr;
                 }
-                if (cache.count < 64) {
-                    cache.ptrs[cache.count] = p;
-                    cache.tokens[cache.count] = token;
-                    ++cache.count;
-                }
+                cache.ptrs[slot] = p;
+                cache.tokens[slot] = token;
                 tokenOut = token;
                 return true;
             }
@@ -134,6 +130,10 @@ namespace Kit {
         uint64_t WidgetToken(const Widget* p) noexcept {
             uint64_t token = 0;
             return LookupWidgetToken(p, token) ? token : 0;
+        }
+
+        uint64_t WidgetLifeEpoch() noexcept {
+            return GetWidgetRegistry().lifeEpoch.load(std::memory_order_acquire);
         }
     }
 
@@ -1160,7 +1160,8 @@ namespace Kit {
         BumpLayoutEpoch();
         BumpHitIndexEpoch();
 
-        // 子项移除必须显式请求一次重绘并传播布局失效（静止帧早退不会遍历树发现变化）。
+        // 子项移除必须显式标脏本容器并请求重绘/传播布局失效（静止帧早退不会遍历树发现变化）。
+        OnLayoutInputChanged();
         notifyLayoutInputChanged();
         RequestWindowRedraw();
     }
@@ -1211,6 +1212,7 @@ namespace Kit {
 
         BumpLayoutEpoch();
         BumpHitIndexEpoch();
+        OnLayoutInputChanged();
         notifyLayoutInputChanged();
         RequestWindowRedraw();
     }
@@ -1256,6 +1258,7 @@ namespace Kit {
         // 子树结构变化：hint 缓存失效；并显式请求重绘/传播布局失效
         BumpLayoutEpoch();
         BumpHitIndexEpoch();
+        OnLayoutInputChanged();
         notifyLayoutInputChanged();
         RequestWindowRedraw();
         return p;
@@ -1311,6 +1314,7 @@ namespace Kit {
         // 子树结构变化：hint 缓存失效；并显式请求重绘/传播布局失效
         BumpLayoutEpoch();
         BumpHitIndexEpoch();
+        OnLayoutInputChanged();
         notifyLayoutInputChanged();
         RequestWindowRedraw();
         return ref;

@@ -37,6 +37,7 @@ namespace Kit {
     namespace Detail {
         bool WidgetPointerAlive(const Widget* w) noexcept;
         uint64_t WidgetToken(const Widget* w) noexcept;   // 0 when not alive
+        uint64_t WidgetLifeEpoch() noexcept;              // advances on every widget create/destroy
     }
 
     /// @brief Whether the address currently belongs to a live widget (including moved-from shells).
@@ -1431,9 +1432,10 @@ namespace Kit {
             BumpLayoutEpoch();
             BumpHitIndexEpoch();
 
-            // 子项增删必须显式请求一次重绘并向上传播布局失效：
-            // 静止帧早退路径不遍历控件树，不能依赖 paintTree 发现新控件；
-            // 与 SetVisible / ClearChildren 语义保持一致（未挂载窗口时为空转/仅同步通知）。
+            // 子项增删必须显式标脏本容器并向上传播布局失效：
+            // 静止帧早退路径不遍历控件树，且子项数可能恰好回到上一轮同值，
+            // 不能只依赖 EnsureLayout 的 lastChildCount 比较。
+            OnLayoutInputChanged();
             notifyLayoutInputChanged();
             RequestWindowRedraw();
 
@@ -1815,16 +1817,21 @@ namespace Kit {
 
         Widget* ptr_ = nullptr;
         uint64_t token_ = 0;
+        mutable uint64_t epoch_ = 0;
 
         void assign(T& w) noexcept {
             ptr_ = nullptr;
             token_ = 0;
+            epoch_ = 0;
+            const uint64_t e0 = Detail::WidgetLifeEpoch();
             // One registry lookup (thread-cached) returns the generation token; a
             // moved-from shell has already unregistered/re-registered separately.
             const uint64_t t = Detail::WidgetToken(&w);
             if (t == 0 || w.isMovedFrom()) return;
             ptr_ = &w;
             token_ = t;
+            const uint64_t e1 = Detail::WidgetLifeEpoch();
+            epoch_ = (e0 == e1) ? e1 : 0;
         }
 
     public:
@@ -1841,8 +1848,15 @@ namespace Kit {
         // was reused by a different widget.
         T* get() const noexcept {
             if (!ptr_) return nullptr;
+            // Fast path: nothing was created or destroyed since the handle was last
+            // validated, so the pointer/token pair is still current (no registry lock).
+            if (epoch_ != 0 && epoch_ == Detail::WidgetLifeEpoch()) {
+                if (ptr_->isMovedFrom()) return nullptr;
+                return static_cast<T*>(ptr_);
+            }
             if (Detail::WidgetToken(ptr_) != token_) return nullptr;
             if (ptr_->isMovedFrom()) return nullptr;
+            epoch_ = Detail::WidgetLifeEpoch();
             return static_cast<T*>(ptr_);
         }
         T* operator->() const noexcept { return get(); }
@@ -1850,7 +1864,7 @@ namespace Kit {
         explicit operator bool() const noexcept { return get() != nullptr; }
         bool alive() const noexcept { return get() != nullptr; }
         bool isValid() const noexcept { return get() != nullptr; }
-        void reset() noexcept { ptr_ = nullptr; token_ = 0; }
+        void reset() noexcept { ptr_ = nullptr; token_ = 0; epoch_ = 0; }
         bool operator==(const WidgetHandle& o) const noexcept {
             return ptr_ == o.ptr_ && token_ == o.token_;
         }

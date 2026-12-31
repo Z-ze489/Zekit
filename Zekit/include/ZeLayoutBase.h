@@ -262,7 +262,12 @@ namespace Kit {
         /// @note Virtual; ScrollView overrides it to inject height re-measured once width is known.
         virtual float effectiveWidth(const Widget* c) const {
             const float p = c->prefWidth();
-            return p > 0.0f ? p : std::max(c->cachedHintWidth(), 0.0f);
+            if (p > 0.0f) return p;
+            const float hint = std::max(c->cachedHintWidth(), 0.0f);
+            if (hint > 0.0f) return hint;
+            // Empty content widgets (no text/icon) fall back to their default size,
+            // matching Widget::restorePrefSize; otherwise they would reserve 0 space.
+            return std::max(c->defaultWidth(), 0.0f);
         }
 
         /// @brief The child's effective height: use pref if the user set it, otherwise ask hint.
@@ -276,7 +281,11 @@ namespace Kit {
             auto it = measuredH_.find(c);
             if (it != measuredH_.end()) return std::max(it->second, 0.0f);
 
-            return std::max(c->cachedHintHeight(), 0.0f);
+            const float hint = std::max(c->cachedHintHeight(), 0.0f);
+            if (hint > 0.0f) return hint;
+
+            // See effectiveWidth: empty content widgets use their default height.
+            return std::max(c->defaultHeight(), 0.0f);
         }
 
         /// @brief Gets the child's desired main-axis length by main-axis direction, including both margins.
