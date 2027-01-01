@@ -56,10 +56,25 @@ namespace Kit {
         /// @brief Appends an item and specifies whether it is clickable (disabled items paint gray and do not respond)
         int AddItem(std::string label, bool enabled);
 
-        /// @brief Replaces all items at once (the current index is clamped into the new range)
+        /// @brief Appends a non-selectable group header row.
+        /// @param label group title text
+        /// @param divider whether the optional divider below the title is drawn (default true)
+        /// @note Group headers are visual rows only. They do NOT occupy an item index, are skipped by
+        ///       itemAtPoint(), cannot become the current item, and are skipped by keyboard navigation.
+        ///       AddItem() / SetCurrentIndex() keep counting selectable items only, so adding a group header
+        ///       never shifts an existing item index. The calls may be interleaved in visual order:
+        ///       AddGroupHeader("General"); AddItem("Overview"); AddGroupHeader("System"); AddItem("Settings");
+        void AddGroupHeader(std::string label, bool divider = true);
+
+        /// @brief Appends a non-selectable standalone separator row.
+        /// @note Like a group header it is a visual row only and does not occupy an item index.
+        void AddSeparator();
+
+        /// @brief Replaces all selectable items at once (the current index is clamped into the new range).
+        /// @note Also clears every group header and separator row.
         void SetItems(const std::vector<std::string>& labels);
 
-        /// @brief Clears all items (the current index becomes -1)
+        /// @brief Clears all items, group headers and separators (the current index becomes -1)
         void ClearItems();
 
         /// @brief Number of items
@@ -169,6 +184,22 @@ namespace Kit {
         /// 返回基于内容的自然宽度，否则可用宽度本身会被误判为溢出导致多余压缩。
         virtual float measureStripItemNatural(int index) const;
 
+        /// @brief Main-axis size of a group-header row (vertical: height; horizontal: width)
+        /// @param label group title text
+        /// @note Default: theme groupHeaderHeight on a vertical strip, measured text + groupHeaderPaddingX on a horizontal one.
+        virtual float measureStripGroupHeader(const std::string& label) const;
+
+        /// @brief Paints a group-header row (default: small muted title + optional bottom divider)
+        virtual void paintStripGroupHeader(FrameCollector& fc, const std::string& label,
+            bool divider, const ItemRect& r) const;
+
+        /// @brief Main-axis size of a standalone separator row
+        /// @note Default: theme separatorRowThickness + 2 * separatorRowMargin.
+        virtual float measureStripSeparatorRow() const;
+
+        /// @brief Paints a standalone separator row (default: a centered thin line)
+        virtual void paintStripSeparatorRow(FrameCollector& fc, const ItemRect& r) const;
+
         /// @brief Paints item i (default: hover / current item background + centered item text)
         virtual void paintStripItem(FrameCollector& fc, int index, const ItemRect& r) const;
 
@@ -246,7 +277,21 @@ namespace Kit {
             std::string label;
             bool        enabled = true;
         };
+
+        // Visual rows: Item rows point at an entry in items_ by logical item index; group / separator rows do not.
+        enum class RowKind {
+            Item,
+            GroupHeader,
+            Separator
+        };
+        struct Row {
+            RowKind kind = RowKind::Item;
+            int itemIndex = -1;
+            std::string label;
+            bool divider = true;
+        };
         std::vector<Item> items_;
+        std::vector<Row> rows_;
         int current_ = -1;
         StripOrientation orientation_ = StripOrientation::Horizontal;
 
@@ -257,6 +302,8 @@ namespace Kit {
         // Geometry cache (mutable: const Paint must also recompute on demand).
         // Computed once and shared between paint and hit test.
         mutable std::vector<ItemRect> geom_;
+        mutable std::vector<int>      geomItem_;  /// < row -> logical item index, or -1 for group/separator rows
+        mutable std::vector<std::size_t> geomRow_; /// < row -> index into rows_
         mutable float geomUsed_ = 0.0f;      /// < width actually occupied by this strip (no trailing separator)
         mutable bool  geomDirty_ = true;
         mutable float cachedWidth_ = -1.0f;  /// < available width at the last geometry computation (recompute on mismatch)

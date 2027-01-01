@@ -70,6 +70,15 @@ namespace Kit {
         void SetShadowEnabled(bool on);
         bool shadowEnabled() const { return shadowEnabled_; }
 
+        /// @brief Selects or clears the selected state (the selected state uses `card.selectedBackground`,
+        ///        `card.selectedBorderColor` and `card.selectedBorderWidth` from the theme).
+        /// @note Selection is widget state, not a style override: `ApplyTheme` preserves it while
+        ///       re-injecting the selected colors. It does not affect title / content / shadow behavior.
+        void SetSelected(bool selected);
+
+        /// @brief Whether the card is currently selected
+        bool isSelected() const { return selected_; }
+
         // Background image: records the path only, does not load; setting a path clears the handle, empty string clears.
         // Image is inset on all four sides by ~0.293r so corners stay inside the rounded card; disable radius to fill edge.
         // Painted inside the border, above the background color, below the title.
@@ -131,6 +140,10 @@ namespace Kit {
         Color4f     shadowColor_{ 0.0f, 0.0f, 0.0f, 0.10f };
         float       shadowOffsetY_ = 2.0f;
         float       shadowSpread_ = 1.0f;
+        bool        selected_ = false;
+        Color4f     selectedBackground_{ 0.0f, 0.0f, 0.0f, 0.0f };
+        Color4f     selectedBorderColor_{ 0.0f, 0.0f, 0.0f, 0.0f };
+        float       selectedBorderWidth_ = 0.0f;
     };
 
 } // namespace Kit

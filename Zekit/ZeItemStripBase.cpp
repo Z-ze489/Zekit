@@ -23,6 +23,9 @@ namespace Kit {
         constexpr float kFallbackW = 240.0f;
         constexpr float kFallbackH = 32.0f;
         constexpr float kActiveTintAlpha = 0.14f;
+        constexpr float kDefaultGroupHeight = 24.0f;
+        constexpr float kDefaultGroupPaddingX = 12.0f;
+        constexpr float kDefaultSeparatorThickness = 1.0f;
     }
 
     ItemStripBase::ItemStripBase() {
@@ -56,7 +59,13 @@ namespace Kit {
         Item it;
         it.label = std::move(label);
         it.enabled = enabled;
+
+        Row row;
+        row.kind = RowKind::Item;
+        row.itemIndex = static_cast<int>(items_.size());
+
         items_.push_back(std::move(it));
+        rows_.push_back(std::move(row));
 
         if (current_ < 0) current_ = 0;
 
@@ -67,14 +76,46 @@ namespace Kit {
         return static_cast<int>(items_.size()) - 1;
     }
 
+    void ItemStripBase::AddGroupHeader(std::string label, bool divider) {
+        Row row;
+        row.kind = RowKind::GroupHeader;
+        row.label = std::move(label);
+        row.divider = divider;
+        rows_.push_back(std::move(row));
+
+        invalidateGeometry();
+        Invalidate();
+        notifyLayoutInputChanged();
+        requestRepaint();
+    }
+
+    void ItemStripBase::AddSeparator() {
+        Row row;
+        row.kind = RowKind::Separator;
+        rows_.push_back(std::move(row));
+
+        invalidateGeometry();
+        Invalidate();
+        notifyLayoutInputChanged();
+        requestRepaint();
+    }
+
     void ItemStripBase::SetItems(const std::vector<std::string>& labels) {
         items_.clear();
+        rows_.clear();
         items_.reserve(labels.size());
+        rows_.reserve(labels.size());
         for (const std::string& s : labels) {
             Item it;
             it.label = s;
             it.enabled = true;
+
+            Row row;
+            row.kind = RowKind::Item;
+            row.itemIndex = static_cast<int>(items_.size());
+
             items_.push_back(std::move(it));
+            rows_.push_back(std::move(row));
         }
 
         if (items_.empty())        current_ = -1;
@@ -91,6 +132,7 @@ namespace Kit {
 
     void ItemStripBase::ClearItems() {
         items_.clear();
+        rows_.clear();
         current_ = -1;
         hover_ = -1;
         pressed_ = -1;
@@ -213,10 +255,12 @@ namespace Kit {
         if (!geomDirty_) return;
 
         geom_.clear();
+        geomItem_.clear();
+        geomRow_.clear();
         geomUsed_ = 0.0f;
         geomDirty_ = false;
 
-        if (items_.empty()) return;
+        if (rows_.empty()) return;
 
         float ax = 0.0f, ay = 0.0f, aw = 0.0f, ah = 0.0f;
         stripArea(ax, ay, aw, ah);
@@ -225,20 +269,33 @@ namespace Kit {
         const float sepW = std::max(0.0f, separatorWidth());
         const float itemH = (styleTheme_.itemHeight > 0.0f) ? styleTheme_.itemHeight : ah;
 
-        geom_.reserve(items_.size());
+        geom_.reserve(rows_.size());
+        geomItem_.reserve(rows_.size());
+        geomRow_.reserve(rows_.size());
 
         if (!isVertical()) {
             const float h = std::min(itemH, ah);
             const float ty = ay + (ah - h) * 0.5f;
-            const std::size_t n = items_.size();
+            const std::size_t n = rows_.size();
 
             std::vector<float> widths(n, 0.0f);
+            std::vector<float> naturalWidths(n, 0.0f);
             float naturalItems = 0.0f;
             for (std::size_t i = 0; i < n; ++i) {
-                widths[i] = std::max(0.0f, measureStripItem(static_cast<int>(i)));
-                // 自然宽度可能不同于实际分配宽度（例如 Steps 的等分填充），
-                // 仅按自然宽度判断内容是否真的放不下，放得下时沿用原有几何。
-                naturalItems += std::max(0.0f, measureStripItemNatural(static_cast<int>(i)));
+                const Row& row = rows_[i];
+                if (row.kind == RowKind::Item) {
+                    widths[i] = std::max(0.0f, measureStripItem(row.itemIndex));
+                    // 自然宽度可能不同于实际分配宽度（例如 Steps 的等分填充），
+                    // 仅按自然宽度判断内容是否真的放不下，放得下时沿用原有几何。
+                    naturalWidths[i] = std::max(0.0f, measureStripItemNatural(row.itemIndex));
+                }
+                else if (row.kind == RowKind::GroupHeader) {
+                    widths[i] = naturalWidths[i] = std::max(0.0f, measureStripGroupHeader(row.label));
+                }
+                else {
+                    widths[i] = naturalWidths[i] = std::max(0.0f, measureStripSeparatorRow());
+                }
+                naturalItems += naturalWidths[i];
             }
             const float sepTotal = (n > 1) ? sepW * static_cast<float>(n - 1) : 0.0f;
 
@@ -290,6 +347,10 @@ namespace Kit {
                 r.x = cx; r.y = ty; r.w = iw; r.h = h;
                 geom_.push_back(r);
 
+                const Row& row = rows_[i];
+                geomItem_.push_back(row.kind == RowKind::Item ? row.itemIndex : -1);
+                geomRow_.push_back(i);
+
                 cx += iw;
             }
             geomUsed_ = totalW;
@@ -298,14 +359,23 @@ namespace Kit {
             const float w = aw;
             const float rowH = std::min(itemH, ah);
             float cy = ay;
-            for (std::size_t i = 0; i < items_.size(); ++i) {
+            for (std::size_t i = 0; i < rows_.size(); ++i) {
                 if (i > 0 && sepW > 0.0f) cy += sepW;
 
-                const float ih = std::max(rowH, measureStripItem(static_cast<int>(i)));
+                const Row& row = rows_[i];
+                float ih = rowH;
+                if (row.kind == RowKind::Item)
+                    ih = std::max(rowH, measureStripItem(row.itemIndex));
+                else if (row.kind == RowKind::GroupHeader)
+                    ih = std::max(0.0f, measureStripGroupHeader(row.label));
+                else
+                    ih = std::max(0.0f, measureStripSeparatorRow());
 
                 ItemRect r;
                 r.x = ax; r.y = cy; r.w = w; r.h = ih;
                 geom_.push_back(r);
+                geomItem_.push_back(row.kind == RowKind::Item ? row.itemIndex : -1);
+                geomRow_.push_back(i);
 
                 cy += ih;
                 geomUsed_ = cy - ay;
@@ -315,16 +385,23 @@ namespace Kit {
 
     bool ItemStripBase::itemRect(int index, ItemRect& out) const {
         ensureGeometry();
-        if (index < 0 || index >= static_cast<int>(geom_.size())) return false;
-        out = geom_[static_cast<std::size_t>(index)];
-        return true;
+        for (std::size_t i = 0; i < geomItem_.size(); ++i) {
+            if (geomItem_[i] != index) continue;
+            out = geom_[i];
+            return true;
+        }
+        return false;
     }
 
     int ItemStripBase::itemAtPoint(float px, float py) const {
         ensureGeometry();
         for (std::size_t i = 0; i < geom_.size(); ++i) {
             const ItemRect& r = geom_[i];
-            if (drawutil::HitRect(px, py, r.x, r.y, r.w, r.h)) return static_cast<int>(i);
+            if (drawutil::HitRect(px, py, r.x, r.y, r.w, r.h)) {
+                // Group headers and separator rows are visual-only: the hit result is -1,
+                // never the logical index of a nearby item.
+                return geomItem_[i];
+            }
         }
         return -1;
     }
@@ -357,6 +434,77 @@ namespace Kit {
 
     float ItemStripBase::measureStripItemNatural(int index) const {
         return measureStripItem(index);
+    }
+
+    float ItemStripBase::measureStripGroupHeader(const std::string& label) const {
+        if (isVertical()) {
+            return (styleTheme_.groupHeaderHeight > 0.0f)
+                ? styleTheme_.groupHeaderHeight : kDefaultGroupHeight;
+        }
+
+        const float padX = (styleTheme_.groupHeaderPaddingX > 0.0f)
+            ? styleTheme_.groupHeaderPaddingX : kDefaultGroupPaddingX;
+        const float textW = MeasureStripText(nullptr, label, styleTheme_.groupHeader.font);
+        return textW + padX * 2.0f;
+    }
+
+    void ItemStripBase::paintStripGroupHeader(FrameCollector& fc, const std::string& label,
+        bool divider, const ItemRect& r) const {
+        if (r.w <= 0.0f || r.h <= 0.0f) return;
+
+        const TextStyle& ts = styleTheme_.groupHeader;
+        const float padX = (styleTheme_.groupHeaderPaddingX > 0.0f)
+            ? styleTheme_.groupHeaderPaddingX : kDefaultGroupPaddingX;
+        const float textAvail = std::max(0.0f, r.w - padX * 2.0f);
+        if (textAvail > 0.0f && !label.empty()) {
+            const FontDesc& font = ts.font;
+            std::string shown = label;
+            TextMetrics tm = fc.MeasureText(shown, font);
+            if (tm.width > textAvail) {
+                shown = drawutil::Ellipsize(fc, label, font, textAvail);
+                tm = fc.MeasureText(shown, font);
+            }
+            if (tm.width > 0.0f) {
+                float tx = r.x + padX;
+                if (ts.hAlign == TextHAlign::Center)
+                    tx = r.x + (r.w - tm.width) * 0.5f;
+                else if (ts.hAlign == TextHAlign::Right)
+                    tx = r.x + r.w - padX - tm.width;
+                const float ty = r.y + (r.h - tm.height) * 0.5f;
+                fc.AddText(shown, font, tx, ty + tm.ascent,
+                    ts.colors.get(WidgetState::Normal).text);
+            }
+        }
+
+        if (divider && styleTheme_.groupHeaderDividerWidth > 0.0f
+            && styleTheme_.groupHeaderDividerColor.a > 0.0f) {
+            const float lw = styleTheme_.groupHeaderDividerWidth;
+            drawutil::PaintHLine(fc, r.x, r.y + r.h - lw, r.w, lw,
+                styleTheme_.groupHeaderDividerColor);
+        }
+    }
+
+    float ItemStripBase::measureStripSeparatorRow() const {
+        const float thickness = (styleTheme_.separatorRowThickness > 0.0f)
+            ? styleTheme_.separatorRowThickness : kDefaultSeparatorThickness;
+        const float margin = std::max(0.0f, styleTheme_.separatorRowMargin);
+        return thickness + margin * 2.0f;
+    }
+
+    void ItemStripBase::paintStripSeparatorRow(FrameCollector& fc, const ItemRect& r) const {
+        const float thickness = (styleTheme_.separatorRowThickness > 0.0f)
+            ? styleTheme_.separatorRowThickness : kDefaultSeparatorThickness;
+        const Color4f& color = styleTheme_.separatorRowColor;
+        if (r.w <= 0.0f || r.h <= 0.0f || thickness <= 0.0f || color.a <= 0.0f) return;
+
+        if (isVertical()) {
+            const float y = r.y + (r.h - thickness) * 0.5f;
+            drawutil::PaintHLine(fc, r.x, y, r.w, thickness, color);
+        }
+        else {
+            const float x = r.x + (r.w - thickness) * 0.5f;
+            drawutil::PaintVLine(fc, x, r.y, r.h, thickness, color);
+        }
     }
 
     void ItemStripBase::paintStripItem(FrameCollector& fc, int index, const ItemRect& r) const {
@@ -441,20 +589,37 @@ namespace Kit {
 
         if (isVertical()) {
             float widest = 0.0f;
-            for (std::size_t i = 0; i < items_.size(); ++i) {
-                const float textW = MeasureStripText(nullptr, items_[i].label,
-                    itemTextStyle(static_cast<int>(i)).font);
-                widest = std::max(widest, (textW <= 0.0f) ? minW : textW + padX * 2.0f);
+            const float groupPadX = (styleTheme_.groupHeaderPaddingX > 0.0f)
+                ? styleTheme_.groupHeaderPaddingX : kDefaultGroupPaddingX;
+            for (const Row& row : rows_) {
+                if (row.kind == RowKind::Item) {
+                    const float textW = MeasureStripText(nullptr, items_[static_cast<std::size_t>(row.itemIndex)].label,
+                        itemTextStyle(row.itemIndex).font);
+                    widest = std::max(widest, (textW <= 0.0f) ? minW : textW + padX * 2.0f);
+                }
+                else if (row.kind == RowKind::GroupHeader) {
+                    const float textW = MeasureStripText(nullptr, row.label, styleTheme_.groupHeader.font);
+                    widest = std::max(widest, textW + groupPadX * 2.0f);
+                }
             }
             return widest + p.left + p.right;
         }
 
         float total = 0.0f;
-        for (std::size_t i = 0; i < items_.size(); ++i) {
+        for (std::size_t i = 0; i < rows_.size(); ++i) {
             if (i > 0) total += sepW;
-            const float textW = MeasureStripText(nullptr, items_[i].label,
-                itemTextStyle(static_cast<int>(i)).font);
-            total += (textW <= 0.0f) ? minW : std::max(minW, textW + padX * 2.0f);
+            const Row& row = rows_[i];
+            if (row.kind == RowKind::Item) {
+                const float textW = MeasureStripText(nullptr, items_[static_cast<std::size_t>(row.itemIndex)].label,
+                    itemTextStyle(row.itemIndex).font);
+                total += (textW <= 0.0f) ? minW : std::max(minW, textW + padX * 2.0f);
+            }
+            else if (row.kind == RowKind::GroupHeader) {
+                total += measureStripGroupHeader(row.label);
+            }
+            else {
+                total += measureStripSeparatorRow();
+            }
         }
         return total + p.left + p.right;
     }
@@ -468,9 +633,15 @@ namespace Kit {
         if (isVertical()) {
             const float sepW = std::max(0.0f, separatorWidth());
             float total = 0.0f;
-            for (std::size_t i = 0; i < items_.size(); ++i) {
+            for (std::size_t i = 0; i < rows_.size(); ++i) {
                 if (i > 0) total += sepW;
-                total += std::max(itemH, measureStripItem(static_cast<int>(i)));
+                const Row& row = rows_[i];
+                if (row.kind == RowKind::Item)
+                    total += std::max(itemH, measureStripItem(row.itemIndex));
+                else if (row.kind == RowKind::GroupHeader)
+                    total += measureStripGroupHeader(row.label);
+                else
+                    total += measureStripSeparatorRow();
             }
             return total + p.top + p.bottom;
         }
@@ -515,8 +686,15 @@ namespace Kit {
             }
         }
 
-        for (std::size_t i = 0; i < geom_.size(); ++i)
-            paintStripItem(fc, static_cast<int>(i), geom_[i]);
+        for (std::size_t i = 0; i < geom_.size(); ++i) {
+            const Row& row = rows_[geomRow_[i]];
+            if (row.kind == RowKind::Item)
+                paintStripItem(fc, row.itemIndex, geom_[i]);
+            else if (row.kind == RowKind::GroupHeader)
+                paintStripGroupHeader(fc, row.label, row.divider, geom_[i]);
+            else
+                paintStripSeparatorRow(fc, geom_[i]);
+        }
 
         if (clip) fc.PopClip();
     }

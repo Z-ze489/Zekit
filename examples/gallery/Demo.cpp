@@ -36,6 +36,7 @@
 #include <ZeStatusBar.h>
 #include <ZeTitleBar.h>
 #include <ZeSidebar.h>
+#include <ZeNavItem.h>
 #include <ZeTabView.h>
 
 #include <ZeCard.h>
@@ -171,6 +172,36 @@ namespace {
         "Basic", "Text", "Pickers", "Containers", "Overlays", "Charts", "Window", "Markdown" };
     const char* const kPageZh[kPageCount] = {
         "基础视觉", "文本与编辑", "选择器", "容器与导航", "浮层与对话", "图表与布局", "窗口", "Markdown 文档" };
+
+    // Main navigation: group headers are visual rows and do not add to the item index space.
+    void PopulateMainSidebar(Kit::Sidebar& side, int selected) {
+        side.ClearItems();
+        side.AddGroupHeader(Tr("Library", "资料库"));
+        side.AddItem(std::string(Tr("Basic", "基础视觉")) + " \u00B7 15");
+        side.AddItem(std::string(Tr("Text", "文本与编辑")) + " \u00B7 5");
+        side.AddItem(std::string(Tr("Pickers", "选择器")) + " \u00B7 6");
+        side.AddGroupHeader(Tr("Workspace", "工作区"));
+        side.AddItem(std::string(Tr("Containers", "容器与导航")) + " \u00B7 7");
+        side.AddItem(std::string(Tr("Overlays", "浮层与对话")) + " \u00B7 6");
+        side.AddItem(std::string(Tr("Charts", "图表与布局")) + " \u00B7 6");
+        side.AddGroupHeader(Tr("System", "系统"));
+        side.AddItem(std::string(Tr("Window", "窗口")) + " \u00B7 9");
+        side.AddItem(std::string(Tr("Markdown", "Markdown 文档")) + " \u00B7 1");
+        side.SetCurrentItem(selected);
+    }
+
+    // Compact grouped sidebar used by the navigation demo card.
+    void PopulateGroupedSidebar(Kit::Sidebar& side, int selected) {
+        side.ClearItems();
+        side.AddGroupHeader(Tr("General", "常规"));
+        side.AddItem(Tr("Overview", "概览"));
+        side.AddItem(Tr("Activity", "动态"));
+        side.AddSeparator();
+        side.AddGroupHeader(Tr("System", "系统"));
+        side.AddItem(Tr("Settings", "设置"));
+        side.AddItem(Tr("About", "关于"));
+        side.SetCurrentItem(selected);
+    }
 
     // -----------------------------------------------------------------------
     //  Fixed colours
@@ -1233,15 +1264,7 @@ void Demo::BuildBody() {
     side.SetHeader(Tr("Categories", "分类导航"));
     // No SetFooter: the footer draws as a small right-aligned line hugging the
     // bottom edge, which reads as a misplaced label in a 216px column.
-    side.AddItem(Tr("Basic \u00B7 15", "基础视觉 \u00B7 15"));
-    side.AddItem(Tr("Text \u00B7 5", "文本与编辑 \u00B7 5"));
-    side.AddItem(Tr("Pickers \u00B7 6", "选择器 \u00B7 6"));
-    side.AddItem(Tr("Containers \u00B7 7", "容器与导航 \u00B7 7"));
-    side.AddItem(Tr("Overlays \u00B7 6", "浮层与对话 \u00B7 6"));
-    side.AddItem(Tr("Charts \u00B7 6", "图表与布局 \u00B7 6"));
-    side.AddItem(Tr("Window \u00B7 9", "窗口 \u00B7 9"));
-    side.AddItem(Tr("Markdown \u00B7 1", "Markdown 文档 \u00B7 1"));
-    side.SetCurrentItem(0);
+    PopulateMainSidebar(side, 0);
 
     // ---- Content area ----
     Kit::Panel& main = body.AddChild(Kit::Panel());
@@ -1341,17 +1364,7 @@ void Demo::RelocalizeComposite() {
 
     if (side_) {
         side_->SetHeader(Tr("Categories", "分类导航"));
-        side_->SetItems({
-            Tr("Basic \u00B7 15", "基础视觉 \u00B7 15"),
-            Tr("Text \u00B7 5", "文本与编辑 \u00B7 5"),
-            Tr("Pickers \u00B7 6", "选择器 \u00B7 6"),
-            Tr("Containers \u00B7 7", "容器与导航 \u00B7 7"),
-            Tr("Overlays \u00B7 6", "浮层与对话 \u00B7 6"),
-            Tr("Charts \u00B7 6", "图表与布局 \u00B7 6"),
-            Tr("Window \u00B7 9", "窗口 \u00B7 9"),
-            Tr("Markdown \u00B7 1", "Markdown 文档 \u00B7 1"),
-            });
-        side_->SetCurrentItem(tabs_ ? tabs_->currentIndex() : 0);
+        PopulateMainSidebar(*side_, tabs_ ? tabs_->currentIndex() : 0);
     }
 
     if (status_) {
@@ -2278,6 +2291,133 @@ void Demo::BuildContainerPage(Kit::Panel& page) {
             });
         Cap(c, "Close buttons on tabs; RemoveTab(index) removes in code",
             "页签带关闭按钮 · 也可用 RemoveTab(index) 代码移除");
+    }
+
+    // ---- Grouped navigation / selectable cards / standalone nav items ----
+    Kit::HBoxLayout& r5 = Row(content, 14.0f);
+    {
+        Kit::Card& c = NewCard(r5, "Grouped Navigation", "分组导航",
+            "Sidebar \u00B7 Card \u00B7 NavItem");
+        Kit::Label& out = Readout(c);
+        Kit::Label* op = &out;
+
+        Kit::HBoxLayout& demo = c.AddChild(Kit::HBoxLayout());
+        demo.SetGap(0.0f, 12.0f);
+        demo.SetAlign(Kit::AlignItems::Center);
+        demo.SetMinHeight(264.0f);
+
+        // Grouped sidebar with a rich header (icon + two text rows) and rich footer.
+        Kit::Sidebar& side = demo.AddChild(Kit::Sidebar());
+        side.SetSize(168.0f, 264.0f);
+        side.SetCollapsedWidth(44.0f);
+        {
+            Kit::Icon& icon = side.headerPanel()->AddChild(Kit::Icon(Kit::IconGlyph::Folder));
+            icon.SetIconSize(18.0f);
+
+            Kit::VBoxLayout& headText = side.headerPanel()->AddChild(Kit::VBoxLayout());
+            headText.SetGap(0.0f, 0.0f);
+            Kit::Label& title = headText.AddChild(RoleLabel(Tr("Navigation", "导航"), Ink::Text, 12, true));
+            Kit::Label& sub = headText.AddChild(RoleLabel(Tr("grouped items", "分组项目"), Ink::Muted, 10));
+            Loc(title, "Navigation", "导航");
+            Loc(sub, "grouped items", "分组项目");
+
+            Kit::Label& foot = side.footerPanel()->AddChild(RoleLabel(
+                Tr("rich footer", "富页脚"), Ink::Muted, 10));
+            Loc(foot, "rich footer", "富页脚");
+        }
+        PopulateGroupedSidebar(side, 0);
+        side.SetOnItemActivated([op](Kit::Widget& self, int i) {
+            Report(self, *op, std::string(Tr("nav item ", "导航项 ")) + std::to_string(i));
+            });
+        Kit::Sidebar* sidePtr = &side;
+        OnLang([sidePtr] {
+            PopulateGroupedSidebar(*sidePtr, sidePtr->currentItem());
+            });
+
+        // Two cards: the selected one draws the theme's selected border / background.
+        Kit::VBoxLayout& cardCol = demo.AddChild(Kit::VBoxLayout());
+        cardCol.SetGap(8.0f, 0.0f);
+        cardCol.SetWidth(190.0f);
+
+        Kit::Card& cardA = cardCol.AddChild(Kit::Card());
+        cardA.SetSize(190.0f, 104.0f);
+        cardA.SetGap(6.0f, 0.0f);
+        cardA.SetSelected(true);
+        Kit::Label& la = cardA.AddContent(RoleLabel(Tr("Basic", "基础"), Ink::Text, 12, true));
+        Loc(la, "Basic", "基础");
+        Kit::Button& ba = cardA.AddContent(Kit::Button(Tr("Select", "选中")));
+        ba.SetSize(0.0f, 28.0f);
+        Loc(ba, "Select", "选中");
+
+        Kit::Card& cardB = cardCol.AddChild(Kit::Card());
+        cardB.SetSize(190.0f, 104.0f);
+        cardB.SetGap(6.0f, 0.0f);
+        Kit::Label& lb = cardB.AddContent(RoleLabel(Tr("Advanced", "高级"), Ink::Text, 12, true));
+        Loc(lb, "Advanced", "高级");
+        Kit::Button& bb = cardB.AddContent(Kit::Button(Tr("Select", "选中")));
+        bb.SetSize(0.0f, 28.0f);
+        Loc(bb, "Select", "选中");
+
+        Kit::Card* pA = &cardA;
+        Kit::Card* pB = &cardB;
+        ba.SetOnClick([pA, pB, op] {
+            pA->SetSelected(true);
+            pB->SetSelected(false);
+            Report(*pA, *op, std::string(Tr("selected: ", "已选中：")) + Tr("Basic", "基础"));
+            });
+        bb.SetOnClick([pA, pB, op] {
+            pA->SetSelected(false);
+            pB->SetSelected(true);
+            Report(*pB, *op, std::string(Tr("selected: ", "已选中：")) + Tr("Advanced", "高级"));
+            });
+
+        // Standalone navigation items: one selected, click to move the highlight.
+        Kit::VBoxLayout& navCol = demo.AddChild(Kit::VBoxLayout());
+        navCol.SetGap(2.0f, 0.0f);
+        navCol.SetWidth(150.0f);
+
+        Kit::NavItem& n0 = navCol.AddChild(Kit::NavItem(Tr("Overview", "概览")));
+        Kit::NavItem& n1 = navCol.AddChild(Kit::NavItem(Tr("Activity", "动态")));
+        Kit::NavItem& n2 = navCol.AddChild(Kit::NavItem(Tr("Settings", "设置")));
+        n0.SetSize(150.0f, 34.0f);
+        n1.SetSize(150.0f, 34.0f);
+        n2.SetSize(150.0f, 34.0f);
+        n0.SetSelected(true);
+        Loc(n0, "Overview", "概览");
+        Loc(n1, "Activity", "动态");
+        Loc(n2, "Settings", "设置");
+
+        Kit::NavItem* p0 = &n0;
+        Kit::NavItem* p1 = &n1;
+        Kit::NavItem* p2 = &n2;
+        n0.SetOnClick([p0, p1, p2, op] {
+            p0->SetSelected(true);
+            p1->SetSelected(false);
+            p2->SetSelected(false);
+            Report(*p0, *op, std::string(Tr("selected: ", "已选中：")) + Tr("Overview", "概览"));
+            });
+        n1.SetOnClick([p0, p1, p2, op] {
+            p0->SetSelected(false);
+            p1->SetSelected(true);
+            p2->SetSelected(false);
+            Report(*p1, *op, std::string(Tr("selected: ", "已选中：")) + Tr("Activity", "动态"));
+            });
+        n2.SetOnClick([p0, p1, p2, op] {
+            p0->SetSelected(false);
+            p1->SetSelected(false);
+            p2->SetSelected(true);
+            Report(*p2, *op, std::string(Tr("selected: ", "已选中：")) + Tr("Settings", "设置"));
+            });
+
+        // The collapse animation moves the sidebar between its expanded and collapsed widths.
+        Kit::Button& toggle = c.AddChild(Kit::Button(Tr("Toggle collapse", "折叠 / 展开")));
+        toggle.SetSize(150.0f, 30.0f);
+        Loc(toggle, "Toggle collapse", "折叠 / 展开");
+        toggle.SetOnClick([sidePtr] {
+            sidePtr->SetCollapsed(!sidePtr->isCollapsed());
+            });
+        Cap(c, "Group headers do not take item indices; selected card + navigation item",
+            "分组标题不占项索引 · 选中卡片 + 独立导航项");
     }
 }
 

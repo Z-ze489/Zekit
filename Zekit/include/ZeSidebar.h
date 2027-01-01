@@ -8,6 +8,8 @@
 
 #include <cstddef>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace Kit {
@@ -48,18 +50,79 @@ namespace Kit {
         // Header / footer
 
         /// @brief Sets the top title (empty string = takes no space)
+        /// @note Clears previous rich header content; the string header uses the theme's `sidebar.title`.
         void SetHeader(std::string text);
         /// @brief Returns the current top title
         const std::string& header() const { return header_; }
 
         /// @brief Sets the bottom footer (empty string = takes no space)
+        /// @note Clears previous rich footer content; the string footer uses the theme's `sidebar.title`.
         void SetFooter(std::string text);
         /// @brief Returns the current bottom footer
         const std::string& footer() const { return footer_; }
 
-        /// @brief Height of the header / footer area (pixels; 0 = follow the theme's `ctrlHM`)
+        /// @brief Replaces the header with a rich widget (for example an icon plus several text labels)
+        /// @param child widget value; ownership moves into the sidebar
+        /// @return Reference to the widget in the tree (stable)
+        /// @note Clears the previous string or rich header. The header height follows the content's
+        ///       natural height unless SetHeaderHeight was called with a positive value.
+        template<class T, std::enable_if_t<std::is_base_of_v<Widget, std::decay_t<T>>, int> = 0>
+        T& SetHeader(T&& child) {
+            if (rejectIfMovedFrom(__func__)) return static_cast<T&>(child);
+            header_.clear();
+            if (headerPanel_) {
+                headerPanel_->ClearChildren();
+                T& placed = headerPanel_->AddChild(std::forward<T>(child));
+                syncPadding();
+                Invalidate();
+                notifyLayoutInputChanged();
+                RequestWindowRedraw();
+                return placed;
+            }
+            return static_cast<T&>(child);
+        }
+
+        /// @brief Replaces the footer with a rich widget (for example an icon plus several text labels)
+        /// @param child widget value; ownership moves into the sidebar
+        /// @return Reference to the widget in the tree (stable)
+        /// @note Clears the previous string or rich footer. The footer height follows the content's
+        ///       natural height unless SetFooterHeight was called with a positive value.
+        template<class T, std::enable_if_t<std::is_base_of_v<Widget, std::decay_t<T>>, int> = 0>
+        T& SetFooter(T&& child) {
+            if (rejectIfMovedFrom(__func__)) return static_cast<T&>(child);
+            footer_.clear();
+            if (footerPanel_) {
+                footerPanel_->ClearChildren();
+                T& placed = footerPanel_->AddChild(std::forward<T>(child));
+                syncPadding();
+                Invalidate();
+                notifyLayoutInputChanged();
+                RequestWindowRedraw();
+                return placed;
+            }
+            return static_cast<T&>(child);
+        }
+
+        /// @brief Rich header panel (add an icon, multiple labels or a nested layout directly)
+        /// @note The panel is positioned in the header band and excluded from the sidebar's item layout.
+        Panel* headerPanel() { return headerPanel_; }
+        /// @brief Rich header panel (read-only)
+        const Panel* headerPanel() const { return headerPanel_; }
+
+        /// @brief Rich footer panel (add an icon, multiple labels or a nested layout directly)
+        /// @note The panel is positioned in the footer band and excluded from the sidebar's item layout.
+        Panel* footerPanel() { return footerPanel_; }
+        /// @brief Rich footer panel (read-only)
+        const Panel* footerPanel() const { return footerPanel_; }
+
+        /// @brief Height of the header / footer area (pixels; 0 = auto: follow the theme minimum or the rich content)
         void SetHeaderHeight(float h);
         void SetFooterHeight(float h);
+
+        /// @brief Current resolved header height (0 when the header takes no space)
+        float headerHeight() const { return headerHeight_; }
+        /// @brief Current resolved footer height (0 when the footer takes no space)
+        float footerHeight() const { return footerHeight_; }
 
         // Collapse
 
@@ -123,6 +186,9 @@ namespace Kit {
         bool HitTest(float x, float y) const override;
         bool fadesWhenDisabled() const override { return true; }
 
+        /// @brief Lays out the item area and positions the rich header/footer panels in their bands
+        void DoLayout() override;
+
     protected:
         // Base class hooks
 
@@ -135,11 +201,22 @@ namespace Kit {
         /// @brief User clicked an item -> forwards to the activation callback
         void OnCurrentChangedByUser(int index) override;
 
+        /// @brief The rich header/footer panels are positioned manually, so they do not participate in the item layout
+        bool includesChildInLayout(const Widget* child) const override;
+
     private:
         /// @brief Item area (the available rect after subtracting header / footer) -- item geometry lands here
         /// Header and footer heights are written into layout padding via SetPadding, so the base class's stripArea is the item area.
         /// Call syncPadding after changing header or footer heights; this class does not override geometry.
         void syncPadding();
+
+        /// @brief Whether a string or rich header / footer currently exists
+        bool hasHeaderContent() const;
+        bool hasFooterContent() const;
+
+        /// @brief Resolved header / footer heights: explicit override, theme minimum, or rich content height
+        float resolvedHeaderHeight() const;
+        float resolvedFooterHeight() const;
 
         /// @brief Starts an eased width animation toward target (clears pref width while keeping current width)
         void startWidthAnimation(float target);
@@ -152,8 +229,14 @@ namespace Kit {
 
         std::string header_;
         std::string footer_;
-        float headerHeight_ = 0.0f;      /// < 0 = follow the theme
-        float footerHeight_ = 0.0f;      /// < 0 = follow the theme
+        Panel* headerPanel_ = nullptr;   /// < rich header host (positioned manually, excluded from item layout)
+        Panel* footerPanel_ = nullptr;   /// < rich footer host (positioned manually, excluded from item layout)
+        float headerHeight_ = 0.0f;      /// < resolved header height (0 = takes no space)
+        float footerHeight_ = 0.0f;      /// < resolved footer height (0 = takes no space)
+        float headerMinHeight_ = 36.0f;  /// < theme minimum / fallback (ctrlHM)
+        float footerMinHeight_ = 36.0f;
+        float headerHeightOverride_ = -1.0f; /// < >0 = explicit; <=0 = auto
+        float footerHeightOverride_ = -1.0f;
 
         bool  collapsed_ = false;
         float collapsedWidth_ = 48.0f;

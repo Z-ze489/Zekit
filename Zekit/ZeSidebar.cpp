@@ -24,10 +24,30 @@ namespace Kit {
         constexpr float kRowTextPad = 12.0f;
         constexpr float kFallbackW = 180.0f;
         constexpr float kActiveRowAlpha = 0.14f;
+
+        bool HasVisibleChild(const Panel& panel) {
+            for (Widget* c : panel.children())
+                if (c && c->isVisible()) return true;
+            return false;
+        }
     }
 
     Sidebar::Sidebar() {
         SetOrientation(StripOrientation::Vertical);
+
+        Panel headerHost;
+        headerHost.SetDirection(FlexDirection::Row);
+        headerHost.SetAlign(AlignItems::Center);
+        headerHost.SetGap(6.0f, 6.0f);
+        headerPanel_ = &AddChild(std::move(headerHost));
+        headerPanel_->SetVisible(false);
+
+        Panel footerHost;
+        footerHost.SetDirection(FlexDirection::Row);
+        footerHost.SetAlign(AlignItems::Center);
+        footerHost.SetGap(6.0f, 6.0f);
+        footerPanel_ = &AddChild(std::move(footerHost));
+        footerPanel_->SetVisible(false);
 
         ApplyTheme(Themes::Light());
 
@@ -42,8 +62,21 @@ namespace Kit {
         ItemStripBase::ApplyTheme(t);
 
         bodyPad_ = (t.sidebar.padding > 0.0f) ? t.sidebar.padding : kDefaultPad;
-        if (headerHeight_ <= 0.0f) headerHeight_ = (t.ctrlHM > 0.0f) ? t.ctrlHM : kDefaultHeadHeight;
-        if (footerHeight_ <= 0.0f) footerHeight_ = (t.ctrlHM > 0.0f) ? t.ctrlHM : kDefaultHeadHeight;
+        headerMinHeight_ = (t.sidebar.headerHeight > 0.0f)
+            ? t.sidebar.headerHeight
+            : ((t.ctrlHM > 0.0f) ? t.ctrlHM : kDefaultHeadHeight);
+        footerMinHeight_ = (t.sidebar.footerHeight > 0.0f)
+            ? t.sidebar.footerHeight
+            : ((t.ctrlHM > 0.0f) ? t.ctrlHM : kDefaultHeadHeight);
+
+        if (headerPanel_) {
+            headerPanel_->SetPadding(t.sidebar.headerPadding, t.sidebar.headerPadding);
+            headerPanel_->SetGap(t.sidebar.headerGap, t.sidebar.headerGap);
+        }
+        if (footerPanel_) {
+            footerPanel_->SetPadding(t.sidebar.footerPadding, t.sidebar.footerPadding);
+            footerPanel_->SetGap(t.sidebar.footerGap, t.sidebar.footerGap);
+        }
 
         if (indicatorColor_.a <= 0.0f)
             indicatorColor_ = t.itemStrip.itemActiveColor.a > 0.0f
@@ -59,12 +92,43 @@ namespace Kit {
     }
 
     void Sidebar::syncPadding() {
-        const bool showHead = !collapsed_ && !header_.empty();
-        const bool showFoot = !collapsed_ && !footer_.empty();
+        const bool showHead = !collapsed_ && hasHeaderContent();
+        const bool showFoot = !collapsed_ && hasFooterContent();
 
-        const float top = bodyPad_ + (showHead ? headerHeight_ : 0.0f);
-        const float bottom = bodyPad_ + (showFoot ? footerHeight_ : 0.0f);
+        headerHeight_ = showHead ? resolvedHeaderHeight() : 0.0f;
+        footerHeight_ = showFoot ? resolvedFooterHeight() : 0.0f;
+
+        const float top = bodyPad_ + headerHeight_;
+        const float bottom = bodyPad_ + footerHeight_;
         SetPadding(bodyPad_, top, bodyPad_, bottom);
+    }
+
+    bool Sidebar::hasHeaderContent() const {
+        if (!header_.empty()) return true;
+        return headerPanel_ && HasVisibleChild(*headerPanel_);
+    }
+
+    bool Sidebar::hasFooterContent() const {
+        if (!footer_.empty()) return true;
+        return footerPanel_ && HasVisibleChild(*footerPanel_);
+    }
+
+    float Sidebar::resolvedHeaderHeight() const {
+        if (headerHeightOverride_ > 0.0f) return headerHeightOverride_;
+
+        float h = (headerMinHeight_ > 0.0f) ? headerMinHeight_ : kDefaultHeadHeight;
+        if (headerPanel_ && HasVisibleChild(*headerPanel_))
+            h = std::max(h, headerPanel_->hintHeight());
+        return h;
+    }
+
+    float Sidebar::resolvedFooterHeight() const {
+        if (footerHeightOverride_ > 0.0f) return footerHeightOverride_;
+
+        float h = (footerMinHeight_ > 0.0f) ? footerMinHeight_ : kDefaultHeadHeight;
+        if (footerPanel_ && HasVisibleChild(*footerPanel_))
+            h = std::max(h, footerPanel_->hintHeight());
+        return h;
     }
 
     int Sidebar::AddItem(std::string label, bool enabled) {
@@ -77,7 +141,9 @@ namespace Kit {
     }
 
     void Sidebar::SetHeader(std::string text) {
+        if (rejectIfMovedFrom(__func__)) return;
         header_ = std::move(text);
+        if (headerPanel_) headerPanel_->ClearChildren();
         syncPadding();
         Invalidate();
         notifyLayoutInputChanged();
@@ -85,7 +151,9 @@ namespace Kit {
     }
 
     void Sidebar::SetFooter(std::string text) {
+        if (rejectIfMovedFrom(__func__)) return;
         footer_ = std::move(text);
+        if (footerPanel_) footerPanel_->ClearChildren();
         syncPadding();
         Invalidate();
         notifyLayoutInputChanged();
@@ -93,16 +161,20 @@ namespace Kit {
     }
 
     void Sidebar::SetHeaderHeight(float h) {
-        headerHeight_ = (h > 0.0f) ? h : 0.0f;
+        if (rejectIfMovedFrom(__func__)) return;
+        headerHeightOverride_ = (h > 0.0f) ? h : -1.0f;
         syncPadding();
         Invalidate();
+        notifyLayoutInputChanged();
         RequestWindowRedraw();
     }
 
     void Sidebar::SetFooterHeight(float h) {
-        footerHeight_ = (h > 0.0f) ? h : 0.0f;
+        if (rejectIfMovedFrom(__func__)) return;
+        footerHeightOverride_ = (h > 0.0f) ? h : -1.0f;
         syncPadding();
         Invalidate();
+        notifyLayoutInputChanged();
         RequestWindowRedraw();
     }
 
@@ -254,6 +326,35 @@ namespace Kit {
         RequestWindowRedraw();
     }
 
+    bool Sidebar::includesChildInLayout(const Widget* child) const {
+        return child != headerPanel_ && child != footerPanel_;
+    }
+
+    void Sidebar::DoLayout() {
+        syncPadding();
+
+        // Arrange any ordinary children in the item area, then place the rich chrome bands manually.
+        Panel::DoLayout();
+
+        const bool showHead = !collapsed_ && !animating_ && hasHeaderContent();
+        const bool showFoot = !collapsed_ && !animating_ && hasFooterContent();
+
+        auto placeBand = [this](Panel* panel, bool shown, float bandH, bool top) {
+            if (!panel) return;
+            panel->SetVisible(shown);
+            if (!shown || bandH <= 0.0f) return;
+
+            const float px = x() + bodyPad_;
+            const float py = top ? (y() + bodyPad_) : (y() + height() - bodyPad_ - bandH);
+            const float pw = std::max(0.0f, width() - bodyPad_ * 2.0f);
+            LayoutAccess::SetActualPosition(*panel, px, py);
+            LayoutAccess::SetActual(*panel, pw, bandH);
+        };
+
+        placeBand(headerPanel_, showHead, headerHeight_, true);
+        placeBand(footerPanel_, showFoot, footerHeight_, false);
+    }
+
     float Sidebar::measureStripItem(int index) const {
         (void)index;
         if (styleTheme_.itemHeight > 0.0f) return styleTheme_.itemHeight;
@@ -329,13 +430,26 @@ namespace Kit {
             if (!footer_.empty())
                 w = std::max(w, win->MeasureText(footer_, styleTheme_.item.font).width + bodyPad_ * 2.0f);
         }
+
+        if (headerPanel_ && HasVisibleChild(*headerPanel_))
+            w = std::max(w, headerPanel_->hintWidth() + bodyPad_ * 2.0f);
+        if (footerPanel_ && HasVisibleChild(*footerPanel_))
+            w = std::max(w, footerPanel_->hintWidth() + bodyPad_ * 2.0f);
+
         return w;
     }
 
     float Sidebar::hintHeight() const {
         if (prefHeight() > 0.0f) return prefHeight();
 
-        return ItemStripBase::hintHeight();
+        const LayoutPadding& p = padding();
+        const float rowHeight = ItemStripBase::hintHeight() - p.top - p.bottom;
+
+        const bool showHead = !collapsed_ && hasHeaderContent();
+        const bool showFoot = !collapsed_ && hasFooterContent();
+        const float top = bodyPad_ + (showHead ? resolvedHeaderHeight() : 0.0f);
+        const float bottom = bodyPad_ + (showFoot ? resolvedFooterHeight() : 0.0f);
+        return rowHeight + top + bottom;
     }
 
     bool Sidebar::HitTest(float px, float py) const {

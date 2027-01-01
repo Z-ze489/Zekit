@@ -68,6 +68,10 @@ namespace Kit {
         shadowOffsetY_ = t.card.shadowOffsetY;
         shadowSpread_ = t.card.shadowSpread;
 
+        selectedBackground_ = t.card.selectedBackground;
+        selectedBorderColor_ = t.card.selectedBorderColor;
+        selectedBorderWidth_ = t.card.selectedBorderWidth;
+
         const Padding& p = cardBox_.padding;
         padLeft_ = p.left;
         padTop_ = p.top;
@@ -98,6 +102,13 @@ namespace Kit {
         if (rejectIfMovedFrom(__func__)) return;
         shadowEnabled_ = on;
         markStyled();
+        RequestWindowRedraw();
+    }
+
+    void Card::SetSelected(bool selected) {
+        if (rejectIfMovedFrom(__func__)) return;
+        if (selected_ == selected) return;
+        selected_ = selected;
         RequestWindowRedraw();
     }
 
@@ -192,11 +203,17 @@ namespace Kit {
                                         cardBox_.border.width[Border::Right],
                                         cardBox_.border.width[Border::Bottom],
                                         cardBox_.border.width[Border::Left] });
+        float paintBorder = border;
         Color4f bg = cs.background;
         Color4f bd = cs.border;
+        if (selected_) {
+            if (selectedBackground_.a > 0.0f) bg = selectedBackground_;
+            if (selectedBorderColor_.a > 0.0f) bd = selectedBorderColor_;
+            if (selectedBorderWidth_ > 0.0f) paintBorder = selectedBorderWidth_;
+        }
         bg.a *= cardBox_.opacity;
         bd.a *= cardBox_.opacity;
-        drawutil::PaintBox(fc, x(), y(), w, h, radius, border, bd, bg);
+        drawutil::PaintBox(fc, x(), y(), w, h, radius, paintBorder, bd, bg);
 
         {
             float ix = 0.0f, iy = 0.0f, iw = 0.0f, ih = 0.0f;

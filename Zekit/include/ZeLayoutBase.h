@@ -243,6 +243,16 @@ namespace Kit {
         /// @brief List of visible child widgets (arrangement skips hidden items)
         std::vector<Widget*> visibleChildren() const;
 
+        /// @brief Whether a direct child participates in layout, measurement and linear arrangement.
+        /// @param child Direct child to test; never null.
+        /// @return true = arrange the child normally; false = the child is positioned by the owner.
+        /// @note Default returns true. Sidebar overrides it to position its rich header/footer panels itself,
+        ///       so their geometry is independent of the item area while they still paint and receive input.
+        virtual bool includesChildInLayout(const Widget* child) const {
+            (void)child;
+            return true;
+        }
+
         /// @brief Measures the container along both axes in one pass (fills both hint caches).
         void computeHintPair(float& outW, float& outH) const;
 

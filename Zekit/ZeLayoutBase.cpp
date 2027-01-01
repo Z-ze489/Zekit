@@ -249,7 +249,7 @@ namespace Kit {
         const std::vector<Widget*>& kids = children();
         visibleBuf_.reserve(kids.size());
         for (Widget* c : kids) {
-            if (c && c->isVisible()) visibleBuf_.push_back(c);
+            if (c && c->isVisible() && includesChildInLayout(c)) visibleBuf_.push_back(c);
         }
         return std::span<Widget*>(visibleBuf_.data(), visibleBuf_.size());
     }
@@ -297,7 +297,7 @@ namespace Kit {
         float sumW = 0.0f, sumH = 0.0f;
         float maxW = 0.0f, maxH = 0.0f;
         for (Widget* c : kids) {
-            if (!c || !c->isVisible()) continue;
+            if (!c || !c->isVisible() || !includesChildInLayout(c)) continue;
             const Margin& m = c->margin();
             const float cw = effectiveWidth(c) + m.left + m.right;
             const float ch = effectiveHeight(c) + m.top + m.bottom;
@@ -364,7 +364,7 @@ namespace Kit {
 
         bool result = false;
         for (const Widget* c : children()) {
-            if (!c || !c->isVisible()) continue;
+            if (!c || !c->isVisible() || !includesChildInLayout(c)) continue;
             if (c->heightDependsOnWidth()) { result = true; break; }
         }
 
@@ -424,7 +424,7 @@ namespace Kit {
                 availWidth - padding_.left - padding_.right - reservedRight(), 0.0f);
 
             for (Widget* c : children()) {
-                if (!c || !c->isVisible()) continue;
+                if (!c || !c->isVisible() || !includesChildInLayout(c)) continue;
                 if (c->prefHeight() > 0.0f) continue;
                 if (!c->heightDependsOnWidth()) continue;
                 const Margin& m = c->margin();

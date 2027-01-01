@@ -45,6 +45,12 @@ namespace Kit {
         float        shadowOffsetY{ 2.0f };
         float        shadowSpread{ 1.0f };
         Color4f      shadowColor{ 0.0f, 0.0f, 0.0f, 0.10f };
+
+        // Selected state (Card::SetSelected). The normal box colors are used when the card is not selected;
+        // a selected card overlays these values instead, keeping its title / content / shadow behavior unchanged.
+        Color4f      selectedBackground{ 0.0f, 0.0f, 0.0f, 0.0f };  // Selected card fill (transparent = keep normal background)
+        Color4f      selectedBorderColor{ 0.0f, 0.0f, 0.0f, 0.0f }; // Selected card stroke (transparent = keep normal border)
+        float        selectedBorderWidth{ 0.0f };                   // Selected stroke width (0 = keep normal border width)
     };
 
     struct LabelStyle {
@@ -438,6 +444,16 @@ namespace Kit {
 
         TextStyle title;   // Title row text (card title / collapse header / sidebar title / toolbar group title)
         TextStyle body;    // Body / status text (status bar segment text)
+
+        // Sidebar rich header/footer (SurfaceStyle fields below are used by Sidebar; other surfaces ignore them).
+        // A header/footer area is either a plain string or a child Panel (icon + multiple text rows).
+        // Header/footer heights are auto: the theme minimum below is raised to the rich content's natural height.
+        float headerHeight{ 0.0f };      // Minimum header height (0 = follow ctrlHM; rich content can raise it)
+        float footerHeight{ 0.0f };      // Minimum footer height (0 = follow ctrlHM; rich content can raise it)
+        float headerPadding{ 0.0f };     // Inner padding of the rich header panel
+        float footerPadding{ 0.0f };     // Inner padding of the rich footer panel
+        float headerGap{ 6.0f };         // Gap between children of the rich header panel
+        float footerGap{ 6.0f };         // Gap between children of the rich footer panel
     };
 
     // Number box style (ZeNumberBox.h): the input section plus two step buttons.
@@ -542,6 +558,29 @@ namespace Kit {
         Color4f   separatorColor{ 0.0f, 0.0f, 0.0f, 0.0f };    // Separator color (breadcrumb `/`, pagination `...`, step connectors)
         Color4f   disabledColor{ 0.0f, 0.0f, 0.0f, 0.0f };     // Disabled items (pagination prev/next unavailable)
         float     radius{ 0.0f };       // Item background radius
+
+        // Group-header / standalone separator rows (ItemStripBase::AddGroupHeader / AddSeparator).
+        // Group headers are visual-only: they never occupy an item index and are never selectable.
+        TextStyle groupHeader;                                      // Group title text (small, muted, left aligned)
+        float     groupHeaderHeight{ 24.0f };                        // Row height on a vertical strip
+        float     groupHeaderPaddingX{ 12.0f };                      // Horizontal text padding / horizontal row width padding
+        Color4f   groupHeaderDividerColor{ 0.0f, 0.0f, 0.0f, 0.0f }; // Optional divider under a group title (transparent = none)
+        float     groupHeaderDividerWidth{ 1.0f };                   // Divider thickness (0 = none)
+        float     separatorRowThickness{ 1.0f };                     // Standalone separator row line thickness
+        float     separatorRowMargin{ 4.0f };                        // Space above / below the standalone separator line
+        Color4f   separatorRowColor{ 0.0f, 0.0f, 0.0f, 0.0f };       // Standalone separator row color
+    };
+
+    // Standalone navigation item style (ZeNavItem.h).
+    // The widget is a Button with a selected state: `Focused` is reused for "selected", `Hover` for hover.
+    // The left indicator bar shares the selected row height and is painted before the icon / text content.
+    struct NavItemStyle {
+        BoxStyle  box;      // Background / border per state (Normal / Hover / Pressed / Focused = selected / Disabled)
+        TextStyle text;     // Text / icon color per state (Focused = selected)
+
+        float   indicatorWidth{ 3.0f };       // Left selection bar width (0 = no bar)
+        float   indicatorHeight{ 0.62f };     // Left selection bar height as a fraction of the row height
+        Color4f indicatorColor{ 0.0f, 0.0f, 0.0f, 0.0f }; // Left selection bar color (transparent = none)
     };
 
     // Divider style (ZeDivider.h).
@@ -882,6 +921,7 @@ namespace Kit {
         ColorPickerStyle colorPicker; // Color picker
         CollapseStyle   collapse;     // Collapse panel
         ItemStripStyle  itemStrip;    // Breadcrumb / pagination / step strip (shared)
+        NavItemStyle    navItem;      // Standalone navigation item
 
         // ---- 2026-10-14: a batch of lightweight display widgets + time picker ----
         DividerStyle    divider;      // Divider
@@ -1801,6 +1841,11 @@ namespace Kit {
             t.card.shadowOffsetY = 2.0f;
             t.card.shadowSpread = 1.0f;
             t.card.shadowColor = t.shadow.withAlpha(0.10f);
+            // Selected card: accent stroke + a very light accent wash, derived from tokens so Dark() follows.
+            t.card.selectedBorderColor = t.primary;
+            t.card.selectedBackground = t.primary;
+            t.card.selectedBackground.a = 0.06f;
+            t.card.selectedBorderWidth = 2.0f;
 
             // ---- Sidebar ----
             // Sidebar is an edge-hugging vertical panel: only a single divider line, no four-sided border and no radius.
@@ -1820,6 +1865,13 @@ namespace Kit {
             t.sidebar.title.vAlign = TextVAlign::Middle;
             t.sidebar.body.font.pixelSize = t.fontM;
             t.sidebar.body.colors.get(WidgetState::Normal).text = t.text;
+            // Rich header / footer panels: heights stay auto (0), spacing comes from the size tokens.
+            t.sidebar.headerHeight = 0.0f;
+            t.sidebar.footerHeight = 0.0f;
+            t.sidebar.headerPadding = 0.0f;
+            t.sidebar.footerPadding = 0.0f;
+            t.sidebar.headerGap = 6.0f;
+            t.sidebar.footerGap = 6.0f;
 
             // ---- Drawer ----
             // Drawer floats: surface background + border + shadow; hierarchy shown by shadow and scrim.
@@ -1939,6 +1991,60 @@ namespace Kit {
             t.itemStrip.itemActiveColor = t.primary;
             t.itemStrip.separatorColor = t.muted;
             t.itemStrip.disabledColor = t.disabled;
+
+            // Group-header / standalone separator rows (visual-only rows of the item-strip family).
+            t.itemStrip.groupHeader.font.pixelSize = t.fontS;
+            t.itemStrip.groupHeader.font.weight = 600;
+            for (WidgetState s : { WidgetState::Normal, WidgetState::Hover,
+                                   WidgetState::Pressed, WidgetState::Focused,
+                                   WidgetState::Disabled, WidgetState::Loading }) {
+                t.itemStrip.groupHeader.colors.get(s).text = t.muted;
+            }
+            t.itemStrip.groupHeader.colors.get(WidgetState::Disabled).text = t.disabled;
+            t.itemStrip.groupHeader.hAlign = TextHAlign::Left;
+            t.itemStrip.groupHeader.vAlign = TextVAlign::Middle;
+            t.itemStrip.groupHeaderHeight = 24.0f;
+            t.itemStrip.groupHeaderPaddingX = 12.0f;
+            t.itemStrip.groupHeaderDividerColor = t.border;
+            t.itemStrip.groupHeaderDividerWidth = 1.0f;
+            t.itemStrip.separatorRowThickness = 1.0f;
+            t.itemStrip.separatorRowMargin = 4.0f;
+            t.itemStrip.separatorRowColor = t.border;
+
+            // Standalone navigation item: selected uses the Focused slot, hover / press use their own slots.
+            const Color4f navTransparent{ 0.0f, 0.0f, 0.0f, 0.0f };
+            t.navItem.box.colors.get(WidgetState::Normal).background = navTransparent;
+            t.navItem.box.colors.get(WidgetState::Hover).background = t.primary;
+            t.navItem.box.colors.get(WidgetState::Hover).background.a = 0.08f;
+            t.navItem.box.colors.get(WidgetState::Pressed).background = t.primary;
+            t.navItem.box.colors.get(WidgetState::Pressed).background.a = 0.16f;
+            t.navItem.box.colors.get(WidgetState::Focused).background = t.primary;
+            t.navItem.box.colors.get(WidgetState::Focused).background.a = 0.14f;
+            t.navItem.box.colors.get(WidgetState::Disabled).background = navTransparent;
+            t.navItem.box.colors.get(WidgetState::Loading).background = navTransparent;
+            for (WidgetState s : { WidgetState::Normal, WidgetState::Hover, WidgetState::Pressed,
+                                   WidgetState::Focused, WidgetState::Disabled, WidgetState::Loading }) {
+                t.navItem.box.colors.get(s).border = navTransparent;
+            }
+            t.navItem.box.border.width[Border::Top] =
+                t.navItem.box.border.width[Border::Right] =
+                t.navItem.box.border.width[Border::Bottom] =
+                t.navItem.box.border.width[Border::Left] = 0.0f;
+            t.navItem.box.radiusMode = RadiusMode::Small;
+            t.navItem.box.padding = { 12.0f, 6.0f, 12.0f, 6.0f };
+            t.navItem.text.font.pixelSize = t.fontM;
+            t.navItem.text.font.weight = 500;
+            t.navItem.text.colors.get(WidgetState::Normal).text = t.text;
+            t.navItem.text.colors.get(WidgetState::Hover).text = t.text;
+            t.navItem.text.colors.get(WidgetState::Pressed).text = t.primary;
+            t.navItem.text.colors.get(WidgetState::Focused).text = t.primary;
+            t.navItem.text.colors.get(WidgetState::Disabled).text = t.muted;
+            t.navItem.text.colors.get(WidgetState::Loading).text = t.muted;
+            t.navItem.text.hAlign = TextHAlign::Left;
+            t.navItem.text.vAlign = TextVAlign::Middle;
+            t.navItem.indicatorWidth = 3.0f;
+            t.navItem.indicatorHeight = 0.62f;
+            t.navItem.indicatorColor = t.itemStrip.itemActiveColor;
 
             // ---- Collapse ----
             // The whole panel gets a card-like frame (surface + border); the header has three states.
