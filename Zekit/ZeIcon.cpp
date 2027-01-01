@@ -339,21 +339,24 @@ namespace Kit {
                 const std::vector<Vec2> hexPts{ hex[0], hex[1], hex[2], hex[3], hex[4], hex[5] };
                 fc.AddShape(PolygonShape(hexPts, true), c1, 0.f, 0.f, 0.f, 0.f, 0.f);
                 // 镂空 Z（slot2）：上横条 + 斜条 + 下横条。
-                const float zw = h * 0.42f;                  // Z 半宽
-                const float zh = h * 0.40f;                  // Z 半高
+                // 比例对齐官方 logo：Z 宽≈0.57×六边形宽、高≈0.51×六边形高；
+                // 斜条明显比横条粗（水平厚≈2.3×bar），且右上/左下端与横条端部齐平。
+                const float zw = h * 0.36f;                  // Z 半宽
+                const float zh = h * 0.37f;                  // Z 半高
                 const float bar = std::max(th, h * 0.14f);   // 笔画粗细
+                const float diagW = bar * 2.3f;              // 斜条水平厚度（粗壮感的来源）
                 // 上横条
                 const std::vector<Vec2> top{
                     Vec2{ cx - zw, cy - zh }, Vec2{ cx + zw, cy - zh },
                     Vec2{ cx + zw, cy - zh + bar }, Vec2{ cx - zw, cy - zh + bar },
                 };
                 fc.AddShape(PolygonShape(top, true), c2, 0.f, 0.f, 0.f, 0.f, 0.f);
-                // 斜条（自上横条右端连到下横条左端）
+                // 斜条：右上端与上横条右端齐平，左下端与下横条左端齐平
                 const std::vector<Vec2> diag{
-                    Vec2{ cx + zw - bar * 0.5f, cy - zh + bar },
-                    Vec2{ cx + zw, cy - zh + bar },
-                    Vec2{ cx - zw + bar * 0.5f, cy + zh - bar },
-                    Vec2{ cx - zw, cy + zh - bar },
+                    Vec2{ cx + zw - diagW, cy - zh + bar },
+                    Vec2{ cx + zw,         cy - zh + bar },
+                    Vec2{ cx - zw + diagW, cy + zh - bar },
+                    Vec2{ cx - zw,         cy + zh - bar },
                 };
                 fc.AddShape(PolygonShape(diag, true), c2, 0.f, 0.f, 0.f, 0.f, 0.f);
                 // 下横条
