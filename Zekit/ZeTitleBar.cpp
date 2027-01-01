@@ -344,6 +344,11 @@ namespace Kit {
 
         title_->ApplyTheme(t);
         title_->SetTextColor(style_.titleText);
+        // 构造期 ApplyTheme(Light) 里的 SetTextColor 会触发 snapColors()，把 hover 色
+        // 快照成 Light 的深色并置 colorsCustom_=true；之后 dark 主题注入时 ApplyTheme 的
+        // "恢复用户设置"分支把 hover 色原样恢复成那个深色，导致悬停时标题文字变黑、
+        // 在深色标题栏上"消失"。这里显式把 hover 也钉到标题色，杜绝该现象。
+        title_->SetHoverTextColor(style_.titleText);
         title_->SetFontSize(static_cast<unsigned int>(style_.titleSize));
 
         bindStateObserver();
