@@ -325,21 +325,20 @@ namespace Kit {
             }
 
             case IconGlyph::Zekit: {
-                // Zekit 标志：六边形轮廓 + 实心 Z，背景透明，全部用前景色绘制。
+                // Zekit 标志：实心六边形 + 镂空 Z（与官方 logo 一致）。
+                // 六边形用 slot1（c1）填充；Z 用 slot2（c2）绘制。把 slot2 设为背景色
+                // 即形成"负空间"镂空效果；默认单色时 c2 回退到 c1，Z 与六边形同色。
                 const float R = h * 0.72f;                   // 六边形外接半径
-                const bool square = false;
                 // 尖顶六边形：顶点从正上方开始，每 60° 一个。
                 Vec2 hex[6];
                 for (int i = 0; i < 6; ++i) {
                     const float a = -drawutil::kPi * 0.5f + i * drawutil::kPi / 3.0f;
                     hex[i] = Vec2{ cx + R * std::cos(a), cy + R * std::sin(a) };
                 }
-                for (int i = 0; i < 6; ++i) {
-                    const Vec2& p = hex[i];
-                    const Vec2& q = hex[(i + 1) % 6];
-                    drawutil::PaintThickSegment(fc, p.x, p.y, q.x, q.y, th, c1, square);
-                }
-                // 实心 Z：上横条 + 斜条 + 下横条，用前景色填充。
+                // 实心六边形（slot1）
+                const std::vector<Vec2> hexPts{ hex[0], hex[1], hex[2], hex[3], hex[4], hex[5] };
+                fc.AddShape(PolygonShape(hexPts, true), c1, 0.f, 0.f, 0.f, 0.f, 0.f);
+                // 镂空 Z（slot2）：上横条 + 斜条 + 下横条。
                 const float zw = h * 0.42f;                  // Z 半宽
                 const float zh = h * 0.40f;                  // Z 半高
                 const float bar = std::max(th, h * 0.14f);   // 笔画粗细

@@ -39,7 +39,7 @@ namespace Kit {
         TriangleDown,  /// < Hollow downward triangle (expand)
         Sparkles,      /// < Sparkles
         Square,        /// < Hollow square
-        Zekit          /// < Zekit mark: hexagon outline with a solid Z (transparent background)
+        Zekit          /// < Zekit mark: solid hexagon with a cut-out Z (slot2 = background color)
     };
 
     /// @brief Multi-color part mapping for built-in glyphs.
