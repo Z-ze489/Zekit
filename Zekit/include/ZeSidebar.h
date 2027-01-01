@@ -189,6 +189,13 @@ namespace Kit {
         /// @brief Lays out the item area and positions the rich header/footer panels in their bands
         void DoLayout() override;
 
+        /// @brief Child clip region covers the whole sidebar, not just the item area.
+        /// @note DoLayout positions the rich header/footer panels in the header/footer bands,
+        ///       which sit outside the item area the inherited LayoutBase clip (content area
+        ///       minus padding) would expose. Clipping to that item area culls those panels,
+        ///       so the whole sidebar is returned; the header/footer panels clip their own content.
+        bool clipChildrenRect(float& x, float& y, float& w, float& h) const override;
+
     protected:
         // Base class hooks
 

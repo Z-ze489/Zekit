@@ -355,6 +355,17 @@ namespace Kit {
         placeBand(footerPanel_, showFoot, footerHeight_, false);
     }
 
+    bool Sidebar::clipChildrenRect(float& x, float& y, float& w, float& h) const {
+        // The rich header/footer panels live in the header/footer bands, which sit outside
+        // the item area. The inherited LayoutBase clip (content area minus padding) would cull
+        // them, so expose the whole sidebar; each band panel clips its own content.
+        x = this->x();
+        y = this->y();
+        w = width();
+        h = height();
+        return true;
+    }
+
     float Sidebar::measureStripItem(int index) const {
         (void)index;
         if (styleTheme_.itemHeight > 0.0f) return styleTheme_.itemHeight;
