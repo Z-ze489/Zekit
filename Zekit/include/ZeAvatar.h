@@ -90,6 +90,14 @@ namespace Kit {
         // Theme
         void ApplyTheme(const Theme& t) override;
 
+        /// @brief Avatar is merge-safe for theme re-injection: ApplyTheme only writes
+        ///        theme-derived fields (ring / palette / initials / status dot), while every
+        ///        user setting (SetAvatarColor / SetRingWidth / SetImage / SetShape / ...)
+        ///        lives in separate fields it never touches. Opt in so avatars inside
+        ///        custom-styled subtrees still follow the window theme instead of keeping
+        ///        their construction-time Light snapshot (the "white ring" bug).
+        bool rethemeMergesUserStyle() const override { return true; }
+
     protected:
         /// @brief Shape base -> image / initials -> stroke -> status dot
         void paintContent(FrameCollector& fc) const override;
