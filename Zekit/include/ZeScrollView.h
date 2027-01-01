@@ -189,8 +189,8 @@ namespace Kit {
         // coordinates stay stable, so scrolling never relayouts the content tree.
         bool childContentOffset(float& dx, float& dy) const override {
             if (rejectIfMovedFrom(__func__)) { dx = 0.0f; dy = 0.0f; return true; }
-            dx = effScrollX_;
-            dy = effScrollY_;
+            dx = static_cast<float>(effScrollX_);
+            dy = static_cast<float>(effScrollY_);
             return true;
         }
 

@@ -1557,7 +1557,7 @@ namespace Kit {
             t.titleBar.barBackground = t.surface;
             t.titleBar.barBorder = t.border;
             t.titleBar.titleText = t.text;
-            t.titleBar.titleSize = t.fontM;
+            t.titleBar.titleSize = static_cast<float>(t.fontM);
             t.titleBar.glyph = t.muted;
             t.titleBar.glyphHover = Color4f::White();
             // Hover background: 8% of the text token, polarity follows the theme (faint black light / faint white dark).
