@@ -187,62 +187,51 @@ namespace Kit {
         colorsCustom_ = true;
     }
 
-    void TextWidget::SetTextColor(const Color4f& c) {
-        if (rejectIfMovedFrom(__func__)) return;
+    void TextWidget::setCustomTextSlot(WidgetState s, bool decoration, const Color4f& c) {
         snapColors();
-        textStyle_.colors.get(WidgetState::Normal).text = c;
-        markStyled();
-        RequestWindowRedraw();
-    }
-    void TextWidget::SetHoverTextColor(const Color4f& c) {
-        if (rejectIfMovedFrom(__func__)) return;
-        snapColors();
-        textStyle_.colors.get(WidgetState::Hover).text = c;
-        markStyled();
-        RequestWindowRedraw();
-    }
-    void TextWidget::SetPressedTextColor(const Color4f& c) {
-        if (rejectIfMovedFrom(__func__)) return;
-        snapColors();
-        textStyle_.colors.get(WidgetState::Pressed).text = c;
-        markStyled();
-        RequestWindowRedraw();
-    }
-    void TextWidget::SetDisabledTextColor(const Color4f& c) {
-        if (rejectIfMovedFrom(__func__)) return;
-        snapColors();
-        textStyle_.colors.get(WidgetState::Disabled).text = c;
+        // Mirror the user value into the saved copy too, so the restore branch in
+        // ApplyTheme can bring back exactly this slot with exactly this color.
+        ColorSet& saved = savedColors_.get(s);
+        ColorSet& live  = textStyle_.colors.get(s);
+        if (decoration) { saved.decoration = c; live.decoration = c; }
+        else            { saved.text       = c; live.text       = c; }
+        colorsCustomMask_ |= (1u << (static_cast<unsigned>(s) * 2u + (decoration ? 1u : 0u)));
         markStyled();
         RequestWindowRedraw();
     }
 
+    void TextWidget::SetTextColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
+        setCustomTextSlot(WidgetState::Normal, false, c);
+    }
+    void TextWidget::SetHoverTextColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
+        setCustomTextSlot(WidgetState::Hover, false, c);
+    }
+    void TextWidget::SetPressedTextColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
+        setCustomTextSlot(WidgetState::Pressed, false, c);
+    }
+    void TextWidget::SetDisabledTextColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
+        setCustomTextSlot(WidgetState::Disabled, false, c);
+    }
+
     void TextWidget::SetDecorationColor(const Color4f& c) {
         if (rejectIfMovedFrom(__func__)) return;
-        snapColors();
-        textStyle_.colors.get(WidgetState::Normal).decoration = c;
-        markStyled();
-        RequestWindowRedraw();
+        setCustomTextSlot(WidgetState::Normal, true, c);
     }
     void TextWidget::SetHoverDecorationColor(const Color4f& c) {
         if (rejectIfMovedFrom(__func__)) return;
-        snapColors();
-        textStyle_.colors.get(WidgetState::Hover).decoration = c;
-        markStyled();
-        RequestWindowRedraw();
+        setCustomTextSlot(WidgetState::Hover, true, c);
     }
     void TextWidget::SetPressedDecorationColor(const Color4f& c) {
         if (rejectIfMovedFrom(__func__)) return;
-        snapColors();
-        textStyle_.colors.get(WidgetState::Pressed).decoration = c;
-        markStyled();
-        RequestWindowRedraw();
+        setCustomTextSlot(WidgetState::Pressed, true, c);
     }
     void TextWidget::SetDisabledDecorationColor(const Color4f& c) {
         if (rejectIfMovedFrom(__func__)) return;
-        snapColors();
-        textStyle_.colors.get(WidgetState::Disabled).decoration = c;
-        markStyled();
-        RequestWindowRedraw();
+        setCustomTextSlot(WidgetState::Disabled, true, c);
     }
 
     void TextWidget::SetColors(const Color4f& background, const Color4f& border, const Color4f& text) {
@@ -254,11 +243,8 @@ namespace Kit {
         for (WidgetState s : states) {
             box_.colors.get(s).background = background;
             box_.colors.get(s).border = border;
-            textStyle_.colors.get(s).text = text;
+            setCustomTextSlot(s, false, text);
         }
-        snapColors();
-        markStyled();
-        RequestWindowRedraw();
     }
 
     void TextWidget::SetStateColors(WidgetState state, const Color4f& background,
@@ -266,10 +252,7 @@ namespace Kit {
         if (rejectIfMovedFrom(__func__)) return;
         box_.colors.get(state).background = background;
         box_.colors.get(state).border = border;
-        textStyle_.colors.get(state).text = text;
-        snapColors();
-        markStyled();
-        RequestWindowRedraw();
+        setCustomTextSlot(state, false, text);
     }
 
     void TextWidget::setAnimatedColor(ColorTarget target, const Color4f& color) {
@@ -279,6 +262,8 @@ namespace Kit {
             return;
         }
         snapColors();
+        savedColors_.get(WidgetState::Normal).text = color;
+        colorsCustomMask_ |= (1u << (static_cast<unsigned>(WidgetState::Normal) * 2u));
         textStyle_.colors.get(WidgetState::Normal).text = color;
         markStyled();
         InvalidatePaint();
@@ -308,7 +293,19 @@ namespace Kit {
         if (decorCustom_)      next.decoration = savedDecor_;
         if (lineHCustom_)     next.lineHeight = savedLineHeight_;
         if (letterCustom_)     next.letterSpacing = savedLetterSpacing_;
-        if (colorsCustom_)    next.colors = savedColors_;
+        if (colorsCustom_) {
+            // Restore only the (state, slot) pairs the user set explicitly; every
+            // other state keeps following the injected theme. Restoring the whole
+            // snapshot resurrected colors captured under the construction-time
+            // light theme, so a later dark theme made hover text turn black.
+            for (unsigned i = 0; i < static_cast<unsigned>(WidgetState::Count); ++i) {
+                const WidgetState s = static_cast<WidgetState>(i);
+                if (colorsCustomMask_ & (1u << (i * 2u)))
+                    next.colors.get(s).text = savedColors_.get(s).text;
+                if (colorsCustomMask_ & (1u << (i * 2u + 1u)))
+                    next.colors.get(s).decoration = savedColors_.get(s).decoration;
+            }
+        }
 
         textStyle_ = std::move(next);
         invalidateHintCache();

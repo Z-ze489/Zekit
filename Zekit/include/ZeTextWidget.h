@@ -115,6 +115,14 @@ namespace Kit {
         /// @brief Snapshot the current per-state colors before an override, so theme injection can restore them.
         void snapColors();
 
+        /// @brief Sets one text-color slot explicitly (live style + saved copy) and records it
+        ///        as user-customized, so theme injection restores only this slot;
+        ///        every other state keeps following the injected theme.
+        /// @param s          the widget state whose slot is set
+        /// @param decoration false = text color slot, true = decoration line color slot
+        /// @param c          the user color to pin
+        void setCustomTextSlot(WidgetState s, bool decoration, const Color4f& c);
+
         /// @brief 若本次内容变化没有改变度量尺寸，只请求重绘并返回 true——调用方据此跳过布局通知。
         /// @param lengthUnchanged 调用方是否已确认“内容长度没变”（长文本换长文本时度量代价高于布局收益）
         bool skipLayoutIfMetricsUnchanged(bool lengthUnchanged);
@@ -206,6 +214,10 @@ namespace Kit {
         float            savedLetterSpacing_ = 0.0f;
         bool             colorsCustom_ = false;
         MultiStateColors savedColors_;
+        /// @brief Bit per (state, slot) pair the user set explicitly:
+        ///        bit = stateIndex * 2 + (0 = text, 1 = decoration).
+        ///        ApplyTheme restores only these slots from savedColors_; the rest follow the theme.
+        unsigned         colorsCustomMask_ = 0;
     };
 
 } // namespace Kit
