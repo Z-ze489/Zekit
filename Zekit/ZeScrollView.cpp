@@ -18,10 +18,6 @@ namespace Kit {
 
         constexpr float kWheelStep = 40.0f;
 
-        constexpr float kBarThickness = 8.0f;
-
-        constexpr float kMinThumb = 24.0f;
-
         constexpr float kPageOverlap = 0.9f;
 
         bool InRect(float rx, float ry, float rw, float rh, float px, float py) {
@@ -47,6 +43,69 @@ namespace Kit {
         scrollDir_ = dir;
         syncSizePolicy();
         notifyLayoutInputChanged();
+        Invalidate();
+        RequestWindowRedraw();
+    }
+
+    // ---- Scroll bar visibility & style ----
+
+    void ScrollView::SetScrollBarVisible(bool on) {
+        if (rejectIfMovedFrom(__func__)) return;
+        if (barsVisible_ == on) return;
+        barsVisible_ = on;
+        notifyLayoutInputChanged();   // Reserved width changed: the outer layer re-distributes
+        Invalidate();
+        RequestWindowRedraw();
+    }
+
+    void ScrollView::SetBarThickness(float px) {
+        if (rejectIfMovedFrom(__func__)) return;
+        const float v = std::max(px, 4.0f);
+        if (barThickness_ == v) return;
+        barThickness_ = v;
+        notifyLayoutInputChanged();   // Reserved width follows the thickness: relayout
+        Invalidate();
+        RequestWindowRedraw();
+    }
+
+    void ScrollView::SetBarMinThumb(float px) {
+        if (rejectIfMovedFrom(__func__)) return;
+        const float v = std::max(px, 12.0f);
+        if (barMinThumb_ == v) return;
+        barMinThumb_ = v;
+        Invalidate();
+        RequestWindowRedraw();
+    }
+
+    void ScrollView::SetBarRadius(float px) {
+        if (rejectIfMovedFrom(__func__)) return;
+        const float v = std::max(px, 0.0f);
+        if (barRadius_ == v) return;
+        barRadius_ = v;
+        Invalidate();
+        RequestWindowRedraw();
+    }
+
+    void ScrollView::SetBarTrackColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
+        barTrackSet_  = true;
+        barTrackColor_ = c;
+        Invalidate();
+        RequestWindowRedraw();
+    }
+
+    void ScrollView::SetBarThumbColor(const Color4f& c) {
+        if (rejectIfMovedFrom(__func__)) return;
+        barThumbSet_  = true;
+        barThumbColor_ = c;
+        Invalidate();
+        RequestWindowRedraw();
+    }
+
+    void ScrollView::ResetBarColors() {
+        if (rejectIfMovedFrom(__func__)) return;
+        if (!barTrackSet_ && !barThumbSet_) return;
+        barTrackSet_ = barThumbSet_ = false;
         Invalidate();
         RequestWindowRedraw();
     }
@@ -203,13 +262,15 @@ namespace Kit {
     }
 
     float ScrollView::reservedRight() const {
+        if (!barsVisible_) return 0.0f;   // Bars hidden: content spans the full width
         return (scrollDir_ == ScrollDirection::Vertical ||
-                scrollDir_ == ScrollDirection::Both) ? kBarThickness : 0.0f;
+                scrollDir_ == ScrollDirection::Both) ? barThickness_ : 0.0f;
     }
 
     float ScrollView::reservedBottom() const {
+        if (!barsVisible_) return 0.0f;   // Bars hidden: content spans the full width
         return (scrollDir_ == ScrollDirection::Horizontal ||
-                scrollDir_ == ScrollDirection::Both) ? kBarThickness : 0.0f;
+                scrollDir_ == ScrollDirection::Both) ? barThickness_ : 0.0f;
     }
 
     bool ScrollView::clipChildrenRect(float& x, float& y, float& w, float& h) const {
@@ -389,21 +450,22 @@ namespace Kit {
 
     ScrollView::BarGeometry ScrollView::verticalBarGeometry() const {
         BarGeometry b;
+        if (!barsVisible_) return b;   // Master gate: hiding disables paint, hit testing and touch yield together
         if (scrollDir_ != ScrollDirection::Vertical && scrollDir_ != ScrollDirection::Both) return b;
         if (maxScrollY_ <= 0.0) return b;
 
         b.visible = true;
-        b.trackX = x() + width() - kBarThickness;
+        b.trackX = x() + width() - barThickness_;
         b.trackY = y();
-        b.trackW = kBarThickness;
+        b.trackW = barThickness_;
         b.trackH = height();
 
         const double viewH = contentAvailableH();
         const double totalH = viewH + maxScrollY_;
-        b.thumbW = kBarThickness;
+        b.thumbW = barThickness_;
         b.thumbH = static_cast<float>(std::min(
             static_cast<double>(b.trackH),
-            std::max(static_cast<double>(b.trackH) * (viewH / totalH), static_cast<double>(kMinThumb))));
+            std::max(static_cast<double>(b.trackH) * (viewH / totalH), static_cast<double>(barMinThumb_))));
 
         b.maxScroll = maxScrollY_;
         b.scroll = std::min(std::max(scrollY_, 0.0), maxScrollY_);
@@ -416,21 +478,22 @@ namespace Kit {
 
     ScrollView::BarGeometry ScrollView::horizontalBarGeometry() const {
         BarGeometry b;
+        if (!barsVisible_) return b;   // Master gate: hiding disables paint, hit testing and touch yield together
         if (scrollDir_ != ScrollDirection::Horizontal && scrollDir_ != ScrollDirection::Both) return b;
         if (maxScrollX_ <= 0.0) return b;
 
         b.visible = true;
         b.trackX = x();
-        b.trackY = y() + height() - kBarThickness;
+        b.trackY = y() + height() - barThickness_;
         b.trackW = width();
-        b.trackH = kBarThickness;
+        b.trackH = barThickness_;
 
         const double viewW = contentAvailableW();
         const double totalW = viewW + maxScrollX_;
-        b.thumbH = kBarThickness;
+        b.thumbH = barThickness_;
         b.thumbW = static_cast<float>(std::min(
             static_cast<double>(b.trackW),
-            std::max(static_cast<double>(b.trackW) * (viewW / totalW), static_cast<double>(kMinThumb))));
+            std::max(static_cast<double>(b.trackW) * (viewW / totalW), static_cast<double>(barMinThumb_))));
 
         b.maxScroll = maxScrollX_;
         b.scroll = std::min(std::max(scrollX_, 0.0), maxScrollX_);
@@ -456,16 +519,20 @@ namespace Kit {
     void ScrollView::Paint(FrameCollector& fc) const {
         const Theme& th = fc.GetTheme();
 
+        // Color override semantics: user-set colors win, theme colors otherwise
+        const Color4f trackC = barTrackSet_ ? barTrackColor_ : th.scrollbarTrack;
+        const Color4f thumbC = barThumbSet_ ? barThumbColor_ : th.scrollbarThumb;
+
         const BarGeometry vb = verticalBarGeometry();
         if (vb.visible) {
-            fc.AddRect(vb.trackX, vb.trackY, vb.trackW, vb.trackH, th.scrollbarTrack);
-            fc.AddRect(vb.thumbX, vb.thumbY, vb.thumbW, vb.thumbH, th.scrollbarThumb);
+            fc.AddRect(vb.trackX, vb.trackY, vb.trackW, vb.trackH, trackC);
+            fc.AddRect(vb.thumbX, vb.thumbY, vb.thumbW, vb.thumbH, thumbC, barRadius_);
         }
 
         const BarGeometry hb = horizontalBarGeometry();
         if (hb.visible) {
-            fc.AddRect(hb.trackX, hb.trackY, hb.trackW, hb.trackH, th.scrollbarTrack);
-            fc.AddRect(hb.thumbX, hb.thumbY, hb.thumbW, hb.thumbH, th.scrollbarThumb);
+            fc.AddRect(hb.trackX, hb.trackY, hb.trackW, hb.trackH, trackC);
+            fc.AddRect(hb.thumbX, hb.thumbY, hb.thumbW, hb.thumbH, thumbC, barRadius_);
         }
     }
 
@@ -488,7 +555,7 @@ namespace Kit {
             const float thumbLen   = (axis == 1) ? bar.thumbW : bar.thumbH;
             const double click     = static_cast<double>((axis == 1) ? e.x : e.y);
             const float viewLen    = (axis == 1) ? contentAvailableW() : contentAvailableH();
-            const double page      = static_cast<double>(std::max(viewLen * kPageOverlap, kMinThumb));
+            const double page      = static_cast<double>(std::max(viewLen * kPageOverlap, barMinThumb_));
 
             double target = (click < thumbStart) ? (cur - page) : (cur + page);
             target = std::min(std::max(target, 0.0), bar.maxScroll);

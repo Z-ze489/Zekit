@@ -1,5 +1,6 @@
 #pragma once
 #include "ZeLayoutBase.h"
+#include "color4f.h"
 #include "ZeSelfAction.h"    // Event callback protocol: self is injected by the library during dispatch
 
 // Scroll layout: content may exceed the viewport, wheel scrolling, automatic clipping on overflow, and scroll bars are painted
@@ -116,6 +117,40 @@ namespace Kit {
             if (rejectIfMovedFrom(__func__)) return;
             selfOnScroll_ = std::move(cb);
         }
+
+        // -------------------------------------------------------------------
+        //  Scroll bar visibility & style
+        // -------------------------------------------------------------------
+
+        /// @brief Whether to draw the scroll bars and reserve their width (default true)
+        /// @details One switch at the single choke point (`BarGeometry::visible`): when off, the bars are
+        /// not painted, and every "yield to the scrollbar" path (thumb drag, track click, touch gesture
+        /// starting on the bar) is disabled automatically -- wheel and touch-drag-the-content still
+        /// scroll. The reserved bar width is released too, so content spans the full viewport.
+        /// Typical use: scrollbars look out of place on a custom-styled page; keep scrolling, drop the chrome.
+        /// @note Reading position stays programmable: `scrollY()` / `SetScrollY` keep working.
+        void SetScrollBarVisible(bool on);
+        /// @brief Whether scroll bars are currently drawn
+        bool scrollBarVisible() const {
+            if (rejectIfMovedFrom(__func__)) return true;
+            return barsVisible_;
+        }
+
+        // ---- Bar style: each knob is independent; color overrides fall back to the theme when unset ----
+
+        /// @brief Bar thickness in px (also the reserved width on that edge), clamped to >= 4
+        /// @note Changing it relayouts: the reserved width is part of the layout input.
+        void SetBarThickness(float px);
+        /// @brief Minimum thumb length in px, clamped to >= 12 (a sliver thumb is undraggable)
+        void SetBarMinThumb(float px);
+        /// @brief Thumb corner radius in px (0 = square, the default; the SDF rect rounds it)
+        void SetBarRadius(float px);
+        /// @brief Overrides the track color (no longer follows the theme)
+        void SetBarTrackColor(const Color4f& c);
+        /// @brief Overrides the thumb color (no longer follows the theme)
+        void SetBarThumbColor(const Color4f& c);
+        /// @brief Drops both color overrides -- back to theme colors (`scrollbarTrack`/`scrollbarThumb`)
+        void ResetBarColors();
 
         // Events: wheel scrolling + scroll bar dragging.
         // Wheel: Vertical scrolls Y, Horizontal scrolls X, Both scrolls Y by default (hold Shift to scroll X;
@@ -249,6 +284,16 @@ namespace Kit {
         bool    anchorValid_ = false;
 
         ScrollDirection scrollDir_ = ScrollDirection::Vertical;
+
+        // ---- Scroll bar visibility & style (SetScrollBarVisible / SetBar* family) ----
+        bool barsVisible_ = true;         /// < Paint + reserve width for the bars?
+        float barThickness_ = 8.0f;       /// < Bar thickness; was the kBarThickness constant
+        float barMinThumb_  = 24.0f;      /// < Minimum thumb length; was the kMinThumb constant
+        float barRadius_    = 0.0f;       /// < Thumb corner radius (0 = square)
+        bool  barTrackSet_  = false;      /// < Track color overridden?
+        Color4f barTrackColor_;           /// < Override color (used when barTrackSet_)
+        bool  barThumbSet_  = false;      /// < Thumb color overridden?
+        Color4f barThumbColor_;           /// < Override color (used when barThumbSet_)
 
         // scroll*_ = intent (set by user/program, kept non-negative);
         // effScroll*_ = clamp(intent, upper bound) used for placement this layout.
