@@ -3085,6 +3085,8 @@ namespace Kit {
             if (!lb) continue;
             // 节点可能已被前面的回调移出窗口（未销毁）：跳过游离节点
             if (!m_impl->isAliveInWindow(lb)) continue;
+            // 本轮变更已送达：清掉脏传播标记，后续（或回调内）的新编辑可再次登记。
+            lb->dirtyPropagated_ = false;
             // 触发语义与旧路径一致：无 sender 先、带 sender 后
             WidgetHandle<LayoutBase> hold(*lb);
             {

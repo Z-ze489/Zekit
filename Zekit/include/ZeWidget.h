@@ -610,8 +610,10 @@ namespace Kit {
                 // Detach the old child but keep its storage alive until the replacement has
                 // been allocated: freeing first lets the allocator hand the same address to
                 // the new widget, making a stale old reference silently mutate the new one.
-                std::unique_ptr<Widget> old = releaseChild(*victim);
-                Plain& ref = addWidgetValue(std::move(w));   // New widget takes over the identity (internal entry, no deprecation)
+                // Intermediate detach/add steps stay silent: one notification after the
+                // replacement is fully in place (single callback per SetWidget call).
+                std::unique_ptr<Widget> old = releaseChildImpl(*victim, false);
+                Plain& ref = addWidgetValue(std::move(w), false);   // New widget takes over the identity (internal entry, no deprecation)
 
                 // addWidgetValue always push_backs; move it back into place in BOTH
                 // children_ (paint/hit/layout order) and owned_ (storage/destruction order).
@@ -634,7 +636,6 @@ namespace Kit {
                 // explicitly and notify after the old subtree is gone so the next layout
                 // measures the replacement at its settled size.
                 OnLayoutInputChanged();
-                notifyLayoutInputChanged();
                 RequestWindowRedraw();
                 return ref;
             }
@@ -1392,7 +1393,7 @@ namespace Kit {
 #if defined(__GNUC__) || defined(__clang__)
         __attribute__((noinline))
 #endif
-        T& addWidgetValue(T&& w) {
+        T& addWidgetValue(T&& w, bool notify = true) {
             static_assert(std::is_base_of_v<Widget, std::decay_t<T>>,
                 "AddWidget requires a Kit::Widget-derived control");
             static_assert(!std::is_abstract_v<std::decay_t<T>>,
@@ -1435,8 +1436,7 @@ namespace Kit {
             // 子项增删必须显式标脏本容器并向上传播布局失效：
             // 静止帧早退路径不遍历控件树，且子项数可能恰好回到上一轮同值，
             // 不能只依赖 EnsureLayout 的 lastChildCount 比较。
-            OnLayoutInputChanged();
-            notifyLayoutInputChanged();
+            if (notify) OnLayoutInputChanged();
             RequestWindowRedraw();
 
             // This widget does not arrange children, so this child has no arranger and nothing writes its geometry.
@@ -1461,11 +1461,12 @@ namespace Kit {
         // scroll anchor) override this to drop the stale pointer before storage is released.
         virtual void OnChildRemoved(Widget& child) { (void)child; }
 
-        // Notification hook when layout input changes (default empty). A "layout input" is any field that changes the PARENT's layout
+        // Notification hook when layout input changes. A "layout input" is any field that changes the PARENT's layout
         // result: size, min/max constraints, margin, flexGrow, alignSelf, visibility. After any of these changes, Widget notifies its DIRECT
         // parent;
-        // parents that want to relayout override this. Position (SetPosition) is NOT a trigger. Sizes written back DURING layout do not trigger relayout.
-        virtual void OnLayoutInputChanged() {}
+        // parents that want to relayout override this; the default forwards the notification upward
+        // so non-arranging hosts still propagate. Position (SetPosition) is NOT a trigger. Sizes written back DURING layout do not trigger relayout.
+        virtual void OnLayoutInputChanged() { notifyLayoutInputChanged(); }
 
         // Whether this widget is inside its own DoLayout pass right now. During a layout
         // pass, child geometry writes are part of the pass's output and need no per-child
@@ -1683,6 +1684,10 @@ namespace Kit {
         // Truly destroys a direct child (with its subtree) and frees it from the owned_ storage.
         // Implemented in ZeWidget.cpp; used by SetWidget's "replace" semantics, NOT RemoveWidget.
         void destroyChild(Widget& child);
+
+        // Shared implementation of releaseChild; notify=false lets SetWidget replace detach
+        // the old child without firing a transient layout-input notification.
+        std::unique_ptr<Widget> releaseChildImpl(Widget& child, bool notify);
 
         // 控件树只能由创建窗口的 UI 线程访问：若本控件已挂载窗口且当前线程不是 UI 线程，
         // 打印一次性告警并在 Debug 下触发断言。只在改树入口调用（不进绘制/布局热路径）。

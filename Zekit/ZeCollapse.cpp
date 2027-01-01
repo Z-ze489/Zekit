@@ -538,9 +538,21 @@ namespace Kit {
     }
 
     void Collapse::notifyToggled(int index, bool expanded) {
-        if (onToggled_)      onToggled_(*this, index, expanded);
-        if (onToggledIndex_) onToggledIndex_(*this, index);
-        if (onToggledSelf_)  onToggledSelf_(*this);
+        WidgetHandle<Collapse> self(*this);
+        {
+            auto cb = onToggled_;
+            if (cb) cb(*this, index, expanded);
+        }
+        if (!self) return;
+        {
+            auto cb = onToggledIndex_;
+            if (cb) cb(*this, index);
+        }
+        if (!self) return;
+        {
+            auto cb = onToggledSelf_;
+            if (cb) cb(*self);
+        }
     }
 
 }

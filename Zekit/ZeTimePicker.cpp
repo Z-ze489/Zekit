@@ -175,8 +175,16 @@ namespace Kit {
     }
 
     void TimePicker::notifyTimeChanged() {
-        if (onChanged_) onChanged_(*this);
-        if (onChangedSecs_) onChangedSecs_(*this, hour_ * 3600 + minute_ * 60 + second_);
+        WidgetHandle<TimePicker> self(*this);
+        {
+            auto cb = onChanged_;
+            if (cb) cb(*this);
+        }
+        if (!self) return;
+        {
+            auto cb = onChangedSecs_;
+            if (cb) cb(*self, hour_ * 3600 + minute_ * 60 + second_);
+        }
     }
 
     void TimePicker::SetMaxVisibleItems(int n) {

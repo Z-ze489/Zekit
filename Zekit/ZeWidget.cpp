@@ -1162,7 +1162,6 @@ namespace Kit {
 
         // 子项移除必须显式标脏本容器并请求重绘/传播布局失效（静止帧早退不会遍历树发现变化）。
         OnLayoutInputChanged();
-        notifyLayoutInputChanged();
         RequestWindowRedraw();
     }
 
@@ -1213,11 +1212,14 @@ namespace Kit {
         BumpLayoutEpoch();
         BumpHitIndexEpoch();
         OnLayoutInputChanged();
-        notifyLayoutInputChanged();
         RequestWindowRedraw();
     }
 
     std::unique_ptr<Widget> Widget::releaseChild(Widget& child) {
+        return releaseChildImpl(child, true);
+    }
+
+    std::unique_ptr<Widget> Widget::releaseChildImpl(Widget& child, bool notify) {
         if (rejectIfMovedFrom(__func__)) return nullptr;
         checkTreeMutationThread();
         if (&child == this) return nullptr;
@@ -1258,8 +1260,7 @@ namespace Kit {
         // 子树结构变化：hint 缓存失效；并显式请求重绘/传播布局失效
         BumpLayoutEpoch();
         BumpHitIndexEpoch();
-        OnLayoutInputChanged();
-        notifyLayoutInputChanged();
+        if (notify) OnLayoutInputChanged();
         RequestWindowRedraw();
         return p;
     }
@@ -1315,7 +1316,6 @@ namespace Kit {
         BumpLayoutEpoch();
         BumpHitIndexEpoch();
         OnLayoutInputChanged();
-        notifyLayoutInputChanged();
         RequestWindowRedraw();
         return ref;
     }
@@ -1373,8 +1373,6 @@ namespace Kit {
 
     void Widget::destroyChild(Widget& child) {
         RemoveWidget(child);
-
-        OnLayoutInputChanged();
         RequestWindowRedraw();
 
         if (Window* win = window()) win->RemoveWidget(child);
@@ -1412,6 +1410,9 @@ namespace Kit {
 
     void Widget::notifyLayoutInputChanged() {
         if (movedFrom_) return;
+        // Layout write-back path (parent is laying out right now): the pass recomputes
+        // all child geometry anyway, so skip every notification and cache touch.
+        if (parent_ && parent_->performingLayout()) return;
         if (!parent_) {
             if (Window* win = window(); win && win->hostUnavailable()) {
                 const std::string type = DemangleTypeName(typeid(*this));
@@ -1425,27 +1426,17 @@ namespace Kit {
         // L3：上行传播只标脏/登记回调，窗口侧动作（布局轮推进/帧请求/hover 重同步）
         // 整条传播只做一次；窗口定位惰性化——只有未被 laying_/propagating_ 门过滤的
         // 层级才真正做一次 window() 上行查找（布局写回路径整条链被门过滤，零额外开销）。
-        detail::PropagationCtx& ctx = detail::g_propCtx;
-        const bool outermost = (ctx.depth == 0);
-        if (outermost) {
-            ctx.origin = this;
-            ctx.win = nullptr;
-            ctx.winResolved = false;
-            ctx.windowTouched = false;
-        }
-        ++ctx.depth;
+        detail::PropagationScope scope(this);
         // A parent inside its own DoLayout recomputes all child geometry anyway; skip the
         // per-child notification. Hit-index invalidation is driven by actual geometry
         // changes (see EnsureLayout / the geometry setters), not by layout-input hints.
-        if (parent_ && !parent_->performingLayout()) parent_->OnLayoutInputChanged();
-        --ctx.depth;
-        if (!(parent_ && parent_->performingLayout()))
-            invalidateHintCache();
-        if (outermost) {
-            ctx.win = nullptr;
-            ctx.origin = nullptr;
-            ctx.winResolved = false;
+        if (parent_) {
+            WidgetHandle<Widget> self(*this);
+            parent_->OnLayoutInputChanged();
+            if (!self) return;
+            if (parent_ && parent_->performingLayout()) return;
         }
+        invalidateHintCache();
     }
 
     void Widget::SetPosition(float x, float y) {

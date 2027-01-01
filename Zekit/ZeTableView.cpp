@@ -563,8 +563,16 @@ namespace Kit {
     }
 
     void TableView::notifyRowSelected(int index) {
-        if (onRow_) onRow_(*this, index);
-        if (onRowSelf_) onRowSelf_(*this);
+        WidgetHandle<TableView> self(*this);
+        {
+            auto cb = onRow_;
+            if (cb) cb(*this, index);
+        }
+        if (!self) return;
+        {
+            auto cb = onRowSelf_;
+            if (cb) cb(*self);
+        }
     }
 
     void TableView::SetRowHeight(float h) {

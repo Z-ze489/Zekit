@@ -374,6 +374,11 @@ namespace Kit {
             else {
                 h = c->cachedHintHeight();
             }
+            // Keep in sync with LayoutBase::effectiveHeight: an empty content widget
+            // (hint 0) falls back to its default height, otherwise it reserves 0 space
+            // here while layout gives it defaultHeight, and parents collapse to 0.
+            if (h <= 0.0f) h = c->defaultHeight();
+            if (h < 0.0f) h = 0.0f;
 
             sum += h + m.top + m.bottom;
         }

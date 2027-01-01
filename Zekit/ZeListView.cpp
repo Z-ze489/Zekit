@@ -389,13 +389,29 @@ namespace Kit {
     }
 
     void ListView::notifySelection(int index) {
-        if (onSel_) onSel_(*this, index);
-        if (onSelSelf_) onSelSelf_(*this);
+        WidgetHandle<ListView> self(*this);
+        {
+            auto cb = onSel_;
+            if (cb) cb(*this, index);
+        }
+        if (!self) return;
+        {
+            auto cb = onSelSelf_;
+            if (cb) cb(*self);
+        }
     }
 
     void ListView::notifyActivated(int index) {
-        if (onAct_) onAct_(*this, index);
-        if (onActSelf_) onActSelf_(*this);
+        WidgetHandle<ListView> self(*this);
+        {
+            auto cb = onAct_;
+            if (cb) cb(*this, index);
+        }
+        if (!self) return;
+        {
+            auto cb = onActSelf_;
+            if (cb) cb(*self);
+        }
     }
 
     void ListView::SetItemHeight(float h) {

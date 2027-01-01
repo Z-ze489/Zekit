@@ -182,8 +182,16 @@ namespace Kit {
     }
 
     void NumberBox::notifyValueChanged() {
-        if (onValueChanged_)     onValueChanged_(*this, value_);
-        if (selfOnValueChanged_) selfOnValueChanged_(*this);
+        WidgetHandle<NumberBox> self(*this);
+        {
+            auto cb = onValueChanged_;
+            if (cb) cb(*this, value_);
+        }
+        if (!self) return;
+        {
+            auto cb = selfOnValueChanged_;
+            if (cb) cb(*self);
+        }
     }
 
     void NumberBox::requestRepaint() {

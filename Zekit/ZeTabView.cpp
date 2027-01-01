@@ -198,12 +198,25 @@ namespace Kit {
 
         const bool selectionAffected = (oldCurrent >= 0) &&
             (newCurrent != oldCurrent || index <= oldCurrent);
+        WidgetHandle<TabView> self(*this);
         if (selectionAffected && newCurrent >= 0) {
-            if (onSelection2_) onSelection2_(*this, oldCurrent, newCurrent);
+            {
+                auto cb = onSelection2_;
+                if (cb) cb(*this, oldCurrent, newCurrent);
+            }
+            if (!self) return true;
             notifyChanged(newCurrent);
+            if (!self) return true;
         }
-        if (onClose_) onClose_(*this, index);
-        if (onCloseSelf_) onCloseSelf_(*this);
+        {
+            auto cb = onClose_;
+            if (cb) cb(*this, index);
+        }
+        if (!self) return true;
+        {
+            auto cb = onCloseSelf_;
+            if (cb) cb(*self);
+        }
         return true;
     }
 
@@ -216,8 +229,16 @@ namespace Kit {
     }
 
     void TabView::notifyChanged(int index) {
-        if (onChanged_) onChanged_(*this, index);
-        if (onChangedSelf_) onChangedSelf_(*this);
+        WidgetHandle<TabView> self(*this);
+        {
+            auto cb = onChanged_;
+            if (cb) cb(*this, index);
+        }
+        if (!self) return;
+        {
+            auto cb = onChangedSelf_;
+            if (cb) cb(*self);
+        }
     }
 
     void TabView::SetTabBarHeight(float h) {

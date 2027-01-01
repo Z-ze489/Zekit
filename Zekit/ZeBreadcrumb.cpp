@@ -164,8 +164,16 @@ namespace Kit {
         currentCrumb_ = pathIdx;
         syncCurrentItem();
 
-        if (onNavigate_)     onNavigate_(*this, pathIdx);
-        if (onNavigateSelf_) onNavigateSelf_(*this);
+        WidgetHandle<Breadcrumb> self(*this);
+        {
+            auto cb = onNavigate_;
+            if (cb) cb(*this, pathIdx);
+        }
+        if (!self) return;
+        {
+            auto cb = onNavigateSelf_;
+            if (cb) cb(*self);
+        }
     }
 
 }

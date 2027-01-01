@@ -194,13 +194,23 @@ namespace Kit {
     }
 
     void EditableComboBox::notifyTextChanged(const std::string& text) {
+        WidgetHandle<EditableComboBox> self(*this);
         const int idx = indexOfText(text);
         if (idx != selectedIndex()) ComboBox::SetSelectedIndex(idx);
+        if (!self) return;
 
         if (!suppressTextNotify_) {
-            if (onText_)     onText_(text);
-            if (onTextSelf_) onTextSelf_(*this, text);
+            {
+                auto cb = onText_;
+                if (cb) cb(text);
+            }
+            if (!self) return;
+            {
+                auto cb = onTextSelf_;
+                if (cb) cb(*self, text);
+            }
         }
+        if (!self) return;
         RequestWindowRedraw();
     }
 

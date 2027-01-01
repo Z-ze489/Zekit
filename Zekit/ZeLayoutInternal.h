@@ -23,6 +23,35 @@ namespace Kit {
         };
         thread_local inline PropagationCtx g_propCtx;
 
+        /// @brief 一次上行传播的作用域。
+        ///        最外层作用域建立上下文（origin + 惰性窗口解析状态）并在退出时清理；
+        ///        嵌套作用域只增加深度追踪，复用已解析的窗口。
+        ///        直接进入 LayoutBase::OnLayoutInputChanged / Widget::notifyLayoutInputChanged
+        ///        都从这里开始，保证挂载窗口的节点不会因上下文缺失误走"未挂载同步回调"分支。
+        struct PropagationScope {
+            const bool outermost;
+            explicit PropagationScope(Widget* origin) : outermost(g_propCtx.depth == 0) {
+                if (outermost) {
+                    g_propCtx.origin = origin;
+                    g_propCtx.win = nullptr;
+                    g_propCtx.winResolved = false;
+                    g_propCtx.windowTouched = false;
+                }
+                ++g_propCtx.depth;
+            }
+            ~PropagationScope() {
+                --g_propCtx.depth;
+                if (outermost) {
+                    g_propCtx.origin = nullptr;
+                    g_propCtx.win = nullptr;
+                    g_propCtx.winResolved = false;
+                    g_propCtx.windowTouched = false;
+                }
+            }
+            PropagationScope(const PropagationScope&) = delete;
+            PropagationScope& operator=(const PropagationScope&) = delete;
+        };
+
         /// @brief 惰性定位当前传播所属窗口：首次调用时经传播起点做一次 window() 上行，
         ///        此后 O(1) 复用。无传播进行中返回 nullptr。
         inline Window* ResolvePropagationWindow() {

@@ -724,12 +724,21 @@ namespace Kit {
     }
 
     void ColorPicker::notifyChanged() {
-        if (onChanged_) onChanged_(*this, draft_);
+        auto cb = onChanged_;
+        if (cb) cb(*this, draft_);
     }
 
     void ColorPicker::notifyCommitted() {
-        if (onCommitted_)     onCommitted_(*this, value_);
-        if (onCommittedSelf_) onCommittedSelf_(*this);
+        WidgetHandle<ColorPicker> self(*this);
+        {
+            auto cb = onCommitted_;
+            if (cb) cb(*this, value_);
+        }
+        if (!self) return;
+        {
+            auto cb = onCommittedSelf_;
+            if (cb) cb(*self);
+        }
     }
 
     bool ColorPicker::onPopupPress(MouseEvent& e) {

@@ -927,20 +927,44 @@ namespace Kit {
     }
 
     void VirtualList::notifySelection() {
-        if (onSel_) onSel_(*this, selectedRow_);
-        if (onSelSelf_) onSelSelf_(*this);
+        WidgetHandle<VirtualList> self(*this);
+        {
+            auto cb = onSel_;
+            if (cb) cb(*this, selectedRow_);
+        }
+        if (!self) return;
+        {
+            auto cb = onSelSelf_;
+            if (cb) cb(*self);
+        }
     }
 
     void VirtualList::notifyActivated(std::size_t row) {
         if (row == kNoRow) return;
-        if (onAct_) onAct_(*this, row);
-        if (onActSelf_) onActSelf_(*this);
+        WidgetHandle<VirtualList> self(*this);
+        {
+            auto cb = onAct_;
+            if (cb) cb(*this, row);
+        }
+        if (!self) return;
+        {
+            auto cb = onActSelf_;
+            if (cb) cb(*self);
+        }
     }
 
     void VirtualList::notifyClicked(std::size_t row, const RowClickInfo& info) {
         if (row == kNoRow) return;
-        if (onClicked_) onClicked_(*this, row);
-        if (onClickedInfo_) onClickedInfo_(*this, info);
+        WidgetHandle<VirtualList> self(*this);
+        {
+            auto cb = onClicked_;
+            if (cb) cb(*this, row);
+        }
+        if (!self) return;
+        {
+            auto cb = onClickedInfo_;
+            if (cb) cb(*self, info);
+        }
     }
 
     // -------------------------------------------------------------------

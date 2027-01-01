@@ -463,8 +463,16 @@ namespace Kit {
         page_ = clamped;
         rebuildItems();
 
-        if (onPageChanged_)     onPageChanged_(*this, page_);
-        if (onPageChangedSelf_) onPageChangedSelf_(*this);
+        WidgetHandle<Pagination> self(*this);
+        {
+            auto cb = onPageChanged_;
+            if (cb) cb(*this, page_);
+        }
+        if (!self) return;
+        {
+            auto cb = onPageChangedSelf_;
+            if (cb) cb(*self);
+        }
     }
 
 }

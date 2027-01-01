@@ -829,7 +829,8 @@ namespace Kit {
     }
 
     void DateTimePicker::notifyChanged() {
-        if (onChanged_) onChanged_(*this, value_);
+        auto cb = onChanged_;
+        if (cb) cb(*this, value_);
     }
 
     void DateTimePicker::commitDraft() {
@@ -846,10 +847,19 @@ namespace Kit {
 
         closePopup();
         markMeasureDirty();
-        notifyChanged();
 
-        if (onCommitted_)     onCommitted_(*this, value_);
-        if (onCommittedSelf_) onCommittedSelf_(*this);
+        WidgetHandle<DateTimePicker> self(*this);
+        notifyChanged();
+        if (!self) return;
+        {
+            auto cb = onCommitted_;
+            if (cb) cb(*this, value_);
+        }
+        if (!self) return;
+        {
+            auto cb = onCommittedSelf_;
+            if (cb) cb(*self);
+        }
     }
 
     void DateTimePicker::cancelDraft() {

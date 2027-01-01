@@ -120,9 +120,13 @@ namespace Kit {
         if (laying_) return;
         if (propagating_) return;
 
-        // L3：上行传播去抖——每层只标脏 + 登记回调；不再逐层即时触发回调。
-        // 回调挪到窗口下一帧开始时统一触发（去重：同一节点一帧只发一次）。
-        const bool ancestorsNotified = dirtyPropagated_;
+        // Direct entry from a tree edit / geometry change starts outside any
+        // propagation context; establish one so ResolvePropagationWindow() sees the
+        // real window instead of treating a mounted node as an offline subtree.
+        detail::PropagationScope scope(this);
+
+        const bool alreadyNotified = dirtyPropagated_;
+
         dirty_ = true;
         childLeavesKnown_ = false;
         linearSpanAxis_ = 0;
@@ -135,6 +139,12 @@ namespace Kit {
         invalidateHintCache();
         PaintCacheAccess::MarkDirty(*this);
 
+        // Already dirty and (scheduled or synchronously dispatched) in this stretch:
+        // repeated notifications triggered by one compound edit are no-ops.
+        if (alreadyNotified) return;
+
+        dirtyPropagated_ = true;
+
         if (Window* win = detail::ResolvePropagationWindow()) {
             // 传播上下文已定位窗口（O(1)，见 Widget::notifyLayoutInputChanged）：
             // 轮推进 / 帧请求 / hover 重同步整条传播只做一次（窗口侧幂等合并）。
@@ -145,32 +155,34 @@ namespace Kit {
                 WindowAccess::RequestHoverResync(*win);
             }
             WindowAccess::ScheduleLayoutChanged(*win, *this);
-        } else {
-            // 整条链未挂载窗口：保持旧语义——回调同步触发（构建期子树无帧可依）。
-            BumpLayoutEpoch();
-            WidgetHandle<LayoutBase> self(*this);
             {
-                LayoutChangedAction cb = onLayoutChanged_;
-                if (cb) cb();
+                const PropagatingGuard guard(propagating_);
+                notifyLayoutInputChanged();
             }
-            if (!self) return;
-            {
-                SelfAction cb = selfOnLayoutChanged_;
-                if (cb) cb(*self);
-            }
-            if (!self) return;
+            return;
         }
 
-        // Ancestors were already marked/scheduled when this node first turned dirty in
-        // this stretch; skip the rest of the upward walk so repeated edits in a deep
-        // tree cost O(1) instead of O(depth) each (bulk builds were O(n^2)).
-        if (ancestorsNotified) return;
-
-        dirtyPropagated_ = true;
+        // 整条链未挂载窗口：保持旧语义——回调同步触发（构建期子树无帧可依）。
+        BumpLayoutEpoch();
+        WidgetHandle<LayoutBase> self(*this);
+        {
+            auto cb = onLayoutChanged_;
+            if (cb) cb();
+        }
+        if (!self) return;
+        {
+            auto cb = selfOnLayoutChanged_;
+            if (cb) cb(*self);
+        }
+        if (!self) return;
         {
             const PropagatingGuard guard(propagating_);
             notifyLayoutInputChanged();
         }
+        if (!self) return;
+        // No layout pass will reset the flag on an offline subtree; clear it here so
+        // the next edit dispatches its callback again.
+        self->dirtyPropagated_ = false;
     }
 
     void LayoutBase::EnsureLayout() {

@@ -545,8 +545,16 @@ namespace Kit {
         ensureVisible(id);
         requestRedraw();
 
-        if (onSel_) onSel_(*this, id);
-        if (onSelSelf_) onSelSelf_(*this);
+        WidgetHandle<TreeView> self(*this);
+        {
+            auto cb = onSel_;
+            if (cb) cb(*this, id);
+        }
+        if (!self) return;
+        {
+            auto cb = onSelSelf_;
+            if (cb) cb(*self);
+        }
     }
 
     void TreeView::toggleByUser(int id) {
@@ -558,8 +566,16 @@ namespace Kit {
         refreshVisibility();
         requestRedraw();
 
-        if (onTog_) onTog_(*this, id);
-        if (onTogSelf_) onTogSelf_(*this);
+        WidgetHandle<TreeView> self(*this);
+        {
+            auto cb = onTog_;
+            if (cb) cb(*this, id);
+        }
+        if (!self) return;
+        {
+            auto cb = onTogSelf_;
+            if (cb) cb(*self);
+        }
     }
 
     int TreeView::nodeAtPoint(float px, float py) const {
@@ -759,13 +775,29 @@ namespace Kit {
     }
 
     void TreeView::notifyChecked(int id, int state) {
-        if (onChk_) onChk_(*this, id, state);
-        if (onChkSelf_) onChkSelf_(*this);
+        WidgetHandle<TreeView> self(*this);
+        {
+            auto cb = onChk_;
+            if (cb) cb(*this, id, state);
+        }
+        if (!self) return;
+        {
+            auto cb = onChkSelf_;
+            if (cb) cb(*self);
+        }
     }
 
     void TreeView::notifyActivated(int id) {
-        if (onAct_) onAct_(*this, id);
-        if (onActSelf_) onActSelf_(*this);
+        WidgetHandle<TreeView> self(*this);
+        {
+            auto cb = onAct_;
+            if (cb) cb(*this, id);
+        }
+        if (!self) return;
+        {
+            auto cb = onActSelf_;
+            if (cb) cb(*self);
+        }
     }
 
     void TreeView::toggleCheckByUser(int id) {

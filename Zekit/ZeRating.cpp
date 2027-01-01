@@ -175,8 +175,16 @@ namespace Kit {
         if (rejectIfMovedFrom(__func__)) return;
             onChangedSelf_ = std::move(handler); }
     void Rating::notify(float v) {
-        if (onChanged_)     onChanged_(*this, v);
-        if (onChangedSelf_) onChangedSelf_(*this);
+        WidgetHandle<Rating> self(*this);
+        {
+            auto cb = onChanged_;
+            if (cb) cb(*this, v);
+        }
+        if (!self) return;
+        {
+            auto cb = onChangedSelf_;
+            if (cb) cb(*self);
+        }
     }
 
     void Rating::requestRepaint() {

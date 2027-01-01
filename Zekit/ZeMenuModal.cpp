@@ -254,8 +254,16 @@ namespace Kit {
     }
 
     void MenuModal::notifyItemSelected(int index) {
-        if (onSelected_)      onSelected_(*this, index);
-        if (onSelectedSelf_)  onSelectedSelf_(*this);
+        WidgetHandle<MenuModal> self(*this);
+        {
+            auto cb = onSelected_;
+            if (cb) cb(*this, index);
+        }
+        if (!self) return;
+        {
+            auto cb = onSelectedSelf_;
+            if (cb) cb(*self);
+        }
     }
 
     void MenuModal::activateItemAt(int level, int index) {
@@ -266,8 +274,11 @@ namespace Kit {
 
         MenuAction action = it.action;
 
+        WidgetHandle<MenuModal> self(*this);
         Close();
+        if (!self) return;
         action.invoke(*this);
+        if (!self) return;
         notifyItemSelected(index);
     }
 
