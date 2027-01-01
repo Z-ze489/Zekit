@@ -22,6 +22,12 @@ namespace Kit {
         /// natural size takes priority once computable, otherwise the fallback keeps it visible.
         explicit Label(std::string text = std::string());
 
+        /// @brief Label uses TextWidget::ApplyTheme, which restores only the
+        /// fields the user set explicitly (per-slot text colors, font, ...)
+        /// and lets everything else follow the injected theme, so theme
+        /// injection may re-theme custom-styled labels safely.
+        bool rethemeMergesUserStyle() const override { return true; }
+
         /// @brief How to handle text that does not fit
         /// @param mode Default TextOverflow::Ellipsis (truncate + "...")
         void SetOverflow(TextOverflow mode) {

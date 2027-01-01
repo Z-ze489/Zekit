@@ -241,6 +241,8 @@ namespace Kit {
             WidgetState::Pressed, WidgetState::Disabled,
         };
         for (WidgetState s : states) {
+            boxColorMask_ |= (1u << (static_cast<unsigned>(s) * 2u));       // background
+            boxColorMask_ |= (1u << (static_cast<unsigned>(s) * 2u + 1u));  // border
             box_.colors.get(s).background = background;
             box_.colors.get(s).border = border;
             setCustomTextSlot(s, false, text);
@@ -250,6 +252,8 @@ namespace Kit {
     void TextWidget::SetStateColors(WidgetState state, const Color4f& background,
         const Color4f& border, const Color4f& text) {
         if (rejectIfMovedFrom(__func__)) return;
+        boxColorMask_ |= (1u << (static_cast<unsigned>(state) * 2u));       // background
+        boxColorMask_ |= (1u << (static_cast<unsigned>(state) * 2u + 1u));  // border
         box_.colors.get(state).background = background;
         box_.colors.get(state).border = border;
         setCustomTextSlot(state, false, text);

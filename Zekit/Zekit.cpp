@@ -4619,7 +4619,12 @@ namespace Kit {
     }
 
     void Window::applyThemeToPristine(Widget& w) {
-        if (!w.hasCustomStyle()) {
+        // Merge-safe widgets (rethemeMergesUserStyle) get re-themed even when
+        // the user styled them: ApplyTheme restores user-set fields and lets
+        // the rest follow the theme, so stale construction-time (light) state
+        // colors no longer survive a dark-theme injection. Everything else
+        // keeps the legacy skip.
+        if (!w.hasCustomStyle() || w.rethemeMergesUserStyle()) {
             w.ApplyTheme(m_impl->themeFor(w));
             Detail::ApplyGlobalGeometry(w);
         }

@@ -892,6 +892,19 @@ namespace Kit {
             return styled_;
         }
 
+        /// @brief Whether ApplyTheme() is merge-safe on a custom-styled instance.
+        /// @return true = ApplyTheme respects every field the user set explicitly
+        ///         and lets the rest follow the injected theme; theme injection
+        ///         at attach time will re-theme this widget even when styled_.
+        ///         false (default) = ApplyTheme may overwrite user fields; theme
+        ///         injection skips custom-styled widgets entirely (legacy behavior).
+        /// @note Override to true ONLY when all user-facing setters of this class
+        ///       (and its bases) are tracked for merging.
+        virtual bool rethemeMergesUserStyle() const {
+            if (rejectIfMovedFrom(__func__)) return false;
+            return false;
+        }
+
         // Sets whether this instance follows the global per-type style;
         // false bypasses the global override for this widget only.
         // The flag lives on the widget value and moves with it, so it can be set before AddWidget.

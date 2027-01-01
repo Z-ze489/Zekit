@@ -36,24 +36,28 @@ namespace Kit {
     void BoxWidget::SetBodyColor(const Color4f& c) {
         if (rejectIfMovedFrom(__func__)) return;
         markStyled();
+        boxColorMask_ |= (1u << (static_cast<unsigned>(WidgetState::Normal) * 2u + 0u));
         box_.colors.get(WidgetState::Normal).background = c;
         RequestWindowRedraw();
     }
     void BoxWidget::SetHoverBodyColor(const Color4f& c) {
         if (rejectIfMovedFrom(__func__)) return;
         markStyled();
+        boxColorMask_ |= (1u << (static_cast<unsigned>(WidgetState::Hover) * 2u + 0u));
         box_.colors.get(WidgetState::Hover).background = c;
         RequestWindowRedraw();
     }
     void BoxWidget::SetPressedBodyColor(const Color4f& c) {
         if (rejectIfMovedFrom(__func__)) return;
         markStyled();
+        boxColorMask_ |= (1u << (static_cast<unsigned>(WidgetState::Pressed) * 2u + 0u));
         box_.colors.get(WidgetState::Pressed).background = c;
         RequestWindowRedraw();
     }
     void BoxWidget::SetDisabledBodyColor(const Color4f& c) {
         if (rejectIfMovedFrom(__func__)) return;
         markStyled();
+        boxColorMask_ |= (1u << (static_cast<unsigned>(WidgetState::Disabled) * 2u + 0u));
         box_.colors.get(WidgetState::Disabled).background = c;
         RequestWindowRedraw();
     }
@@ -61,24 +65,28 @@ namespace Kit {
     void BoxWidget::SetBorderColor(const Color4f& c) {
         if (rejectIfMovedFrom(__func__)) return;
         markStyled();
+        boxColorMask_ |= (1u << (static_cast<unsigned>(WidgetState::Normal) * 2u + 1u));
         box_.colors.get(WidgetState::Normal).border = c;
         RequestWindowRedraw();
     }
     void BoxWidget::SetHoverBorderColor(const Color4f& c) {
         if (rejectIfMovedFrom(__func__)) return;
         markStyled();
+        boxColorMask_ |= (1u << (static_cast<unsigned>(WidgetState::Hover) * 2u + 1u));
         box_.colors.get(WidgetState::Hover).border = c;
         RequestWindowRedraw();
     }
     void BoxWidget::SetPressedBorderColor(const Color4f& c) {
         if (rejectIfMovedFrom(__func__)) return;
         markStyled();
+        boxColorMask_ |= (1u << (static_cast<unsigned>(WidgetState::Pressed) * 2u + 1u));
         box_.colors.get(WidgetState::Pressed).border = c;
         RequestWindowRedraw();
     }
     void BoxWidget::SetDisabledBorderColor(const Color4f& c) {
         if (rejectIfMovedFrom(__func__)) return;
         markStyled();
+        boxColorMask_ |= (1u << (static_cast<unsigned>(WidgetState::Disabled) * 2u + 1u));
         box_.colors.get(WidgetState::Disabled).border = c;
         RequestWindowRedraw();
     }
@@ -131,6 +139,7 @@ namespace Kit {
     void BoxWidget::SetBorderWidth(float top, float right, float bottom, float left) {
         if (rejectIfMovedFrom(__func__)) return;
         markStyled();
+        borderCustom_ = true;
         box_.border.width[Border::Top] = (top > 0.0f) ? top : 0.0f;
         box_.border.width[Border::Right] = (right > 0.0f) ? right : 0.0f;
         box_.border.width[Border::Bottom] = (bottom > 0.0f) ? bottom : 0.0f;
@@ -148,6 +157,7 @@ namespace Kit {
     void BoxWidget::SetRadiusMode(RadiusMode mode) {
         if (rejectIfMovedFrom(__func__)) return;
         markStyled();
+        radiusCustom_ = true;
         box_.radiusMode = mode;
         RequestWindowRedraw();
     }
@@ -155,6 +165,7 @@ namespace Kit {
     void BoxWidget::SetRadius(float radius) {
         if (rejectIfMovedFrom(__func__)) return;
         markStyled();
+        radiusCustom_ = true;
         box_.radiusMode = RadiusMode::Custom;
         box_.customRadius = (radius > 0.0f) ? radius : 0.0f;
         RequestWindowRedraw();
@@ -170,6 +181,7 @@ namespace Kit {
     void BoxWidget::SetPadding(float top, float right, float bottom, float left) {
         if (rejectIfMovedFrom(__func__)) return;
         markStyled();
+        paddingCustom_ = true;
         box_.padding.top = (top > 0.0f) ? top : 0.0f;
         box_.padding.right = (right > 0.0f) ? right : 0.0f;
         box_.padding.bottom = (bottom > 0.0f) ? bottom : 0.0f;
@@ -180,6 +192,7 @@ namespace Kit {
     void BoxWidget::SetPadding(float horizontal, float vertical) {
         if (rejectIfMovedFrom(__func__)) return;
         markStyled();
+        paddingCustom_ = true;
         box_.padding.left = box_.padding.right = (horizontal > 0.0f) ? horizontal : 0.0f;
         box_.padding.top = box_.padding.bottom = (vertical > 0.0f) ? vertical : 0.0f;
         RequestWindowRedraw();
@@ -188,6 +201,7 @@ namespace Kit {
     void BoxWidget::SetPadding(float all) {
         if (rejectIfMovedFrom(__func__)) return;
         markStyled();
+        paddingCustom_ = true;
         SetPadding(all, all);
         RequestWindowRedraw();
     }
@@ -288,6 +302,7 @@ namespace Kit {
     void BoxWidget::SetOpacity(float opacity) {
         if (rejectIfMovedFrom(__func__)) return;
         markStyled();
+        opacityCustom_ = true;
         float v = opacity;
         const char* kind = nullptr;
         if (std::isnan(v)) { kind = "NaN"; v = 0.0f; }
@@ -340,14 +355,38 @@ namespace Kit {
         const BgImageVAlign   keepVA = box_.vAlign;
         const Color4f         keepTint = box_.tint;
 
-        box_ = themeBox(t);
+        // Capture user-customized fields before the overwrite. Colors are
+        // restored per (state, slot) via boxColorMask_; geometry fields that
+        // the user set are restored in full. Unmarked fields follow the theme.
+        const MultiStateColors userColors  = box_.colors;
+        const RadiusMode       keepRMode   = box_.radiusMode;
+        const float            keepRadius  = box_.customRadius;
+        const Border           keepBorder  = box_.border;
+        const Padding          keepPadding = box_.padding;
+        const float            keepOpacity = box_.opacity;
 
-        box_.imagePath = keepPath;
-        box_.image = keepImg;
-        box_.drawMode = keepMode;
-        box_.hAlign = keepHA;
-        box_.vAlign = keepVA;
-        box_.tint = keepTint;
+        BoxStyle next = themeBox(t);
+
+        next.imagePath = keepPath;
+        next.image = keepImg;
+        next.drawMode = keepMode;
+        next.hAlign = keepHA;
+        next.vAlign = keepVA;
+        next.tint = keepTint;
+
+        if (radiusCustom_)  { next.radiusMode = keepRMode; next.customRadius = keepRadius; }
+        if (borderCustom_)  next.border = keepBorder;
+        if (paddingCustom_) next.padding = keepPadding;
+        if (opacityCustom_) next.opacity = keepOpacity;
+        for (unsigned i = 0; i < static_cast<unsigned>(WidgetState::Count); ++i) {
+            const WidgetState s = static_cast<WidgetState>(i);
+            if (boxColorMask_ & (1u << (i * 2u)))
+                next.colors.get(s).background = userColors.get(s).background;
+            if (boxColorMask_ & (1u << (i * 2u + 1u)))
+                next.colors.get(s).border = userColors.get(s).border;
+        }
+
+        box_ = std::move(next);
         invalidateHintCache();
     }
 

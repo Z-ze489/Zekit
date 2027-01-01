@@ -212,6 +212,17 @@ namespace Kit {
         bool pressed_ = false;    /// < press state
 
         BoxStyle box_;            /// < box style (composes this widget's visuals)
+
+        // ---- User-customization tracking (theme merge support) ----
+        // Bits let BoxWidget::ApplyTheme restore user-set fields instead of
+        // letting theme injection clobber them. Colors are tracked per
+        // (state, slot): bit index = state*2 + slot, slot 0 = background,
+        // slot 1 = border. Geometry fields are tracked as whole flags.
+        unsigned boxColorMask_ = 0;
+        bool radiusCustom_  = false;
+        bool borderCustom_  = false;
+        bool paddingCustom_ = false;
+        bool opacityCustom_ = false;
     };
 
 } // namespace Kit
