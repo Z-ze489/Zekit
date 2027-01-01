@@ -604,9 +604,12 @@ namespace Plat {
 		float m_imeBottom = 0.0f;
 
 		// Applies the cached caret anchor to the associated IME context.
-		// Client pixels -> screen coordinates: IMM composition/candidate
-		// positions use CFS_POINT in screen coordinates. Silent when no IME
-		// context is available (no IME installed or context disassociated).
+		// IMM composition/candidate positions (CFS_POINT) are in CLIENT
+		// coordinates of the window owning the HIMC (MSDN), so the widget-
+		// reported client-space anchor is passed through as-is. Converting
+		// to screen coordinates here double-offset the IME window by the
+		// window's client origin. Silent when no IME context is available
+		// (no IME installed or context disassociated).
 		void ApplyImeSpot() {
 			if (!m_hwnd || !m_imeEnabled || !m_imeSpotValid) return;
 			HIMC himc = ::ImmGetContext(m_hwnd);
@@ -614,10 +617,6 @@ namespace Plat {
 
 			POINT pt{ static_cast<LONG>(std::lround(m_imeX)),
 			          static_cast<LONG>(std::lround(m_imeBottom)) };
-			if (!::ClientToScreen(m_hwnd, &pt)) {
-				::ImmReleaseContext(m_hwnd, himc);
-				return;
-			}
 
 			COMPOSITIONFORM cf{};
 			cf.dwStyle = CFS_POINT;
