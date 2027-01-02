@@ -34,6 +34,7 @@
 #pragma comment(lib, "ole32.lib")   // OleInitialize / CoCreateInstance / drag and drop (OLE)
 #pragma comment(lib, "shell32.lib") // DragAcceptFiles / DragQueryFileW / SHCreateItemFromParsingName
 #pragma comment(lib, "uuid.lib")    // CLSID_FileOpenDialog / CLSID_FileSaveDialog / IID_IDropTarget
+#pragma comment(lib, "winhttp.lib") // Kit::Net HTTP client (WinHTTP)
 #endif // _MSC_VER
 
 #endif //PCH_H

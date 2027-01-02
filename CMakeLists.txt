@@ -295,7 +295,8 @@ if(ZEKIT_PLATFORM STREQUAL "WINDOWS")
         # simpler.
         ole32       # OleInitialize / file drag and drop (OLE)
         shell32     # DragAcceptFiles / IFileOpenDialog
-        uuid)       # CLSID_FileOpenDialog / IID_IDropTarget
+        uuid        # CLSID_FileOpenDialog / IID_IDropTarget
+        winhttp)    # Kit::Net HTTP client (WinHttpOpen / ...)
 
 elseif(ZEKIT_PLATFORM STREQUAL "LINUX")
     # Dev packages: libx11-dev libgl-dev libegl-dev (libvulkan and the GPU driver
@@ -304,6 +305,16 @@ elseif(ZEKIT_PLATFORM STREQUAL "LINUX")
     find_package(OpenGL QUIET)
     find_package(EGL QUIET)
     find_package(Threads REQUIRED)
+    # Kit::Net HTTP backend: the system libcurl (dev package libcurl4-openssl-dev).
+    # Optional: when missing, ZeNet.cpp compiles the stub and IsAvailable() is false.
+    find_package(CURL QUIET)
+    if(CURL_FOUND)
+        target_link_libraries(zekit PUBLIC CURL::libcurl)
+        target_compile_definitions(zekit PRIVATE ZEKIT_HAS_CURL=1)
+        message(STATUS "Zekit: Kit::Net uses system libcurl ${CURL_VERSION_STRING}")
+    else()
+        message(STATUS "Zekit: libcurl not found - Kit::Net disabled (install libcurl4-openssl-dev)")
+    endif()
 
     target_link_libraries(zekit PUBLIC X11::X11 Threads::Threads)
     if(TARGET OpenGL::GL)
