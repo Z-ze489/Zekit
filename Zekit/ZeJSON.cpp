@@ -18,6 +18,16 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace Kit {
 
 namespace detail {
@@ -2035,8 +2045,26 @@ void Json::toFile(const std::string& path, const WriteOptions& opt, bool atomic)
     }
 
     if (atomic) {
-        if (std::rename(target.c_str(), path.c_str()) != 0) {
-
+#ifdef _WIN32
+        // Windows: std::rename fails when the destination already exists (EEXIST),
+        // so a normal save over an existing file would always fail.
+        // MoveFileExW with MOVEFILE_REPLACE_EXISTING replaces the target in one step;
+        // paths are UTF-8, so convert to UTF-16 first (non-ASCII paths work too).
+        bool moved = false;
+        const int srcLen = ::MultiByteToWideChar(CP_UTF8, 0, target.c_str(), -1, nullptr, 0);
+        const int dstLen = ::MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, nullptr, 0);
+        if (srcLen > 0 && dstLen > 0) {
+            std::wstring wsrc(static_cast<std::size_t>(srcLen), L'\0');
+            std::wstring wdst(static_cast<std::size_t>(dstLen), L'\0');
+            ::MultiByteToWideChar(CP_UTF8, 0, target.c_str(), -1, wsrc.data(), srcLen);
+            ::MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, wdst.data(), dstLen);
+            moved = ::MoveFileExW(wsrc.c_str(), wdst.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+        }
+        const bool movedOk = moved;
+#else
+        const bool movedOk = std::rename(target.c_str(), path.c_str()) == 0;
+#endif
+        if (!movedOk) {
             std::remove(target.c_str());
             throw Exception(Exception::Code::Io,
                             "cannot move temporary file into place: " + path +

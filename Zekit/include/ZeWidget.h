@@ -711,6 +711,12 @@ namespace Kit {
         // Restores from maximized/minimized to normal size (Window::Restore)
         void RestoreWindow();
 
+        // ---- Clipboard ----
+        // Reads the system clipboard plain text (UTF-8); empty when absent or unattached (Window::GetClipboardText).
+        std::string GetClipboardText() const;
+        // Writes plain text (UTF-8) into the system clipboard, replacing previous content; no-op when unattached (Window::SetClipboardText).
+        void SetClipboardText(const std::string& utf8);
+
         // ---- Title / icon ----
         // Sets the window title bar text (UTF-8; Window::SetTitle)
         void SetWindowTitle(const std::string& title);

@@ -4731,6 +4731,16 @@ namespace Kit {
         m_impl->m_native->SetClipboardText(utf8);
     }
 
+    std::string Widget::GetClipboardText() const {
+        Window* w = window();
+        return w ? w->GetClipboardText() : std::string();
+    }
+
+    void Widget::SetClipboardText(const std::string& utf8) {
+        Window* w = window();
+        if (w) w->SetClipboardText(utf8);
+    }
+
     void Window::applyTitleBarDarkMode() {
         if (!m_impl) return;
         m_impl->m_native->SetDarkTitleBar(m_impl->m_dark);
