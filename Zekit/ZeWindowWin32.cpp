@@ -1263,6 +1263,14 @@ namespace Plat {
 			self->ApplyImeSpot();
 			return 0;
 
+		case WM_MOUSEACTIVATE:
+			// Popup / overlay carriers are created with WS_EX_NOACTIVATE so that
+			// pressing an item in them never steals activation from the host.
+			// Clicking such a window would otherwise activate it, deactivate the host
+			// and dismiss the very popup the click belongs to.
+			if (self->m_noActivate) return MA_NOACTIVATE;
+			break;
+
 		case WM_ACTIVATE: {
 			const bool nowActive = (LOWORD(wParam) != WA_INACTIVE);
 			if (nowActive == self->m_active) return 0;
