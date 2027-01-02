@@ -891,6 +891,10 @@ namespace Plat {
 
 		IWindowHost& host = *self->m_host;
 
+		// Shared-owned overlay windows may be released from inside an event callback;
+		// keep the host alive for the whole native message dispatch.
+		std::shared_ptr<void> hostPin = host.PinHost();
+
 		switch (msg) {
 		case WM_NCCALCSIZE:
 			// Borderless windows have no non-client frame even when WS_THICKFRAME is

@@ -1110,9 +1110,20 @@ namespace Kit {
             return win->hitTestTopmost(x, y) != nullptr;
         }
 
+        std::shared_ptr<void> PinHost() override {
+            if (!m_ownerWindow) return {};
+            std::shared_ptr<Window> self = m_ownerWindow->weak_from_this().lock();
+            return std::static_pointer_cast<void>(self);
+        }
+
         bool OnPlatformEvent(const Plat::Event& e) override {
             Window* win = m_ownerWindow;
             if (!win) return false;
+
+            // Overlay popup windows are owned by a shared_ptr. A selection callback can rebuild
+            // the popup's owner, dropping that shared_ptr while this event is still being handled;
+            // keep the window alive until the event dispatch has returned.
+            std::shared_ptr<Window> eventPin = win->weak_from_this().lock();
 
             if (!m_enabled) {
                 bool overlayClaims = false;

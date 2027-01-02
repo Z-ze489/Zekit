@@ -320,6 +320,7 @@ namespace Kit {
 
     bool OverlaySurface::dispatchPress(MouseEvent& e) {
         if (!content_.onPress) return false;
+        std::shared_ptr<OverlaySurface> self = shared_from_this();
         MouseEvent t = e;
         t.x += anchorX_; t.y += anchorY_;
         const bool handled = content_.onPress(t);
@@ -329,6 +330,7 @@ namespace Kit {
 
     bool OverlaySurface::dispatchRelease(MouseEvent& e) {
         if (!content_.onRelease) return false;
+        std::shared_ptr<OverlaySurface> self = shared_from_this();
         MouseEvent t = e;
         t.x += anchorX_; t.y += anchorY_;
         const bool handled = content_.onRelease(t);
@@ -338,6 +340,7 @@ namespace Kit {
 
     bool OverlaySurface::dispatchMove(MouseEvent& e) {
         if (!content_.onMove) return false;
+        std::shared_ptr<OverlaySurface> self = shared_from_this();
         MouseEvent t = e;
         t.x += anchorX_; t.y += anchorY_;
         const bool handled = content_.onMove(t);
@@ -347,6 +350,7 @@ namespace Kit {
 
     bool OverlaySurface::dispatchWheel(MouseEvent& e) {
         if (!content_.onWheel) return false;
+        std::shared_ptr<OverlaySurface> self = shared_from_this();
         MouseEvent t = e;
         t.x += anchorX_; t.y += anchorY_;
         const bool handled = content_.onWheel(t);
@@ -356,11 +360,14 @@ namespace Kit {
 
     void OverlaySurface::notifyHostPressed(float x, float y) {
         if (!visible_ || !content_.onHostPress) return;
+        std::shared_ptr<OverlaySurface> self = shared_from_this();
         content_.onHostPress(x, y);
     }
 
     void OverlaySurface::dispatchLeave() {
-        if (content_.onLeave) content_.onLeave();
+        if (!content_.onLeave) return;
+        std::shared_ptr<OverlaySurface> self = shared_from_this();
+        content_.onLeave();
     }
 
 }

@@ -514,8 +514,13 @@ namespace Kit {
 
         const int idx = itemAtPoint(e.x, e.y);
         if (idx >= 0) {
+            // The selection callback may rebuild the page that owns this combo and destroy it.
+            // Keep a liveness handle so the post-commit close/repaint never touches a dead object.
+            WidgetHandle<ComboBox> self(*this);
             commitSelection(idx);
+            if (!self) return true;
             SetOpen(false);
+            if (!self) return true;
         }
         requestRepaint();
         return true;
@@ -597,7 +602,9 @@ namespace Kit {
         case Key::Enter:
         case Key::Space:
             if (highlight_ >= 0 && highlight_ < n) {
+                WidgetHandle<ComboBox> self(*this);
                 commitSelection(highlight_);
+                if (!self) { e.accept(); return true; }
                 Close();
             }
             e.accept();

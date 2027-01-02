@@ -95,7 +95,7 @@ namespace Kit {
 		Overlay,
 	};
 
-	class Window {
+	class Window : public std::enable_shared_from_this<Window> {
 
 	public:
 		Window();

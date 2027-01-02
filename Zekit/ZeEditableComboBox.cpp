@@ -215,11 +215,14 @@ namespace Kit {
     }
 
     void EditableComboBox::commitSelection(int index) {
+        WidgetHandle<EditableComboBox> self(*this);
         ComboBox::commitSelection(index);
+        if (!self) return;
 
         if (editor_) {
             editor_->SetText(selectedText());
         }
+        if (!self) return;
         RequestWindowRedraw();
     }
 

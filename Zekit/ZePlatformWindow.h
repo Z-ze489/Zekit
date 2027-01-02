@@ -3,6 +3,7 @@
 #include <vector>
 #include <cstdint>
 #include <cstdlib>   // std::getenv (TraceLifecycle reads environment variables)
+#include <memory>
 
 // Capability bits are defined in the public header (single source: the public API
 // and the internal Plat layer share one table). See ZeCapability.h's header note
@@ -265,6 +266,12 @@ namespace Plat {
 		// Handles one translated platform event.
 		// Returns true if consumed by the host; false lets Plat continue default processing.
 		virtual bool OnPlatformEvent(const Event& e) = 0;
+
+		// Keeps the owning host alive while the platform layer is dispatching a native message.
+		// Shared-owned windows (overlay popup carriers) can be destroyed from inside an event
+		// callback; the native handler still needs the host to finish the dispatch.
+		// Default returns an empty pointer (stack-owned windows do not need a pin).
+		virtual std::shared_ptr<void> PinHost() { return {}; }
 
 		// Whether external file drops are accepted right now at (x,y) (CLIENT coordinates).
 		// Must be called AFTER OnPlatformEvent(FileDragEnter/Over), which resolves the drop point.
